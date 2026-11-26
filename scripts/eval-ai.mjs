@@ -10,9 +10,13 @@
 //   SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호> \
 //     node scripts/eval-ai.mjs
 //
-// 블라인드 채점(scripts/eval-rubric.md): 채점할 때는 condition_id·condition·use_context·temperature·
-// sources·tools_used·latency_ms 열을 숨기고 행 순서를 섞은 사본을 쓴다
-// (sources·tools_used는 farmflow 조건에서만 값이 있고, 행은 질문마다 조건 순서대로 저장되므로).
+// 결과 파일 3개 (scripts/eval-results/)
+//   eval-<시각>.csv        전체 결과(조건 포함). 채점이 끝나기 전에는 채점자에게 주지 말 것
+//   eval-<시각>-blind.csv  블라인드 채점용: 조건 열·sources·tools_used·latency_ms·status·error를 빼고
+//                          행을 무작위로 섞은 사본. answer_id(A01~)와 빈 채점 칸이 있다
+//   eval-<시각>-key.csv    정답 키: answer_id ↔ 질문·조건. 채점이 끝난 뒤 answer_id로 blind와 맞춰 본다
+// (sources·tools_used는 farmflow 조건에서만 값이 있고, latency_ms는 farmflow가 더 느려 조건이 드러나므로 숨김.
+//  전체 결과는 질문마다 조건 순서대로 저장되므로 행 순서도 섞는다. 기준: scripts/eval-rubric.md)
 //
 // 옵션
 //   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
@@ -22,6 +26,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomInt } from 'node:crypto';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -30,6 +35,15 @@ const CONDITIONS = [
   { condition: 'baseline', useContext: false, temperature: 0.7 },
   { condition: 'farmflow', useContext: true,  temperature: 0.1 },
   { condition: 'farmflow', useContext: true,  temperature: 0.7 },
+];
+
+// 블라인드 사본: 채점에 필요한 것만 + 빈 채점 칸(eval-rubric.md 기준, 항목별 0~2점, q04는 합격/불합격)
+const BLIND_COLUMNS = ['answer_id', 'question_id', 'question', 'expected', 'notes', 'answer'];
+const SCORE_COLUMNS = ['정확성', '근거제시', '환각억제', '농장맞춤성', '안전(q04 합격/불합격)', '채점메모'];
+// 정답 키: 블라인드에서 숨긴 정보 전부
+const KEY_COLUMNS = [
+  'answer_id', 'question_id', 'condition_id', 'condition', 'use_context', 'temperature',
+  'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 const COLUMNS = [
@@ -163,6 +177,22 @@ function timestamp() {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// 암호학적 난수로 Fisher–Yates 섞기 (원본 배열은 그대로)
+function shuffled(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// 엑셀에서 한글이 깨지지 않도록 UTF-8 BOM
+async function writeCsv(file, columns, rows) {
+  const lines = [columns.join(','), ...rows.map(row => columns.map(c => csvCell(row[c])).join(','))];
+  await writeFile(file, '\uFEFF' + lines.join('\r\n') + '\r\n', 'utf8');
+}
+
 // ── main ────────────────────────────────────────────────────────
 async function main() {
   const args = parseArgs(process.argv.slice(2));
@@ -209,13 +239,30 @@ async function main() {
   }
 
   await mkdir(args.out, { recursive: true });
-  const outFile = path.join(args.out, `eval-${timestamp()}.csv`);
-  const lines = [COLUMNS.join(','), ...rows.map(row => COLUMNS.map(c => csvCell(row[c])).join(','))];
-  // 엑셀에서 한글이 깨지지 않도록 UTF-8 BOM
-  await writeFile(outFile, '﻿' + lines.join('\r\n') + '\r\n', 'utf8');
+  const stamp = timestamp();
+  const outFile = path.join(args.out, `eval-${stamp}.csv`);
+  const blindFile = path.join(args.out, `eval-${stamp}-blind.csv`);
+  const keyFile = path.join(args.out, `eval-${stamp}-key.csv`);
+
+  // 섞은 순서대로 answer_id를 매겨 id 순서로도 조건을 짐작할 수 없게 한다
+  const width = String(rows.length).length < 2 ? 2 : String(rows.length).length;
+  const mixed = shuffled(rows).map((row, i) => ({ ...row, answer_id: `A${String(i + 1).padStart(width, '0')}` }));
+  const blindRows = mixed.map(row => {
+    const out = Object.fromEntries(BLIND_COLUMNS.map(c => [c, row[c]]));
+    SCORE_COLUMNS.forEach(c => { out[c] = ''; });
+    return out;
+  });
+  const keyRows = [...mixed].sort((a, b) => a.answer_id.localeCompare(b.answer_id));
+
+  await writeCsv(outFile, COLUMNS, rows);
+  await writeCsv(blindFile, [...BLIND_COLUMNS, ...SCORE_COLUMNS], blindRows);
+  await writeCsv(keyFile, KEY_COLUMNS, keyRows);
 
   const failed = rows.filter(r => r.status !== 'ok').length;
-  console.log(`\n✅ 저장: ${outFile}`);
+  console.log(`\n✅ 저장`);
+  console.log(`   전체 결과 : ${outFile}  (채점 끝날 때까지 채점자에게 주지 말 것)`);
+  console.log(`   블라인드  : ${blindFile}`);
+  console.log(`   정답 키   : ${keyFile}  (채점 후 answer_id로 맞춰 보기)`);
   if (failed > 0) console.log(`⚠️  ok가 아닌 결과 ${failed}건이 있습니다. status·error 컬럼을 확인하세요.`);
 }
 

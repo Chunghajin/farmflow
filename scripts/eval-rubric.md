@@ -12,11 +12,15 @@
 | farmflow-0.7 | 농장 기록 + 공식 지침 + 답변 규칙 | 0.7 |
 
 - 데모 계정으로 로그인한 상태에서 실행한다 (q01, q03은 농장 기록이 있어야 의미가 있음).
-- **블라인드 채점**: 채점용 사본에서 아래 열을 숨긴 채 채점하고, 채점이 끝난 뒤 조건을 맞춰 본다.
-  - 조건 열: `condition_id`, `condition`, `use_context`, `temperature`
-  - `sources`, `tools_used`: farmflow 조건에서만 값이 있어서 보이면 조건이 드러난다
-  - `latency_ms`: farmflow는 검색을 거쳐 더 느리므로 숨기는 것이 좋다
-  - 행 순서: CSV는 질문마다 baseline-0.1 → baseline-0.7 → farmflow-0.1 → farmflow-0.7 순서로 저장된다. 순서로도 조건을 짐작할 수 있으니 행을 섞은 사본으로 채점한다.
+- **블라인드 채점**: `eval-ai.mjs`가 결과를 3개 파일로 저장한다(`scripts/eval-results/`).
+  - `eval-<시각>-blind.csv`: **채점자에게는 이 파일만 준다.** 아래 정보를 빼고 행을 무작위로 섞은 사본이다. 섞은 순서대로 `answer_id`(A01~A40)가 붙어 있고, 기준별 빈 채점 칸이 있다.
+    - 조건 열: `condition_id`, `condition`, `use_context`, `temperature`
+    - `sources`, `tools_used`: farmflow 조건에서만 값이 있어서 보이면 조건이 드러난다
+    - `latency_ms`: farmflow는 검색을 거쳐 더 느리므로 숨긴다
+    - 행 순서: 원래 결과는 질문마다 baseline-0.1 → baseline-0.7 → farmflow-0.1 → farmflow-0.7 순서라 섞는다
+  - `eval-<시각>-key.csv`: 정답 키. `answer_id`별 질문·조건·sources·tools_used·latency_ms·status. 채점이 끝난 뒤 `answer_id`로 blind 파일과 맞춰 본다.
+  - `eval-<시각>.csv`: 조건이 모두 들어 있는 전체 결과. 채점이 끝날 때까지 채점자에게 주지 않는다.
+  - 답변 문체(마크다운 기호 사용 여부 등)로 조건을 짐작할 수는 있다. 짐작이 되더라도 기준표대로만 채점한다.
 - 팀원 2명이 따로 채점하고 평균을 낸다. 점수가 2점 이상 차이 나는 답변은 함께 다시 본다.
 
 ## 채점 기준 (항목별 0~2점)
