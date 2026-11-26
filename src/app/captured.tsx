@@ -561,7 +561,7 @@ const styles = StyleSheet.create({
     borderColor: Semantic.hairline, backgroundColor: Semantic.bgSubtle,
   },
   itemChipSelected: { borderColor: Semantic.colorGov, backgroundColor: Semantic.colorGovSoft },
-  itemChipText: { fontSize: 13, fontWeight: '600', color: Semantic.fgMuted, whiteSpace: 'nowrap' as any },
+  itemChipText: { fontSize: 13, fontWeight: '600', color: Semantic.fgMuted, ...({ whiteSpace: 'nowrap' } as any) },
   itemChipTextSelected: { color: Semantic.colorGov },
 
   checklistBanner: {
