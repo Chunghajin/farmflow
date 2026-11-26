@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireUser } from '../_shared/auth.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const MODEL = 'gemini-2.5-flash';
@@ -188,10 +189,14 @@ Deno.serve(async (req) => {
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
+        'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info',
       },
     });
   }
+
+  // 로그인 사용자 JWT가 있을 때만 Gemini 호출 (anon 키·비로그인은 401)
+  const auth = await requireUser(req, { 'Access-Control-Allow-Origin': '*' });
+  if (!auth.ok) return auth.response;
 
   try {
     const { question } = await req.json();
