@@ -68,10 +68,71 @@ consultant-rag 응답 형식(변경 후):
 
 클라이언트는 이제 consultant-rag에 `userId`를 보내지 않는다. 함수보다 클라이언트(Vercel)가 먼저 배포되면, 지금 배포된 구버전 함수가 기록 없이 답한다. **Edge Function을 먼저 배포한 뒤 `main`에 머지한다.**
 
+### 2차 작업 (같은 날 저녁)
+
+Supabase 접속 정보는 여전히 없어서 코드만 고쳤다. 배포와 실행 확인은 11/27에 한다.
+
+#### 목적
+- Gemini 키를 클라이언트에서 완전히 없앤다(문제 4의 대응).
+- 인증 없이 Gemini를 부르고 남의 계정에 기록을 넣을 수 있던 analyze-snapshot을 막는다.
+- 체크리스트에서 우리 농장 축종과 상관없는 항목(예: 양계 농가의 LSD 방제)이 보이지 않게 한다.
+- 평가자가 바로 써 볼 수 있는 데모 계정과, AI 답변을 비교 평가할 스크립트를 준비한다.
+
+#### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `ff7f4e7` | `ai-assist` Edge Function 추가. 로그인 사용자 JWT일 때만 Gemini 호출(그 외 401). task는 `form-fill`, `transcribe` 두 가지로 고정하고 프롬프트는 서버에 둠. 사진은 본인 폴더(`quarantine-images/{userId}/`) URL만 받음 | `supabase/functions/ai-assist/index.ts` |
+| `33ca2dc` | 클라이언트 Gemini 직접 호출 제거. `ai.ts`, `stt.ts`가 `callEdgeAsUser`로 `ai-assist`를 호출. CLAUDE.md 갱신 | `src/lib/edge.ts`(새 파일), `src/lib/ai.ts`, `src/lib/stt.ts`, `CLAUDE.md` |
+| `857919b` | analyze-snapshot 인증. 수동 모드는 사용자 JWT와 카메라 소유자 일치를 확인하고, 스케줄 모드는 `x-cron-secret` 헤더가 `CRON_SECRET`과 같을 때만 실행 | `supabase/functions/analyze-snapshot/index.ts` |
+| `ead7a8c` | 체크리스트 축종 필터. p1·p2(LSD 방제)는 소 전용으로 지정하고, p3(쥐약)는 시설 점검 카테고리로 이동. 탭 배지도 보이는 항목만 셈 | `src/app/checklist.tsx` |
+| `9513d2b` | 로그인 화면에 평가용 데모 계정 안내 카드 추가. 계정 값은 상수로 분리(현재 빈 값, "준비 중"으로 표시) | `src/lib/demo-account.ts`(새 파일), `src/app/login.tsx` |
+| `bb5c678` | 데모 계정 샘플 데이터 SQL. 축사 2개(소·돼지)와 실행 시점 기준 최근 7일 기록. 다시 실행해도 됨 | `supabase/seed/demo.sql`(새 파일) |
+| `865c91a` | consultant-rag 평가 옵션. `x-eval-key`가 `EVAL_KEY`와 같을 때만 `eval { useContext, temperature }`를 받음. `useContext: false`는 자료·규칙 없는 순수 LLM 기준선(baseline) | `supabase/functions/consultant-rag/index.ts` |
+| `0e86672` | 평가 스크립트와 질문 틀. 질문 × [baseline/farmflow] × [t=0.1/0.7] 결과를 CSV로 저장 | `scripts/eval-ai.mjs`, `scripts/eval-questions.json`(빈 틀 10개) |
+
+#### 발견한 문제와 해결
+
+**5. analyze-snapshot에 인증이 없음**
+- 원인: 이 함수는 service role 키로 동작하는데 호출자를 확인하지 않았다. anon 키는 번들에 공개돼 있으므로 누구나 호출할 수 있었다.
+  - 수동 모드: 아무 `camera_id`와 임의의 `snapshot_url`을 보내면 Gemini 호출(과금)이 일어나고, 그 카메라 주인 계정에 `records`가 생겼다.
+  - 스케줄 모드: body 없이 호출만 해도 모든 카메라를 돌았다.
+- 해결:
+  - 수동 모드: JWT로 사용자를 확인하고, 카메라 주인이 본인이 아니면 404를 돌려준다(없는 카메라와 같은 응답). 값이 하나만 오면 400이고, `snapshot_url`은 http(s)만 받는다.
+  - 스케줄 모드: `x-cron-secret` 헤더가 `CRON_SECRET` 시크릿과 같을 때만 돈다. 시크릿이 설정돼 있지 않으면 항상 거절한다.
+  - 이미지를 가져올 때 리다이렉트를 막았다.
+- 미확인: 스케줄 모드를 누가 호출하는지 저장소에는 나오지 않는다(GitHub Actions에도 없음). Supabase 대시보드 크론일 가능성이 있다. 크론이 `x-cron-secret`을 보내지 않으면 배포 직후 스케줄 실행이 401로 멈춘다.
+
+**6. 체크리스트가 축종을 구분하지 않음**
+- 원인: `INITIAL_TASKS`에 축종 정보가 없어서, LSD(럼피스킨) 방제 항목이 양계·양돈 농가에도 보였다. p3(쥐약·포획 장치)는 모든 축종에 해당하는데 "LSD 방제" 카테고리에 들어 있었다.
+- 축종 값 확인: `add-barn.tsx`, `edit-barn.tsx`, `farm-setup.tsx` 모두 `'소' | '돼지' | '닭' | '오리' | '염소·양' | '기타'`를 그대로 저장한다. `barns.kind`의 기본값은 `'소'`이고, `profiles.farm_types`(text[])도 같은 값을 쓴다.
+- 해결:
+  - `CheckTask.species`를 추가했다. 값이 없으면 공통 항목이다.
+  - 축종은 사용자 축사들의 `kind`를 합쳐서 정한다. 축사가 없으면 `profiles.farm_types`를 쓰고, 둘 다 없으면 전체를 보여 준다.
+  - 돼지·가금 전용 항목은 새로 추가하지 않았다(내용을 따로 정해야 함).
+
+#### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check`: ai-assist, consultant-rag, analyze-snapshot 모두 통과
+- 웹 번들: `EXPO_PUBLIC_GEMINI_KEY=FAKE_GEMINI_CANARY_123`을 넣고 `npx expo export --platform web`을 돌렸다. 번들에서 가짜 키는 0건, `generativelanguage`도 0건이었다.
+- `eval-ai.mjs`: 로컬 모의 서버로 확인했다. 빈 질문 틀이면 실행을 거부하고, 정상 호출은 CSV(UTF-8 BOM, 따옴표·줄바꿈 이스케이프)로 저장되고, `EVAL_KEY`가 틀리면 `eval_ignored`로 표시된다.
+- `demo.sql`: **실행해 보지 못했다.** 로컬에 Postgres가 없고 Docker 데몬도 꺼져 있었다. 첫 실행은 11/27에 한다.
+
+#### 남은 문제
+- legal-rag, defense-rag, graph-rag, consultant-rag는 비로그인 Q&A를 위해 anon 키로도 호출할 수 있다. 그래서 공개된 anon 키만으로 Gemini 과금을 일으킬 수 있는 상태는 그대로다. 필요하면 사용량 제한(IP나 사용자별)을 따로 검토한다.
+- 데모 계정 비밀번호는 로그인 화면(번들)에 공개된다. 이 계정에 실제 농가 정보를 넣지 않는다. 평가자가 데이터를 망가뜨려도 `demo.sql`을 다시 실행하면 복구된다.
+- `scripts/eval-results/`를 git에 올릴지는 정하지 않았다(지금은 gitignore 대상이 아님).
+
 ### 11/27 배포·테스트 체크리스트
 
 최우선(새 Vercel 배포 전에 끝낼 것)
-- [ ] Gemini 키 서버 이전: `ai.ts` 사진 분석과 `stt.ts` 음성 인식을 Edge Function으로 옮기고, 클라이언트 코드와 Vercel 환경변수에서 `EXPO_PUBLIC_GEMINI_KEY` 제거. 재발급된 키는 `supabase secrets set GEMINI_KEY=...`로만 등록
+- [x] Gemini 키 서버 이전: 코드 작업 완료(`ff7f4e7`, `33ca2dc`). 클라이언트 코드에서 `EXPO_PUBLIC_GEMINI_KEY` 제거
+- [ ] 어떤 Gemini 키를 쓸지 정한 뒤 `supabase secrets set GEMINI_KEY=...`(ai-assist도 이 시크릿을 그대로 읽음)
+- [ ] Vercel 환경변수에서 `EXPO_PUBLIC_GEMINI_KEY` 삭제
+- [ ] `supabase functions deploy ai-assist`
+- [ ] **배포 전 정현욱에게 확인**: analyze-snapshot 스케줄 모드를 누가 호출하는지(저장소에는 없음, Supabase 대시보드 크론일 가능성). 크론이면 요청에 `x-cron-secret: <CRON_SECRET>` 헤더를 넣도록 먼저 바꾼다
+- [ ] `supabase secrets set CRON_SECRET=...` 후 `supabase functions deploy analyze-snapshot`(크론 설정을 바꾼 다음에)
+- [ ] 새 Vercel 배포 후 배포 사이트 JS 번들에서 Gemini 키와 `generativelanguage` 문자열이 없는지 grep
 
 배포
 - [ ] `supabase link` 후 `supabase functions deploy consultant-rag`
@@ -92,3 +153,29 @@ consultant-rag
 - [ ] 안내 배너가 보이는지, 전화 링크 두 개가 모바일 웹에서 동작하는지
 - [ ] 감염 전파 카테고리에서 인근 공지 배너가 뜬 뒤 질문하면 graph-rag 요청에 `nearbyAlerts`가 들어가는지(네트워크 탭)
 - [ ] 방역일지 자동 채우기에서 사진 분석이 동작하는지, Gemini 요청에 주소가 빠졌는지
+
+ai-assist
+- [ ] 로그인 상태에서 사진이 있는 기록의 방역일지 자동 채우기(방법·약품·면적·비고)가 동작하는지
+- [ ] anon 키나 토큰 없이 호출하면 401, 다른 사용자 폴더의 사진 URL은 403, Supabase가 아닌 URL은 403인지
+- [ ] (모바일) `stt.ts` 받아쓰기는 지금 부르는 화면이 없으므로, 연결할 때 함께 확인
+
+analyze-snapshot
+- [ ] JWT 없이 수동 모드를 호출하면 401, 남의 `camera_id`는 404인지
+- [ ] `x-cron-secret` 없이 스케줄 모드를 호출하면 401, 맞는 헤더면 실행되는지
+
+체크리스트
+- [ ] 소 축사만 있는 계정: p1·p2(LSD 방제)가 보이는지 / 닭·오리만 있는 계정: 보이지 않는지
+- [ ] p3(쥐약·포획 장치)가 "시설 점검" 아래에 보이는지, 탭 배지 개수가 화면의 항목 수와 맞는지
+- [ ] 축사가 없고 `farm_types`만 있는 계정에서 필터가 적용되는지
+
+데모 계정
+- [ ] 데모 계정 생성(아이디 형식 → `<아이디>@farmflow.local`), UUID를 `supabase/seed/demo.sql`의 `demo_user`에 넣고 실행. **처음 실행하는 SQL**이므로 에러가 나는지 확인(특히 `records`에 마이그레이션 밖에서 추가된 NOT NULL 컬럼이 있는지)
+- [ ] `src/lib/demo-account.ts`에 아이디와 비밀번호 채우기 → 로그인 화면 카드와 "데모 계정으로 입력" 확인
+- [ ] 데모 계정으로 로그인해서 홈·축사·체크리스트 자동 체크·방역일지·감사 보기(✓ 인증 표시)가 자연스러운지
+
+AI 평가
+- [ ] `supabase secrets set EVAL_KEY=...` 후 consultant-rag 재배포
+- [ ] `scripts/eval-questions.json`에 질문 10개 채우기
+- [ ] `SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... [EVAL_ID=... EVAL_PASSWORD=...] node scripts/eval-ai.mjs` 실행 → 모든 행의 status가 `ok`인지
+- [ ] `x-eval-key` 없이 `eval` 옵션을 보내면 무시되는지(응답에 `eval` 필드 없음)
+- [ ] `scripts/eval-results/`를 git에 올릴지 결정
