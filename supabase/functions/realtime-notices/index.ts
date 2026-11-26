@@ -1,3 +1,5 @@
+import { requireUser } from '../_shared/auth.ts';
+
 const MAFRA_KEY  = Deno.env.get('MAFRA_API_KEY');
 const LAW_OC     = Deno.env.get('LAW_OC');
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY');
@@ -176,10 +178,14 @@ Deno.serve(async (req) => {
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
+        'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info',
       },
     });
   }
+
+  // 법령해석 요약에 Gemini를 쓰므로 다른 AI 함수처럼 로그인 사용자 JWT가 있어야 동작 (없거나 anon 키면 401)
+  const auth = await requireUser(req, { 'Access-Control-Allow-Origin': '*' });
+  if (!auth.ok) return auth.response;
 
   rateLimited = false;
   const [disease, law] = await Promise.all([getDiseaseAlerts(), getLawUpdates()]);
