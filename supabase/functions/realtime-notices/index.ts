@@ -3,6 +3,9 @@ const LAW_OC     = Deno.env.get('LAW_OC');
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY');
 const MODEL      = 'gemini-2.5-flash';
 
+// 요약 중 Gemini 429가 있었는지(요청마다 초기화). 공지 목록은 그대로 주고 rateLimited로만 알린다
+let rateLimited = false;
+
 async function summarize(title: string, body: string): Promise<string> {
   if (!GEMINI_KEY || !body) return body.slice(0, 60) + '…';
   try {
@@ -19,6 +22,7 @@ async function summarize(title: string, body: string): Promise<string> {
         }),
       }
     );
+    if (res.status === 429) rateLimited = true;
     if (!res.ok) return body.slice(0, 80) + '…';
     const json = await res.json();
     return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? body.slice(0, 80) + '…';
@@ -177,9 +181,11 @@ Deno.serve(async (req) => {
     });
   }
 
+  rateLimited = false;
   const [disease, law] = await Promise.all([getDiseaseAlerts(), getLawUpdates()]);
 
-  return new Response(JSON.stringify({ disease, law }), {
+  // rateLimited: true면 일부 요약이 Gemini 한도 초과로 본문 앞부분으로 대체됨
+  return new Response(JSON.stringify({ disease, law, rateLimited }), {
     headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
   });
 });

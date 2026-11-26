@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertGeminiOk, isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`;
@@ -77,6 +78,7 @@ Answer with a single digit (0/1/2/3/4/5):`,
     }),
   });
 
+  if (res.status === 429) await assertGeminiOk(res);   // → GeminiRateLimitError
   if (!res.ok) throw new Error(`Gemini 오류: ${res.status} ${await res.text()}`);
   const json = await res.json();
   const text: string = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '0';
@@ -165,6 +167,12 @@ Deno.serve(async (req) => {
         results.push({ camera: camera.name, detected: false });
       }
     } catch (e: any) {
+      if (isRateLimitError(e)) {
+        return Response.json(
+          { ok: false, code: 'rate_limited', error: RATE_LIMIT_MESSAGE, mode: 'manual', results },
+          { status: 429 },
+        );
+      }
       results.push({ camera: camera.name, error: e.message });
     }
 
@@ -207,6 +215,13 @@ Deno.serve(async (req) => {
         results.push({ camera: camera.name, detected: false });
       }
     } catch (e: any) {
+      // 한도 초과면 남은 카메라도 실패할 것이므로 멈추고 지금까지의 결과와 함께 429
+      if (isRateLimitError(e)) {
+        return Response.json(
+          { ok: false, code: 'rate_limited', error: RATE_LIMIT_MESSAGE, mode: 'scheduled', results },
+          { status: 429 },
+        );
+      }
       results.push({ camera: camera.name, error: e.message });
     }
   }

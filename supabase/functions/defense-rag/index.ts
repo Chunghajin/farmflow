@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireUser } from '../_shared/auth.ts';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const MODEL = 'gemini-2.5-flash';
@@ -50,7 +51,7 @@ async function embedQuery(text: string): Promise<number[]> {
       }),
     }
   );
-  if (!res.ok) throw new Error(`임베딩 오류: ${res.status}`);
+  await assertGeminiOk(res, '임베딩');
   const json = await res.json();
   return json.embedding.values;
 }
@@ -99,6 +100,7 @@ correct, ambiguous, incorrect 중 하나만 출력하세요.`;
       }),
     }
   );
+  if (res.status === 429) await assertGeminiOk(res);   // 한도 초과는 중단, 그 밖의 실패는 ambiguous로
   if (!res.ok) return 'ambiguous';
   const json = await res.json();
   const raw = (json.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim().toLowerCase();
@@ -127,6 +129,7 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
       }),
     }
   );
+  if (res.status === 429) await assertGeminiOk(res);   // 한도 초과는 중단, 그 밖의 실패는 원래 질문으로
   if (!res.ok) return originalQuery;
   const json = await res.json();
   return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? originalQuery;
@@ -178,7 +181,7 @@ ${gradeNote}${contextBlock}
       }),
     }
   );
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
+  await assertGeminiOk(res);
   const json = await res.json();
   return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '답변을 생성할 수 없습니다.';
 }
@@ -234,6 +237,8 @@ Deno.serve(async (req) => {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {
+    // Gemini 429는 다른 오류와 구분해 429로 돌려준다
+    if (isRateLimitError(e)) return rateLimitResponse(e, { 'Access-Control-Allow-Origin': '*' });
     return new Response(JSON.stringify({ error: e.message }), {
       status: 500,
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },

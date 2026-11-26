@@ -1,4 +1,5 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, type Freq,
@@ -90,7 +91,7 @@ async function embedQuery(text: string): Promise<number[]> {
       }),
     }
   );
-  if (!res.ok) throw new Error(`임베딩 오류: ${res.status}`);
+  await assertGeminiOk(res, '임베딩');
   const json = await res.json();
   return json.embedding.values;
 }
@@ -237,7 +238,7 @@ async function callGeminiText(prompt: string, temperature: number): Promise<stri
       }),
     }
   );
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
+  await assertGeminiOk(res);
   const json = await res.json();
   return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
 }
@@ -350,6 +351,8 @@ Deno.serve(async (req) => {
       ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     });
   } catch (e: any) {
+    // Gemini 429는 다른 오류와 구분해 429로 돌려준다
+    if (isRateLimitError(e)) return rateLimitResponse(e, CORS);
     return new Response(JSON.stringify({ error: e.message }), {
       status: 500,
       headers: { 'content-type': 'application/json', ...CORS },

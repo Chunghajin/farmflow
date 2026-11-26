@@ -12,7 +12,7 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { extractRegionKeywords } from '../lib/notification-engine';
-import { callEdgeAsUser, EdgeAuthError } from '../lib/edge';
+import { callEdgeAsUser, EdgeAuthError, EdgeRateLimitError, RATE_LIMIT_MESSAGE } from '../lib/edge';
 
 type RagSource = { source: string; chunk: string };
 
@@ -226,9 +226,10 @@ export default function QaChatScreen() {
         addMessage('ai', '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.');
       }
     } catch (e: any) {
-      addMessage('ai', e instanceof EdgeAuthError
-        ? '로그인이 만료되었어요. 다시 로그인한 뒤 질문해 주세요.'
-        : '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
+      addMessage('ai',
+        e instanceof EdgeRateLimitError ? RATE_LIMIT_MESSAGE                              // Gemini 429
+        : e instanceof EdgeAuthError    ? '로그인이 만료되었어요. 다시 로그인한 뒤 질문해 주세요.'
+        :                                 '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }

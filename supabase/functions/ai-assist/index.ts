@@ -4,6 +4,7 @@
 //   form-fill  : 방역 사진 → 방역일지 자동 채우기 값
 //   transcribe : 음성(base64) → 한국어 받아쓰기
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const MODEL = 'gemini-2.5-flash';
@@ -65,6 +66,7 @@ async function callGemini(parts: unknown[], maxOutputTokens: number): Promise<st
       }),
     },
   );
+  if (res.status === 429) await assertGeminiOk(res);   // → GeminiRateLimitError → 429 응답
   if (!res.ok) throw new HttpError(502, `Gemini 오류: ${res.status}`);
   const j = await res.json();
   return j.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
@@ -168,6 +170,7 @@ Deno.serve(async (req) => {
       default:           throw new HttpError(400, '지원하지 않는 작업입니다.');
     }
   } catch (e: any) {
+    if (isRateLimitError(e)) return rateLimitResponse(e, CORS);
     const status = e instanceof HttpError ? e.status : 500;
     return json({ error: e?.message ?? '서버 오류' }, status);
   }
