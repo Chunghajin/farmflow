@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+// consultant-rag AI 평가 스크립트
+//
+// 질문 파일의 질문마다 [baseline / farmflow] × [temperature 0.1 / 0.7] 4가지 조건으로 consultant-rag를 호출하고
+// 결과를 CSV로 저장한다.
+//   baseline : 도구·자료·답변 규칙 없이 질문만 보낸 순수 LLM 기준선 (eval.useContext = false)
+//   farmflow : FarmFlow 파이프라인(기록·지침 검색 + 답변 규칙) (eval.useContext = true)
+//
+// 사용법
+//   SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... node scripts/eval-ai.mjs
+//   (선택) EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호>  → 로그인해서 농장 기록까지 반영된 조건으로 평가
+//
+// 옵션
+//   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
+//   --out <dir>         결과 폴더 (기본: scripts/eval-results)
+//   --delay <ms>        호출 사이 대기 (기본: 1500)
+
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const CONDITIONS = [
+  { condition: 'baseline', useContext: false, temperature: 0.1 },
+  { condition: 'baseline', useContext: false, temperature: 0.7 },
+  { condition: 'farmflow', useContext: true,  temperature: 0.1 },
+  { condition: 'farmflow', useContext: true,  temperature: 0.7 },
+];
+
+const COLUMNS = [
+  'question_id', 'question', 'expected', 'condition', 'use_context', 'temperature',
+  'answer', 'sources', 'tools_used', 'authenticated', 'latency_ms', 'status', 'error',
+];
+
+// ── 인자·환경변수 ────────────────────────────────────────────────
+function parseArgs(argv) {
+  const args = {
+    questions: path.join(__dirname, 'eval-questions.json'),
+    out: path.join(__dirname, 'eval-results'),
+    delay: 1500,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--questions') args.questions = path.resolve(argv[++i]);
+    else if (a === '--out') args.out = path.resolve(argv[++i]);
+    else if (a === '--delay') args.delay = Number(argv[++i]);
+    else { console.error(`알 수 없는 옵션: ${a}`); process.exit(1); }
+  }
+  if (!Number.isFinite(args.delay) || args.delay < 0) {
+    console.error('--delay는 0 이상의 숫자여야 합니다.'); process.exit(1);
+  }
+  return args;
+}
+
+function requireEnv(name) {
+  const v = process.env[name];
+  if (!v) { console.error(`❌ 환경변수 ${name}가 없습니다.`); process.exit(1); }
+  return v;
+}
+
+// ── 질문 파일 ────────────────────────────────────────────────────
+async function loadQuestions(file) {
+  let list;
+  try {
+    list = JSON.parse(await readFile(file, 'utf8'));
+  } catch (e) {
+    console.error(`❌ 질문 파일을 읽지 못했습니다: ${file}\n${e.message}`); process.exit(1);
+  }
+  if (!Array.isArray(list) || list.length === 0) {
+    console.error('❌ 질문 파일은 비어 있지 않은 배열이어야 합니다.'); process.exit(1);
+  }
+  const empty = list.filter(q => !q || typeof q.question !== 'string' || !q.question.trim());
+  if (empty.length > 0) {
+    console.error(`❌ question이 비어 있는 항목이 ${empty.length}개 있습니다: ${empty.map(q => q?.id ?? '?').join(', ')}`);
+    console.error('   scripts/eval-questions.json에 질문을 채운 뒤 다시 실행하세요.');
+    process.exit(1);
+  }
+  const ids = list.map((q, i) => String(q.id ?? `q${String(i + 1).padStart(2, '0')}`));
+  if (new Set(ids).size !== ids.length) {
+    console.error('❌ 질문 id가 중복됩니다.'); process.exit(1);
+  }
+  if (list.length !== 10) console.warn(`⚠️  질문이 ${list.length}개입니다(계획은 10개).`);
+  return list.map((q, i) => ({
+    id: ids[i],
+    question: q.question.trim(),
+    expected: typeof q.expected === 'string' ? q.expected : '',
+  }));
+}
+
+// ── 로그인(선택) ─────────────────────────────────────────────────
+async function signIn(supabaseUrl, anonKey, id, password) {
+  const email = id.includes('@') ? id.trim() : `${id.trim()}@farmflow.local`;
+  const res = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', apikey: anonKey },
+    body: JSON.stringify({ email, password }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.access_token) {
+    console.error(`❌ 로그인 실패(${res.status}): ${json.error_description ?? json.msg ?? json.error ?? ''}`);
+    process.exit(1);
+  }
+  return json.access_token;
+}
+
+// ── 호출 ────────────────────────────────────────────────────────
+async function callConsultant({ supabaseUrl, anonKey, evalKey, token }, question, cond) {
+  const started = Date.now();
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/consultant-rag`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token ?? anonKey}`,
+        apikey: anonKey,
+        'x-eval-key': evalKey,
+      },
+      body: JSON.stringify({
+        question,
+        eval: { useContext: cond.useContext, temperature: cond.temperature },
+      }),
+    });
+    const latency = Date.now() - started;
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { latency, status: `http_${res.status}`, error: json.error ?? '' };
+    }
+    // 서버가 eval 옵션을 적용하지 않았으면(EVAL_KEY 불일치·미배포) 결과를 믿을 수 없으므로 표시
+    const applied = json.eval
+      && json.eval.condition === cond.condition
+      && json.eval.temperature === cond.temperature;
+    return {
+      latency,
+      status: applied ? 'ok' : 'eval_ignored',
+      error: applied ? '' : '서버가 평가 옵션을 적용하지 않음(EVAL_KEY 확인)',
+      answer: json.answer ?? '',
+      sources: Array.isArray(json.sources) ? json.sources.map(s => s?.source ?? '').filter(Boolean).join(' ; ') : '',
+      tools: Array.isArray(json.toolsUsed) ? json.toolsUsed.join(' ; ') : '',
+      authenticated: json.authenticated,
+    };
+  } catch (e) {
+    return { latency: Date.now() - started, status: 'network_error', error: e.message };
+  }
+}
+
+// ── CSV ─────────────────────────────────────────────────────────
+function csvCell(v) {
+  const s = v === undefined || v === null ? '' : String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function timestamp() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ── main ────────────────────────────────────────────────────────
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const supabaseUrl = requireEnv('SUPABASE_URL').replace(/\/+$/, '');
+  const anonKey = requireEnv('SUPABASE_ANON_KEY');
+  const evalKey = requireEnv('EVAL_KEY');
+
+  const questions = await loadQuestions(args.questions);
+
+  let token;
+  if (process.env.EVAL_ID && process.env.EVAL_PASSWORD) {
+    token = await signIn(supabaseUrl, anonKey, process.env.EVAL_ID, process.env.EVAL_PASSWORD);
+    console.log('🔑 로그인 완료: 농장 기록이 반영된 조건으로 평가합니다.');
+  } else {
+    console.log('ℹ️  EVAL_ID/EVAL_PASSWORD 없음: 비로그인(지침만) 조건으로 평가합니다.');
+  }
+
+  const total = questions.length * CONDITIONS.length;
+  console.log(`▶ 질문 ${questions.length}개 × 조건 ${CONDITIONS.length}개 = ${total}회 호출`);
+
+  const rows = [];
+  let n = 0;
+  for (const q of questions) {
+    for (const cond of CONDITIONS) {
+      n++;
+      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token }, q.question, cond);
+      rows.push({
+        question_id: q.id,
+        question: q.question,
+        expected: q.expected,
+        condition: cond.condition,
+        use_context: cond.useContext,
+        temperature: cond.temperature,
+        answer: r.answer ?? '',
+        sources: r.sources ?? '',
+        tools_used: r.tools ?? '',
+        authenticated: r.authenticated ?? '',
+        latency_ms: r.latency,
+        status: r.status,
+        error: r.error ?? '',
+      });
+      console.log(`  [${n}/${total}] ${q.id} ${cond.condition} t=${cond.temperature} → ${r.status} (${r.latency}ms)`);
+      if (n < total && args.delay > 0) await sleep(args.delay);
+    }
+  }
+
+  await mkdir(args.out, { recursive: true });
+  const outFile = path.join(args.out, `eval-${timestamp()}.csv`);
+  const lines = [COLUMNS.join(','), ...rows.map(row => COLUMNS.map(c => csvCell(row[c])).join(','))];
+  // 엑셀에서 한글이 깨지지 않도록 UTF-8 BOM
+  await writeFile(outFile, '﻿' + lines.join('\r\n') + '\r\n', 'utf8');
+
+  const failed = rows.filter(r => r.status !== 'ok').length;
+  console.log(`\n✅ 저장: ${outFile}`);
+  if (failed > 0) console.log(`⚠️  ok가 아닌 결과 ${failed}건이 있습니다. status·error 컬럼을 확인하세요.`);
+}
+
+main().catch(e => { console.error(e); process.exit(1); });
