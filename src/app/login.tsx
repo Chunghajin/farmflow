@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { Semantic, Colors, Typography, Spacing, Radius } from '../lib/theme';
+import { DEMO_ACCOUNT, hasDemoAccount } from '../lib/demo-account';
 
 // 사용자가 이메일 형식이 아닌 아이디를 입력하면 내부적으로 fake 이메일로 변환
 const FAKE_DOMAIN = 'farmflow.local';
@@ -189,6 +190,35 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
+          {/* 평가용 데모 계정 안내 */}
+          {mode === 'login' && (
+            <View style={styles.demoBox}>
+              <Text style={styles.demoTitle}>평가용 데모 계정</Text>
+              {hasDemoAccount() ? (
+                <>
+                  <Text style={styles.demoDesc}>샘플 축사와 최근 1주일 방역 기록이 들어 있는 계정입니다.</Text>
+                  <View style={styles.demoRow}>
+                    <Text style={styles.demoLabel}>아이디</Text>
+                    <Text style={styles.demoValue} selectable>{DEMO_ACCOUNT.id}</Text>
+                  </View>
+                  <View style={styles.demoRow}>
+                    <Text style={styles.demoLabel}>비밀번호</Text>
+                    <Text style={styles.demoValue} selectable>{DEMO_ACCOUNT.password}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.demoBtn}
+                    onPress={() => { setId(DEMO_ACCOUNT.id); setPw(DEMO_ACCOUNT.password); setError(''); }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.demoBtnText}>데모 계정으로 입력</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <Text style={styles.demoDesc}>데모 계정을 준비 중입니다.</Text>
+              )}
+            </View>
+          )}
+
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -196,6 +226,30 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
+  demoBox: {
+    marginTop: Spacing.s5,
+    padding: Spacing.s4,
+    gap: Spacing.s2,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Semantic.colorBrand,
+    backgroundColor: Semantic.bgSurface,
+  },
+  demoTitle: { fontSize: Typography.bodySize, fontWeight: '800', color: Semantic.colorBrand },
+  demoDesc: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 18 },
+  demoRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3 },
+  demoLabel: { width: 64, fontSize: Typography.captionSize, fontWeight: '600', color: Semantic.fgSubtle },
+  demoValue: { flex: 1, fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
+  demoBtn: {
+    marginTop: Spacing.s1,
+    height: 40,
+    borderRadius: Radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Semantic.colorBrandSoft,
+  },
+  demoBtnText: { fontSize: Typography.captionSize + 1, fontWeight: '700', color: Semantic.colorBrand },
   root: {
     flex: 1,
     backgroundColor: Semantic.bgCanvas,
