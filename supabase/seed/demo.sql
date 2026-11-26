@@ -14,6 +14,12 @@
 --   차량(출입 차량 소독) 기록은 최근 7일 중 "실행일 기준 3일 전" 하루만 일부러 넣지 않는다.
 --   예) 2026-11-27(금)에 실행 → 2026-11-24(화)만 차량 기록 없음
 --   정답 날짜는 실행 끝에 NOTICE로 출력된다. 평가 직전에 실행하고, 날짜가 바뀌면 다시 실행할 것.
+--
+-- ※ 평가 문항 q01("오늘 아직 못 한 방역 항목 중에 뭘 먼저 해야 해?")의 정답 기준
+--   오늘(실행일) 소독 기록만 일부러 넣지 않는다. 오늘 건강 점검·차량 기록은 있다.
+--   → 오늘 미완료 필수 항목: 소독조 소독액 농도 확인(감액 위험 20%), 전실 소독 현황 점검(20%),
+--     출입구 소독시설 가동 기록, CCTV 정상 작동 확인, 소독 일지 작성
+--   이 목록도 실행 끝에 NOTICE로 출력된다(실제로 넣은 기록에서 계산).
 
 DO $$
 DECLARE
@@ -24,6 +30,8 @@ DECLARE
   today_kst  timestamptz := (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul')) AT TIME ZONE 'Asia/Seoul';
   now_min    timestamptz := date_trunc('minute', now());   -- 오늘 기록이 미래 시각이 되지 않게 상한
   no_vehicle_day int := 3;                                  -- q03 정답: 차량 기록을 뺄 날(실행일 기준 N일 전)
+  no_disinfect_day int := 0;                                -- q01 정답: 소독 기록을 뺄 날(0 = 오늘)
+  q01_answer text;
   d          int;
 BEGIN
   IF demo_user = '00000000-0000-0000-0000-000000000000' THEN
@@ -56,17 +64,22 @@ BEGIN
   -- ── 최근 7일 방역 기록 ──────────────────────────────────────
   -- d = 0(오늘) ~ 6(6일 전)
   FOR d IN 0..6 LOOP
-    -- 매일: 소독(축사 번갈아) 07:30, 가축 건강 점검 08:00
+    -- 매일 07:30: 소독(축사 번갈아). 단 no_disinfect_day(오늘)는 q01 정답용으로 일부러 뺀다
+    IF d <> no_disinfect_day THEN
+      INSERT INTO records (user_id, barn_id, type, title, created_at, form_data) VALUES
+      (demo_user, CASE WHEN d % 2 = 0 THEN barn_cow ELSE barn_pig END, '소독', '축사 내부 분무 소독',
+       LEAST(today_kst - make_interval(days => d) + interval '07:30', now_min),
+       jsonb_build_object(
+         'barnName', CASE WHEN d % 2 = 0 THEN '1번 한우동' ELSE '2번 돈사' END,
+         'barnKind', CASE WHEN d % 2 = 0 THEN '소' ELSE '돼지' END,
+         'disinfectTarget', '축사 내부 분무 소독',
+         'method', '분무', 'chemical', '버콘S', 'concentration', '1:200',
+         'amount', '20L', 'area', CASE WHEN d % 2 = 0 THEN '약 300㎡' ELSE '약 450㎡' END,
+         'performer', '데모 농장주', 'notes', ''));
+    END IF;
+
+    -- 매일 08:00: 가축 건강 점검
     INSERT INTO records (user_id, barn_id, type, title, created_at, form_data) VALUES
-    (demo_user, CASE WHEN d % 2 = 0 THEN barn_cow ELSE barn_pig END, '소독', '축사 내부 분무 소독',
-     LEAST(today_kst - make_interval(days => d) + interval '07:30', now_min),
-     jsonb_build_object(
-       'barnName', CASE WHEN d % 2 = 0 THEN '1번 한우동' ELSE '2번 돈사' END,
-       'barnKind', CASE WHEN d % 2 = 0 THEN '소' ELSE '돼지' END,
-       'disinfectTarget', '축사 내부 분무 소독',
-       'method', '분무', 'chemical', '버콘S', 'concentration', '1:200',
-       'amount', '20L', 'area', CASE WHEN d % 2 = 0 THEN '약 300㎡' ELSE '약 450㎡' END,
-       'performer', '데모 농장주', 'notes', '')),
     (demo_user, barn_cow, '건강', '가축 건강 일일 점검',
      LEAST(today_kst - make_interval(days => d) + interval '08:00', now_min),
      jsonb_build_object(
@@ -131,4 +144,35 @@ BEGIN
   RAISE NOTICE 'q03 정답: 차량 기록이 없는 날 = % (실행일 기준 %일 전, KST)',
     to_char((today_kst - make_interval(days => no_vehicle_day)) AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD'),
     no_vehicle_day;
+
+  -- q01 정답: 오늘 미완료 필수 일간 항목 (감액 위험 큰 순, 같으면 체크리스트 순서)
+  -- 아래 목록은 supabase/functions/_shared/checklist.ts의 일간·필수 항목과 AUTO_CHECK_MAP을 옮긴 것.
+  -- 판정도 같다: form_data.checklist_item이 있으면 그 항목만, 없으면 기록 type으로 매핑, 오늘(KST) 기록만.
+  -- (데모 축종은 소·돼지, 근로자 항목은 앱 기본값처럼 제외. f1은 매핑되는 type이 없어 checklist_item 기록으로만 완료)
+  SELECT string_agg(
+           t.title || CASE WHEN t.penalty > 0 THEN ' (감액 위험 ' || t.penalty || '%)' ELSE '' END,
+           ', ' ORDER BY t.penalty DESC, t.ord)
+    INTO q01_answer
+  FROM (VALUES
+    (1,  'h1', '가축 건강 일일 점검',       10, '건강'),
+    (2,  'h2', '폐사 개체 기록 및 신고',      0, '건강'),
+    (3,  'd1', '소독조 소독액 농도 확인',    20, '소독'),
+    (4,  'd2', '출입구 소독시설 가동 기록',   0, '소독'),
+    (5,  'd3', '전실(前室) 소독 현황 점검',  20, '소독'),
+    (6,  'v1', '사료 차량 출입 기록',        10, '차량'),
+    (7,  'v2', '차량 하부 소독 실시',         0, '차량'),
+    (8,  'f1', 'CCTV 정상 작동 확인',         0, NULL),
+    (9,  'r1', '일일 예찰 기록 작성',        10, '건강'),
+    (10, 'r2', '소독 일지 작성',              0, '소독')
+  ) AS t(ord, id, title, penalty, rec_type)
+  WHERE NOT EXISTS (
+    SELECT 1 FROM records r
+    WHERE r.user_id = demo_user
+      AND r.created_at >= today_kst AND r.created_at < today_kst + interval '1 day'
+      AND (r.form_data->>'checklist_item' = t.id
+           OR (coalesce(r.form_data->>'checklist_item', '') = '' AND r.type = t.rec_type))
+  );
+  RAISE NOTICE 'q01 정답: 오늘(%) 미완료 필수 항목 = %',
+    to_char(today_kst AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD'),
+    coalesce(q01_answer, '없음');
 END $$;
