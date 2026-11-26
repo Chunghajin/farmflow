@@ -178,7 +178,8 @@ AI 평가
 - [x] `scripts/eval-questions.json`에 질문 10개 채우기(11/27, `4b25ab8`)
 - [ ] 평가 직전에 `demo.sql`을 다시 실행해 NOTICE로 나오는 q01 정답(오늘 미완료 필수 항목)과 q03 정답 날짜를 기록
 - [ ] `SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=... EVAL_PASSWORD=... node scripts/eval-ai.mjs` 실행(로그인 정보 필수) → 40행 모두 status `ok`인지
-- [ ] 블라인드 채점용 사본 만들기: condition_id·condition·use_context·temperature·sources·tools_used·latency_ms 열을 숨기고 행 순서를 섞음(`eval-rubric.md`)
+- [x] ~~블라인드 채점용 사본 만들기~~ → `eval-ai.mjs`가 자동 생성(`5fa1ceb`)
+- [ ] 채점자에게는 `eval-<시각>-blind.csv`만 전달하고, 채점이 끝난 뒤 `-key.csv`로 맞춰 보기
 - [ ] `x-eval-key` 없이 `eval` 옵션을 보내면 무시되는지(응답에 `eval` 필드 없음)
 - [ ] `scripts/eval-results/`를 git에 올릴지 결정
 
@@ -297,3 +298,28 @@ consultant-rag 농장 context (11/27 추가)
 - `demo.sql`: 여전히 **실행해 보지 못했다**(로컬 DB 없음). 첫 실행 때 NOTICE 두 줄(q01, q03 정답)이 나오는지 확인한다.
 - `eval-ai.mjs`: `node --check` 통과(주석만 바뀜)
 - tsc·deno check: 이번 변경은 SQL·JSON·Markdown·주석뿐이라 대상 코드가 없다. 앞선 11/27 작업의 확인 결과가 그대로 유효하다.
+
+### 추가 작업 2 (같은 날)
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `5fa1ceb` | 평가 스크립트가 블라인드 채점 사본과 정답 키 파일을 함께 생성. 기준표 안내 수정 | `scripts/eval-ai.mjs`, `scripts/eval-rubric.md` |
+| `2dbcf31` | CLAUDE.md에 작업 규칙 추가: 응답은 한국어로, 작업마다 DEVLOG 기록 | `CLAUDE.md` |
+
+#### 평가 결과 파일 (`scripts/eval-results/`)
+- `eval-<시각>.csv`: 조건이 모두 들어 있는 전체 결과. 채점이 끝날 때까지 채점자에게 주지 않는다.
+- `eval-<시각>-blind.csv`: 블라인드 채점용
+  - 빠진 열: 조건 열(`condition_id`, `condition`, `use_context`, `temperature`), `sources`, `tools_used`, `latency_ms`, `status`, `error`
+  - 행 순서: 무작위로 섞었다(crypto.randomInt 기반 Fisher–Yates).
+  - `answer_id`(A01~A40): 섞은 순서대로 매겨서 id로도 조건을 짐작할 수 없다.
+  - 채점 칸: 기준별 빈 칸(정확성, 근거제시, 환각억제, 농장맞춤성, 안전(q04), 채점메모)
+- `eval-<시각>-key.csv`: 정답 키. `answer_id`별 질문·조건과 숨긴 열 전부. 채점 후 `answer_id`로 blind 파일과 맞춰 본다.
+
+#### 확인 결과
+- 모의 서버로 실제 질문 파일 40회 호출: 세 파일 모두 40행
+- 블라인드 파일에 조건을 드러내는 열이 없음
+- 행 순서가 원래 순서와 다름
+- 정답 키로 맞추면 질문·조건별 답변이 원래 결과와 정확히 일치
+
+#### 남은 문제
+- 답변 문체로 조건을 짐작할 수 있다. 예를 들어 baseline은 마크다운 기호를 쓰고 farmflow는 금지돼 있다. 답변 내용을 고치면 평가가 왜곡되므로 손대지 않았고, 기준표에 "짐작이 되더라도 기준표대로만 채점"을 적었다.
