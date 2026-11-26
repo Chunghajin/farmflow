@@ -212,8 +212,8 @@ export default function QaChatScreen() {
         const r = await callRag('graph-rag', { question: q, nearbyAlerts });
         addMessage('ai', r.answer);
       } else if (category.id === 'legal' || category.id === 'multimodal') {
-        // CCTV·방역일지 작성 기준/보관 의무도 법령·지침 문서에서 찾으므로 legal-rag를 함께 사용
-        const r = await callRag('legal-rag', { question: q });
+        // 같은 legal-rag를 쓰되 category로 프롬프트를 나눈다(multimodal: 방역일지·CCTV·출입기록 의무)
+        const r = await callRag('legal-rag', { question: q, category: category.id });
         addMessage('ai', r.answer);
       } else if (category.id === 'defense') {
         const r = await callRag('defense-rag', { question: q });
