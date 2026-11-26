@@ -3,6 +3,29 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const MODEL = 'gemini-2.5-flash';
 
+// service role 클라이언트: RLS가 적용되지 않으므로 사용자 데이터 조회 시 반드시 검증된 user.id로 필터링할 것
+const supabaseAdmin = createClient(
+  Deno.env.get('SUPABASE_URL')!,
+  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+);
+
+type Source = { source: string; chunk: string };
+
+// ── 요청자 확인: Authorization 헤더의 사용자 JWT 검증 ───────────────
+// 요청 body의 userId는 신뢰하지 않는다. 토큰이 없거나 anon 키이거나 검증에 실패하면 null(비로그인 취급).
+async function getAuthUserId(req: Request): Promise<string | null> {
+  const header = req.headers.get('authorization') ?? '';
+  const token = header.replace(/^Bearer\s+/i, '').trim();
+  if (!token || token === Deno.env.get('SUPABASE_ANON_KEY')) return null;
+  try {
+    const { data, error } = await supabaseAdmin.auth.getUser(token);
+    if (error || !data?.user) return null;
+    return data.user.id;
+  } catch {
+    return null;
+  }
+}
+
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function toolMafraOutbreakRisk(region: string): Promise<string | null> {
   const apiKey = Deno.env.get('MAFRA_API_KEY');
@@ -49,12 +72,9 @@ async function embedQuery(text: string): Promise<number[]> {
 }
 
 // ── Tool 1: SQL DB — 최근 방역 기록 조회 ──────────────────────────
+// userId는 반드시 getAuthUserId로 검증된 값만 넘길 것
 async function toolSqlFarmRecords(userId: string): Promise<string> {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('records')
     .select('type, title, created_at')
     .eq('user_id', userId)
@@ -72,18 +92,19 @@ async function toolSqlFarmRecords(userId: string): Promise<string> {
 }
 
 // ── Tool 2: Vector DB — 방역 지침·법령 검색 ───────────────────────
-async function toolVectorSearch(query: string): Promise<string> {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+async function toolVectorSearch(query: string): Promise<{ text: string; sources: Source[] }> {
   const embedding = await embedQuery(query);
-  const { data, error } = await supabase.rpc('search_legal_docs', {
+  const { data, error } = await supabaseAdmin.rpc('search_legal_docs', {
     query_embedding: embedding,
     match_count: 3,
   });
-  if (error || !data || data.length === 0) return '';
-  return (data as any[]).map((row, i) => `[${i + 1}] ${row.chunk}`).join('\n\n');
+  if (error || !data || data.length === 0) return { text: '', sources: [] };
+  const sources: Source[] = (data as any[]).map(row => ({
+    source: String(row.source ?? ''),
+    chunk: String(row.chunk ?? ''),
+  }));
+  const text = sources.map((s, i) => `[${i + 1}] ${s.chunk}`).join('\n\n');
+  return { text, sources };
 }
 
 // ── Planner: 키워드 기반 도구 선택 ────────────────────────────────
@@ -106,7 +127,8 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
 async function generateConsultantAnswer(
   question: string,
-  toolResults: Record<string, string>
+  toolResults: Record<string, string>,
+  authenticated: boolean
 ): Promise<string> {
   const sections: string[] = [];
   if (toolResults.records) sections.push(`=== 최근 방역 기록 ===\n${toolResults.records}`);
@@ -115,14 +137,19 @@ async function generateConsultantAnswer(
 
   const context = sections.join('\n\n');
   const hasRecords = !!toolResults.records && toolResults.records !== '최근 방역 기록 없음';
+  const recordsNote = authenticated
+    ? ''
+    : '\n(참고: 사용자가 로그인하지 않아 이 농장의 방역 기록은 제공되지 않았습니다. 농장 기록이 필요한 질문이면 기록을 확인할 수 없다고 답하세요.)\n';
 
   const prompt = `당신은 농장주를 돕는 가축방역 전문 도우미입니다.
-${context ? `\n${context}\n` : ''}
+${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음)\n'}${recordsNote}
 질문: ${question}
 
 [답변 규칙 — 절대 준수]
-- 쉬운 말로 작성하되 구체적인 수치·주기·방법 포함
-- ${hasRecords ? '농장 기록을 바탕으로 ' : ''}해야 할 것 ①②③ 번호로 2~3가지
+- 위에 제공된 방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+- 가축의 증상·폐사·질병 의심에 관한 질문에는 병명을 진단하거나 단정하지 말 것. 즉시 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 첫 부분에서 안내
+- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
+- 근거가 있을 때 ${hasRecords ? '농장 기록을 바탕으로 ' : ''}해야 할 것 ①②③ 번호로 2~3가지
 - 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
 - 법 조항 번호 절대 금지
 - "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
@@ -158,21 +185,30 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { question, userId } = await req.json();
+    // body의 userId는 무시하고, 검증된 JWT의 사용자만 사용
+    const { question } = await req.json();
     if (!question) throw new Error('질문이 없습니다.');
+    const userId = await getAuthUserId(req);
+    const authenticated = !!userId;
 
     // Step 1: Plan
     const planResult = plan(question);
+    // 비로그인이라 기록 조회를 건너뛰는 경우, 지침 검색은 반드시 수행
+    if (planResult.useRecords && !authenticated) planResult.useVector = true;
 
     // Step 2: Execute tools in parallel
     const toolResults: Record<string, string> = {};
+    let sources: Source[] = [];
     const promises: Promise<void>[] = [];
 
     if (planResult.useRecords && userId) {
       promises.push(toolSqlFarmRecords(userId).then(r => { toolResults.records = r; }));
     }
     if (planResult.useVector) {
-      promises.push(toolVectorSearch(question).then(r => { if (r) toolResults.vector = r; }));
+      promises.push(toolVectorSearch(question).then(r => {
+        if (r.text) toolResults.vector = r.text;
+        sources = r.sources;
+      }));
     }
     if (planResult.useKahis) {
       promises.push(toolMafraOutbreakRisk(planResult.region).then(r => { if (r) toolResults.kahis = r; }));
@@ -181,9 +217,14 @@ Deno.serve(async (req) => {
     await Promise.all(promises);
 
     // Step 3: Reason & generate
-    const answer = await generateConsultantAnswer(question, toolResults);
+    const answer = await generateConsultantAnswer(question, toolResults, authenticated);
 
-    return new Response(JSON.stringify({ answer, toolsUsed: Object.keys(toolResults) }), {
+    return new Response(JSON.stringify({
+      answer,
+      sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
+      authenticated,      // false면 농장 기록 없이 답변함
+      toolsUsed: Object.keys(toolResults),
+    }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {
