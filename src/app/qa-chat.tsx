@@ -13,11 +13,17 @@ import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { extractRegionKeywords } from '../lib/notification-engine';
 
+type RagSource = { source: string; chunk: string };
+
 type Message = {
   id: string;
   role: 'user' | 'ai';
   text: string;
+  sources?: RagSource[];   // 답변에 참고한 지침 조각 (consultant-rag)
+  loginHint?: boolean;     // 비로그인이라 농장 기록 없이 답변한 경우
 };
+
+type RagResult = { answer: string; sources: RagSource[]; authenticated?: boolean };
 
 type Block =
   | { type: 'para'; text: string }
@@ -89,10 +95,18 @@ const BASE = `${SUPABASE_URL}/functions/v1`;
 // 가축질병 의심 신고 전화
 const REPORT_PHONES = ['1588-4060', '1588-9060'];
 
-async function callRag(endpoint: string, body: Record<string, unknown>): Promise<string> {
+// accessToken을 주면 사용자 JWT로, 없으면 anon 키로 호출한다.
+async function callRag(
+  endpoint: string,
+  body: Record<string, unknown>,
+  accessToken?: string,
+): Promise<RagResult> {
   const res = await fetch(`${BASE}/${endpoint}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'authorization': `Bearer ${SUPABASE_ANON_KEY}` },
+    headers: {
+      'content-type': 'application/json',
+      'authorization': `Bearer ${accessToken ?? SUPABASE_ANON_KEY}`,
+    },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -100,7 +114,21 @@ async function callRag(endpoint: string, body: Record<string, unknown>): Promise
     throw new Error(err.error ?? `서버 오류: ${res.status}`);
   }
   const json = await res.json();
-  return json.answer ?? '답변을 가져올 수 없습니다.';
+  const sources: RagSource[] = Array.isArray(json.sources)
+    ? json.sources
+        .filter((s: any) => s && typeof s.chunk === 'string' && s.chunk.trim())
+        .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
+    : [];
+  return {
+    answer: json.answer ?? '답변을 가져올 수 없습니다.',
+    sources,
+    authenticated: typeof json.authenticated === 'boolean' ? json.authenticated : undefined,
+  };
+}
+
+// 원본 파일명에서 확장자를 떼어 표시용 이름으로
+function sourceLabel(source: string): string {
+  return source.replace(/\.(docx?|pdf|hwpx?|txt)$/i, '') || '지침 문서';
 }
 
 export default function QaChatScreen() {
@@ -184,9 +212,13 @@ export default function QaChatScreen() {
     ]);
   };
 
-  const addMessage = useCallback((role: 'user' | 'ai', text: string) => {
+  const addMessage = useCallback((
+    role: 'user' | 'ai',
+    text: string,
+    extra?: Pick<Message, 'sources' | 'loginHint'>,
+  ) => {
     const id = String(msgIdRef.current++);
-    setMessages(prev => [...prev, { id, role, text }]);
+    setMessages(prev => [...prev, { id, role, text, ...extra }]);
     setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
   }, []);
 
@@ -199,26 +231,33 @@ export default function QaChatScreen() {
     setLoading(true);
 
     try {
-      let answer: string;
       if (category.id === 'epidemiology') {
-        answer = await callRag('graph-rag', { question: q, nearbyAlerts });
+        const r = await callRag('graph-rag', { question: q, nearbyAlerts });
+        addMessage('ai', r.answer);
       } else if (category.id === 'legal' || category.id === 'multimodal') {
         // CCTV·방역일지 작성 기준/보관 의무도 법령·지침 문서에서 찾으므로 legal-rag를 함께 사용
-        answer = await callRag('legal-rag', { question: q });
+        const r = await callRag('legal-rag', { question: q });
+        addMessage('ai', r.answer);
       } else if (category.id === 'defense') {
-        answer = await callRag('defense-rag', { question: q });
+        const r = await callRag('defense-rag', { question: q });
+        addMessage('ai', r.answer);
       } else if (category.id === 'consultant') {
-        answer = await callRag('consultant-rag', { question: q, userId });
+        // 서버가 JWT로 본인을 확인하도록 로그인 세션의 access_token을 보낸다 (userId는 보내지 않음)
+        const { data: { session } } = await supabase.auth.getSession();
+        const r = await callRag('consultant-rag', { question: q }, session?.access_token);
+        addMessage('ai', r.answer, {
+          sources: r.sources.length > 0 ? r.sources : undefined,
+          loginHint: r.authenticated === false,
+        });
       } else {
-        answer = '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.';
+        addMessage('ai', '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.');
       }
-      addMessage('ai', answer);
     } catch (e: any) {
       addMessage('ai', '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }
-  }, [loading, category.id, addMessage]);
+  }, [loading, category.id, addMessage, nearbyAlerts]);
 
   const renderMessage = ({ item }: { item: Message }) => {
     const isUser = item.role === 'user';
@@ -237,6 +276,24 @@ export default function QaChatScreen() {
             ? <Text style={[styles.bubbleText, styles.bubbleTextUser]}>{item.text}</Text>
             : <AiText text={item.text} baseStyle={styles.bubbleText} accent={category.accent} />
           }
+          {!isUser && item.sources && item.sources.length > 0 && (
+            <View style={styles.sourcesWrap}>
+              <Text style={[styles.sourcesTitle, { color: category.accent }]}>참고한 지침</Text>
+              {item.sources.map((s, i) => (
+                <View key={i} style={styles.sourceItem}>
+                  <Text style={styles.sourceName} numberOfLines={1}>
+                    {i + 1}. {sourceLabel(s.source)}
+                  </Text>
+                  <Text style={styles.sourceChunk} numberOfLines={2}>
+                    {s.chunk.replace(/\s+/g, ' ').trim()}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {!isUser && item.loginHint && (
+            <Text style={styles.loginHint}>로그인하면 우리 농장 기록을 반영해 답변합니다</Text>
+          )}
         </View>
       </View>
     );
@@ -394,6 +451,18 @@ const styles = StyleSheet.create({
   bubbleAi: { borderBottomLeftRadius: 4, borderLeftWidth: 3 },
   bubbleText: { fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 26 },
   bubbleTextUser: { color: Semantic.fgOnBrand },
+
+  sourcesWrap: {
+    marginTop: Spacing.s3, paddingTop: Spacing.s2, gap: 6,
+    borderTopWidth: 1, borderTopColor: Semantic.hairline,
+  },
+  sourcesTitle: { fontSize: 12, fontWeight: '800' },
+  sourceItem: { gap: 2 },
+  sourceName: { fontSize: 12, fontWeight: '700', color: Semantic.fgDefault },
+  sourceChunk: { fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+  loginHint: {
+    marginTop: Spacing.s2, fontSize: 12, fontWeight: '600', color: Semantic.fgSubtle,
+  },
 
   loadingRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
