@@ -8,11 +8,10 @@ export type FormAutoFill = {
   notes: string;
 };
 
+// 외부(Gemini)로 보내는 농장 정보는 축종·두수로 한정한다. 주소·축사명 등 식별 정보는 넣지 않는다.
 export type BarnContext = {
-  name?: string;
   kind?: string;
   headCount?: string;
-  address?: string;
 };
 
 export async function analyzeImageForForm(imageUrl: string, barn?: BarnContext): Promise<FormAutoFill> {
@@ -30,11 +29,9 @@ export async function analyzeImageForForm(imageUrl: string, barn?: BarnContext):
 
     const barnInfo = barn
       ? [
-          barn.name      && `축사명: ${barn.name}`,
           barn.kind      && `축종: ${barn.kind}`,
           barn.headCount && `사육 두수: ${barn.headCount}두`,
-          barn.address   && `주소: ${barn.address}`,
-        ].filter(Boolean).join('\n')
+        ].filter(Boolean).join('\n') || null
       : null;
 
     const prompt = `이 사진은 가축 농장 방역 기록 사진입니다.${barnInfo ? `\n\n[농장 정보]\n${barnInfo}\n\n위 농장 정보를 참고하여` : ''} 사진을 분석해 아래 JSON만 반환하세요 (설명 없이):
