@@ -6,7 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
-import { createRecord, saveRecordFormData, stampTxHash, fetchRecords, hasCctvCameras } from '../lib/db';
+import { createRecord, saveRecordFormData, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
+import { supabase } from '../lib/supabase';
 import { useNotifStore } from '../lib/notification-store';
 
 const HAS_WORKERS_KEY  = 'farm_has_foreign_workers';
@@ -25,6 +26,8 @@ const AUTO_CHECK_MAP: Record<string, string[]> = {
 // ─── 타입 ────────────────────────────────────────────────────────────────────
 
 type Freq = 'daily' | 'weekly' | 'monthly';
+// barns.kind / profiles.farm_types에 저장되는 값 그대로 (add-barn.tsx, edit-barn.tsx, farm-setup.tsx와 동일)
+type Species = '소' | '돼지' | '닭' | '오리' | '염소·양' | '기타';
 type CheckCategory = 'disinfection' | 'vehicle' | 'facility' | 'record' | 'pest' | 'health' | 'worker' | 'education';
 
 interface CheckTask {
@@ -37,6 +40,7 @@ interface CheckTask {
   penalty?: string;
   done: boolean;
   link?: string;
+  species?: Species[];   // 해당 축종 전용 항목. 없으면 모든 축종 공통
 }
 
 // ─── 메타 ────────────────────────────────────────────────────────────────────
@@ -84,9 +88,9 @@ const INITIAL_TASKS: CheckTask[] = [
   { id: 'f3', freq: 'weekly', category: 'facility', title: '오폐수 처리시설 점검',           desc: '누수, 악취, 처리 용량 이상 여부 확인',   mandatory: false,                 done: false, link: '/camera' },
   { id: 'f4', freq: 'weekly', category: 'facility', title: '신발소독조·대인소독시설 점검',   desc: '소독액 교체 및 시설 정상 작동 여부',     mandatory: true,  penalty: '-10%', done: false, link: '/camera' },
   { id: 'f7', freq: 'weekly', category: 'facility', title: '차량소독시설 상태 점검',         desc: '소독 분무 노즐·압력·소독액 교체 확인',   mandatory: true,                  done: false, link: '/camera' },
-  { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penalty: '-20%', done: false, link: '/camera' },
-  { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false,                 done: false, link: '/camera' },
-  { id: 'p3', freq: 'weekly', category: 'pest',     title: '쥐약·포획 장치 점검',            desc: '설치류 먹이통 상태 및 포획 여부 확인',   mandatory: false,                 done: false, link: '/camera' },
+  { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penalty: '-20%', done: false, link: '/camera', species: ['소'] },
+  { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false,                 done: false, link: '/camera', species: ['소'] },
+  { id: 'p3', freq: 'weekly', category: 'facility', title: '쥐약·포획 장치 점검',            desc: '설치류 먹이통 상태 및 포획 여부 확인',   mandatory: false,                 done: false, link: '/camera' },
   { id: 'w3', freq: 'weekly', category: 'worker',   title: '외국인 근로자 방역교육 실시',      desc: '주간 방역수칙 재교육 및 이해도 점검',     mandatory: false,                 done: false, link: '/education' },
 
   // ── 월간 ──────────────────────────────────────────────────────────────────
@@ -97,6 +101,25 @@ const INITIAL_TASKS: CheckTask[] = [
   { id: 'm2', freq: 'monthly', category: 'facility',  title: '전실·소독시설 유지보수',  desc: '노후 부품 교체, 누수 보수, 소독조 청소',     mandatory: false, done: false, link: '/camera' },
   { id: 'm3', freq: 'monthly', category: 'facility',  title: 'CCTV·급수시설 점검',    desc: 'CCTV 녹화 상태, 저장 용량, 급수 이상 여부', mandatory: false, done: false, link: '/camera' },
 ];
+
+// ─── 축종 필터 ────────────────────────────────────────────────────────────────
+
+// 축사(barns.kind)의 축종을 우선 사용하고, 축사가 없으면 농장 설정(profiles.farm_types)을 쓴다.
+// 둘 다 없으면 null → 전체 항목 표시
+async function loadFarmKinds(userId: string): Promise<Set<string> | null> {
+  const barns = await fetchBarns(userId);
+  const fromBarns = barns.map(b => b.kind).filter((k): k is string => !!k);
+  if (fromBarns.length > 0) return new Set(fromBarns);
+
+  const { data } = await supabase.from('profiles').select('farm_types').eq('id', userId).single();
+  const fromProfile: string[] = Array.isArray(data?.farm_types) ? data.farm_types : [];
+  return fromProfile.length > 0 ? new Set(fromProfile) : null;
+}
+
+function matchesSpecies(task: CheckTask, farmKinds: Set<string> | null): boolean {
+  if (!task.species || farmKinds === null) return true;
+  return task.species.some(k => farmKinds.has(k));
+}
 
 // ─── 날짜 레이블 ──────────────────────────────────────────────────────────────
 
@@ -128,6 +151,8 @@ export default function ChecklistScreen() {
   const [vehicleNone, setVehicleNone] = useState(false);
   const [autoCheckedIds, setAutoCheckedIds] = useState<string[]>([]);
   const [hasCctv, setHasCctv] = useState<boolean | null>(null);
+  // 사용자 농장의 축종 집합. null이면 아직 모르거나 정보가 없음 → 전체 항목 표시
+  const [farmKinds, setFarmKinds] = useState<Set<string> | null>(null);
   const [activeMilestone, setActiveMilestone] = useState<number | null>(null);
   const shownMilestones = useRef<Record<Freq, Set<number>>>({
     daily: new Set(), weekly: new Set(), monthly: new Set(),
@@ -143,6 +168,7 @@ export default function ChecklistScreen() {
     });
     if (userId) {
       hasCctvCameras(userId).then(has => setHasCctv(has)).catch(() => {});
+      loadFarmKinds(userId).then(setFarmKinds).catch(() => setFarmKinds(null));
       fetchRecords(userId).then(records => {
         const now = new Date();
 
@@ -211,11 +237,12 @@ export default function ChecklistScreen() {
 
   const isDone = (task: CheckTask) => task.done || autoCheckedIds.includes(task.id);
 
-  const tabTasks   = tasks.filter(t =>
-    t.freq === activeFreq &&
+  const isVisible = (t: CheckTask) =>
     (t.category !== 'worker' || hasWorkers === true) &&
-    (t.category !== 'vehicle' || !vehicleNone)
-  );
+    (t.category !== 'vehicle' || !vehicleNone) &&
+    matchesSpecies(t, farmKinds);
+
+  const tabTasks   = tasks.filter(t => t.freq === activeFreq && isVisible(t));
   const done       = tabTasks.filter(t => isDone(t)).length;
   const total      = tabTasks.length;
   const mandTotal  = tabTasks.filter(t => t.mandatory).length;
@@ -327,7 +354,7 @@ export default function ChecklistScreen() {
       <View style={s.tabBar}>
         {(['daily', 'weekly', 'monthly'] as Freq[]).map(f => {
           const meta   = FREQ_META[f];
-          const fTasks = tasks.filter(t => t.freq === f);
+          const fTasks = tasks.filter(t => t.freq === f && isVisible(t));
           const fDone  = fTasks.filter(t => t.done || autoCheckedIds.includes(t.id)).length;
           const active = activeFreq === f;
           return (
