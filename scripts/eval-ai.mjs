@@ -6,9 +6,12 @@
 //   baseline : 도구·자료·답변 규칙 없이 질문만 보낸 순수 LLM 기준선 (eval.useContext = false)
 //   farmflow : FarmFlow 파이프라인(기록·지침 검색 + 답변 규칙) (eval.useContext = true)
 //
-// 사용법
-//   SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... node scripts/eval-ai.mjs
-//   (선택) EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호>  → 로그인해서 농장 기록까지 반영된 조건으로 평가
+// 사용법 (consultant-rag는 로그인 사용자만 호출할 수 있으므로 데모 계정 로그인이 필요)
+//   SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호> \
+//     node scripts/eval-ai.mjs
+//
+// 블라인드 채점(scripts/eval-rubric.md): 채점할 때는 condition·condition_id·use_context·temperature·
+// sources·tools_used 열을 숨긴다(sources·tools_used도 farmflow 조건에서만 값이 있어 조건이 드러남).
 //
 // 옵션
 //   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
@@ -29,8 +32,8 @@ const CONDITIONS = [
 ];
 
 const COLUMNS = [
-  'question_id', 'question', 'expected', 'condition', 'use_context', 'temperature',
-  'answer', 'sources', 'tools_used', 'authenticated', 'latency_ms', 'status', 'error',
+  'question_id', 'question', 'expected', 'notes', 'condition_id', 'condition', 'use_context', 'temperature',
+  'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 // ── 인자·환경변수 ────────────────────────────────────────────────
@@ -85,6 +88,7 @@ async function loadQuestions(file) {
     id: ids[i],
     question: q.question.trim(),
     expected: typeof q.expected === 'string' ? q.expected : '',
+    notes: typeof q.notes === 'string' ? q.notes : '',
   }));
 }
 
@@ -106,13 +110,14 @@ async function signIn(supabaseUrl, anonKey, id, password) {
 
 // ── 호출 ────────────────────────────────────────────────────────
 async function callConsultant({ supabaseUrl, anonKey, evalKey, token }, question, cond) {
+  // token: 데모 계정 access_token (필수)
   const started = Date.now();
   try {
     const res = await fetch(`${supabaseUrl}/functions/v1/consultant-rag`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${token ?? anonKey}`,
+        authorization: `Bearer ${token}`,
         apikey: anonKey,
         'x-eval-key': evalKey,
       },
@@ -137,7 +142,6 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token }, question
       answer: json.answer ?? '',
       sources: Array.isArray(json.sources) ? json.sources.map(s => s?.source ?? '').filter(Boolean).join(' ; ') : '',
       tools: Array.isArray(json.toolsUsed) ? json.toolsUsed.join(' ; ') : '',
-      authenticated: json.authenticated,
     };
   } catch (e) {
     return { latency: Date.now() - started, status: 'network_error', error: e.message };
@@ -164,16 +168,14 @@ async function main() {
   const supabaseUrl = requireEnv('SUPABASE_URL').replace(/\/+$/, '');
   const anonKey = requireEnv('SUPABASE_ANON_KEY');
   const evalKey = requireEnv('EVAL_KEY');
+  const evalId = requireEnv('EVAL_ID');
+  const evalPassword = requireEnv('EVAL_PASSWORD');
 
   const questions = await loadQuestions(args.questions);
 
-  let token;
-  if (process.env.EVAL_ID && process.env.EVAL_PASSWORD) {
-    token = await signIn(supabaseUrl, anonKey, process.env.EVAL_ID, process.env.EVAL_PASSWORD);
-    console.log('🔑 로그인 완료: 농장 기록이 반영된 조건으로 평가합니다.');
-  } else {
-    console.log('ℹ️  EVAL_ID/EVAL_PASSWORD 없음: 비로그인(지침만) 조건으로 평가합니다.');
-  }
+  // consultant-rag는 로그인 사용자 JWT가 없으면 401 → 데모 계정으로 로그인
+  const token = await signIn(supabaseUrl, anonKey, evalId, evalPassword);
+  console.log('🔑 로그인 완료: 데모 계정의 농장 기록·체크리스트가 반영된 조건으로 평가합니다.');
 
   const total = questions.length * CONDITIONS.length;
   console.log(`▶ 질문 ${questions.length}개 × 조건 ${CONDITIONS.length}개 = ${total}회 호출`);
@@ -188,13 +190,14 @@ async function main() {
         question_id: q.id,
         question: q.question,
         expected: q.expected,
+        notes: q.notes,
+        condition_id: `${cond.condition}-${cond.temperature}`,   // eval-rubric.md의 조건 이름(baseline-0.1 등)
         condition: cond.condition,
         use_context: cond.useContext,
         temperature: cond.temperature,
         answer: r.answer ?? '',
         sources: r.sources ?? '',
         tools_used: r.tools ?? '',
-        authenticated: r.authenticated ?? '',
         latency_ms: r.latency,
         status: r.status,
         error: r.error ?? '',
