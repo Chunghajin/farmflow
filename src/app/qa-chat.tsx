@@ -199,15 +199,15 @@ export default function QaChatScreen() {
       let answer: string;
       if (category.id === 'epidemiology') {
         answer = await callRag('graph-rag', { question: q, nearbyAlerts });
-      } else if (category.id === 'legal') {
+      } else if (category.id === 'legal' || category.id === 'multimodal') {
+        // CCTV·방역일지 작성 기준/보관 의무도 법령·지침 문서에서 찾으므로 legal-rag를 함께 사용
         answer = await callRag('legal-rag', { question: q });
       } else if (category.id === 'defense') {
         answer = await callRag('defense-rag', { question: q });
       } else if (category.id === 'consultant') {
         answer = await callRag('consultant-rag', { question: q, userId });
       } else {
-        await new Promise(r => setTimeout(r, 1500));
-        answer = '답변을 준비 중입니다.';
+        answer = '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.';
       }
       addMessage('ai', answer);
     } catch (e: any) {
