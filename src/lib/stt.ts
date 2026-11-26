@@ -1,9 +1,9 @@
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
+import { callEdgeAsUser } from './edge';
 
-const GEMINI_KEY = process.env.EXPO_PUBLIC_GEMINI_KEY!;
-const MODEL = 'gemini-2.5-flash';
+// 받아쓰기는 Edge Function(ai-assist, task: transcribe)이 로그인 사용자 확인 후 Gemini로 처리한다.
 
 let _recording: Audio.Recording | null = null;
 
@@ -46,29 +46,13 @@ export async function stopAndTranscribe(): Promise<string> {
 
   const mimeType = Platform.OS === 'android' ? 'audio/3gpp' : 'audio/m4a';
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { inlineData: { mimeType, data: base64 } },
-            {
-              text: '이 음성을 한국어로 정확히 받아쓰기해 주세요. 받아쓰기한 텍스트만 출력하고 다른 설명은 하지 마세요.',
-            },
-          ],
-        }],
-        generationConfig: { temperature: 0, maxOutputTokens: 500 },
-      }),
-    }
-  );
-
-  if (!res.ok) throw new Error(`음성 인식 오류: ${res.status}`);
-
-  const json = await res.json();
-  const text: string = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+  // 비로그인이면 EdgeAuthError('로그인이 필요합니다.')가 그대로 올라간다
+  const { text: raw } = await callEdgeAsUser<{ text?: string }>('ai-assist', {
+    task: 'transcribe',
+    audioBase64: base64,
+    mimeType,
+  });
+  const text = (raw ?? '').trim();
 
   if (!text) throw new Error('음성을 인식하지 못했습니다. 다시 시도해 주세요.');
   return text;

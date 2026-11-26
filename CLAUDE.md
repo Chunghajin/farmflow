@@ -24,7 +24,7 @@ npx tsc --noEmit                  # 타입 검사
 
 ## 환경변수
 
-- 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_GEMINI_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다.
+- 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다. Gemini 키 같은 유료·비밀 키는 절대 `EXPO_PUBLIC_*`로 두지 말고 Edge Function 시크릿으로만 둡니다.
 - Edge Function 시크릿: `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`.
 - GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY`.
 
@@ -48,7 +48,7 @@ npx tsc --noEmit                  # 타입 검사
 - 법령·지침 RAG(`legal-rag`, `defense-rag`, `consultant-rag`)는 모두 `search_legal_docs(query_embedding, match_count)` RPC를 공유합니다. 반환 행에는 `chunk`와 `source`(원본 파일명)가 있습니다. `graph-rag`는 `graph_nodes`/`graph_edges`(001, 002 마이그레이션, 데모 시드 포함)로 전파 경로를 추론합니다.
 - 프롬프트는 공통으로 마크다운 기호 금지, 법 조항 번호 금지, 인사말 금지를 지시하고, 응답에서 인사말을 정규식으로 한 번 더 잘라냅니다. 화면(`AiText`)은 줄 단위로 번호/불릿/라벨만 해석하는 단순 파서입니다.
 - `analyze-snapshot`은 CCTV 스냅샷을 Gemini Vision으로 분류해 `records`(`source: 'cctv'`)를 만듭니다. 스케줄 모드는 모든 카메라를 순회하고, 수동 모드는 `camera_id`와 `snapshot_url`을 받습니다. 제조사별 스냅샷 API는 아직 TODO입니다.
-- 클라이언트에서 Gemini를 직접 호출하는 곳은 `src/lib/ai.ts`(`analyzeImageForForm`, `form-fill.tsx`에서 사용)와 `src/lib/stt.ts`(현재 호출하는 곳 없음)입니다.
+- 클라이언트는 Gemini를 직접 호출하지 않습니다. `src/lib/ai.ts`(`analyzeImageForForm`, `form-fill.tsx`에서 사용)와 `src/lib/stt.ts`(현재 호출하는 곳 없음)는 `src/lib/edge.ts`의 `callEdgeAsUser`로 `ai-assist` Edge Function을 호출합니다. `ai-assist`는 로그인 사용자 JWT를 확인한 뒤에만 Gemini를 부르고(`task`: `form-fill`, `transcribe`), 사진은 본인 폴더(`quarantine-images/{userId}/`) URL만 받습니다.
 
 ### 백그라운드 작업 (`.github/workflows/`)
 - `daily-push.yml`: 매일 cron으로 `send-push` Edge Function을 호출합니다(Web Push, VAPID).
