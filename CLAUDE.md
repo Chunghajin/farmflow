@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## 작업 규칙
+
+- 응답은 한국어로 합니다. 코드 식별자와 기술 용어는 원래 표기를 유지합니다.
+- 작업을 마칠 때마다 저장소 루트의 `DEVLOG.md`에 날짜별로 이어서 기록하고 커밋합니다. 커밋은 항목별로 나누고 메시지는 한국어로 씁니다.
+
 ## 프로젝트 개요
 
 FarmFlow(앱 이름 "팜플")는 축산 농가용 가축방역 관리 앱입니다. Expo(React Native, 주 타깃은 웹/PWA, Vercel 배포) 클라이언트와 Supabase(Postgres + Auth + Storage + Edge Functions), Gemini(`gemini-2.5-flash`, 임베딩은 `gemini-embedding-001` 768차원)로 구성됩니다. UI 문자열과 코드 주석은 한국어입니다.
