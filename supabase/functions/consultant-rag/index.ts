@@ -53,6 +53,36 @@ async function toolMafraOutbreakRisk(region: string): Promise<string | null> {
   }
 }
 
+// ── 평가 모드 ───────────────────────────────────────────────────
+// x-eval-key 헤더가 EVAL_KEY 시크릿과 일치할 때만 body.eval 옵션을 받는다. 그 외에는 조용히 무시.
+//   farmflow : 기존 파이프라인(도구 검색 + 답변 규칙). temperature만 바꿔 볼 수 있음
+//   baseline : 도구·자료·답변 규칙 없이 질문만 Gemini에 보내는 순수 LLM 기준선
+type EvalOptions = { condition: 'baseline' | 'farmflow'; useContext: boolean; temperature: number };
+
+const DEFAULT_TEMPERATURE = 0.1;
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+function parseEvalOptions(req: Request, raw: unknown): EvalOptions | null {
+  const secret = Deno.env.get('EVAL_KEY');
+  const given = req.headers.get('x-eval-key') ?? '';
+  if (!secret || !given || !timingSafeEqual(given, secret)) return null;
+  if (!raw || typeof raw !== 'object') return null;
+
+  const o = raw as Record<string, unknown>;
+  const useContext = o.useContext !== false;
+  const t = typeof o.temperature === 'number' && Number.isFinite(o.temperature)
+    ? Math.min(1, Math.max(0, o.temperature))
+    : DEFAULT_TEMPERATURE;
+  return { condition: useContext ? 'farmflow' : 'baseline', useContext, temperature: t };
+}
+
 // ── 임베딩 ─────────────────────────────────────────────────────────
 async function embedQuery(text: string): Promise<number[]> {
   const res = await fetch(
@@ -125,10 +155,34 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 }
 
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
+async function callGeminiText(prompt: string, temperature: number): Promise<string> {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature, maxOutputTokens: 500, thinkingConfig: { thinkingBudget: 0 } },
+      }),
+    }
+  );
+  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
+  const json = await res.json();
+  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+}
+
+// 평가용 기준선: 자료·규칙 없이 질문만 보낸다 (후처리도 하지 않음)
+async function generateBaselineAnswer(question: string, temperature: number): Promise<string> {
+  const text = await callGeminiText(question, temperature);
+  return text || '답변을 생성할 수 없습니다.';
+}
+
 async function generateConsultantAnswer(
   question: string,
   toolResults: Record<string, string>,
-  authenticated: boolean
+  authenticated: boolean,
+  temperature: number = DEFAULT_TEMPERATURE,
 ): Promise<string> {
   const sections: string[] = [];
   if (toolResults.records) sections.push(`=== 최근 방역 기록 ===\n${toolResults.records}`);
@@ -155,20 +209,7 @@ ${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음
 - "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
 - 인사말·마무리 인사 없이 첫 문장부터 바로 답변`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 500, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
-  const json = await res.json();
-  const raw = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+  const raw = await callGeminiText(prompt, temperature);
   const text = raw.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
   return text || '답변을 생성할 수 없습니다.';
 }
@@ -179,17 +220,30 @@ Deno.serve(async (req) => {
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
+        'Access-Control-Allow-Headers': 'authorization, content-type, x-eval-key',
       },
     });
   }
 
   try {
     // body의 userId는 무시하고, 검증된 JWT의 사용자만 사용
-    const { question } = await req.json();
+    const body = await req.json();
+    const question = body?.question;
     if (!question) throw new Error('질문이 없습니다.');
     const userId = await getAuthUserId(req);
     const authenticated = !!userId;
+    const evalOpts = parseEvalOptions(req, body?.eval);
+    const temperature = evalOpts?.temperature ?? DEFAULT_TEMPERATURE;
+
+    // 평가 기준선: 도구·자료·규칙 없이 바로 답변
+    if (evalOpts && !evalOpts.useContext) {
+      const answer = await generateBaselineAnswer(question, temperature);
+      return new Response(JSON.stringify({
+        answer, sources: [], authenticated, toolsUsed: [], eval: evalOpts,
+      }), {
+        headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
 
     // Step 1: Plan
     const planResult = plan(question);
@@ -217,13 +271,14 @@ Deno.serve(async (req) => {
     await Promise.all(promises);
 
     // Step 3: Reason & generate
-    const answer = await generateConsultantAnswer(question, toolResults, authenticated);
+    const answer = await generateConsultantAnswer(question, toolResults, authenticated, temperature);
 
     return new Response(JSON.stringify({
       answer,
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
       authenticated,      // false면 농장 기록 없이 답변함
       toolsUsed: Object.keys(toolResults),
+      ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
