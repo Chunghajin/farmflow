@@ -10,8 +10,9 @@
 //   SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호> \
 //     node scripts/eval-ai.mjs
 //
-// 블라인드 채점(scripts/eval-rubric.md): 채점할 때는 condition·condition_id·use_context·temperature·
-// sources·tools_used 열을 숨긴다(sources·tools_used도 farmflow 조건에서만 값이 있어 조건이 드러남).
+// 블라인드 채점(scripts/eval-rubric.md): 채점할 때는 condition_id·condition·use_context·temperature·
+// sources·tools_used·latency_ms 열을 숨기고 행 순서를 섞은 사본을 쓴다
+// (sources·tools_used는 farmflow 조건에서만 값이 있고, 행은 질문마다 조건 순서대로 저장되므로).
 //
 // 옵션
 //   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
