@@ -176,9 +176,9 @@ analyze-snapshot
 AI 평가
 - [ ] `supabase secrets set EVAL_KEY=...` 후 consultant-rag 재배포
 - [x] `scripts/eval-questions.json`에 질문 10개 채우기(11/27, `4b25ab8`)
-- [ ] 평가 직전에 `demo.sql`을 다시 실행해 q03 정답 날짜(NOTICE 출력)를 기록
+- [ ] 평가 직전에 `demo.sql`을 다시 실행해 NOTICE로 나오는 q01 정답(오늘 미완료 필수 항목)과 q03 정답 날짜를 기록
 - [ ] `SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=... EVAL_PASSWORD=... node scripts/eval-ai.mjs` 실행(로그인 정보 필수) → 40행 모두 status `ok`인지
-- [ ] 블라인드 채점용으로 condition·condition_id·use_context·temperature·sources·tools_used 열을 숨긴 사본 만들기
+- [ ] 블라인드 채점용 사본 만들기: condition_id·condition·use_context·temperature·sources·tools_used·latency_ms 열을 숨기고 행 순서를 섞음(`eval-rubric.md`)
 - [ ] `x-eval-key` 없이 `eval` 옵션을 보내면 무시되는지(응답에 `eval` 필드 없음)
 - [ ] `scripts/eval-results/`를 git에 올릴지 결정
 
@@ -188,7 +188,7 @@ Q&A 로그인 필수 (11/27 추가)
 - [ ] 세션이 만료된 상태에서 질문하면 "로그인이 만료되었어요…" 안내가 뜨는지
 
 consultant-rag 농장 context (11/27 추가)
-- [ ] 데모 계정으로 q01("오늘 아직 못 한 방역 항목…")을 물었을 때, 앱 체크리스트 화면의 오늘 미완료 항목과 같은 항목을 말하는지
+- [ ] 데모 계정으로 q01("오늘 아직 못 한 방역 항목…")을 물었을 때, 앱 체크리스트 화면의 오늘 미완료 항목·seed NOTICE의 q01 정답과 같은 항목을 말하고, 소독조 농도·전실 소독(감액 20%)을 먼저 말하는지
 - [ ] q03("이번 주에 출입 차량 소독 기록이 빠진 날…")에 seed의 누락일(실행일 기준 3일 전) 하나만 답하는지
 - [ ] 닭·오리만 있는 계정에서 LSD 방제 항목이 context에 들어가지 않는지(함수 로그나 답변으로 확인)
 - [ ] 답변에 축사명·주소가 나오지 않는지(context에 축종·두수만 넣음)
@@ -262,5 +262,38 @@ consultant-rag 농장 context (11/27 추가)
 5. 정현욱에게 analyze-snapshot 스케줄 호출 주체를 확인하고 크론 헤더를 바꾼 뒤 `analyze-snapshot` 배포
 
 ### 남은 문제
-- `scripts/eval-questions copy.json`(채운 질문의 원본 사본)이 커밋되지 않은 채 남아 있다. 내용은 `eval-questions.json`에 옮겼으므로 지워도 된다.
+- ~~`scripts/eval-questions copy.json`이 커밋되지 않은 채 남아 있다~~ → 삭제함(아래 추가 작업)
 - 돼지·가금 전용 체크리스트 항목(ASF 울타리, 가금 방조망 등)은 아직 없다. 내용을 정하면 `_shared/checklist.ts`에 `species`를 달아 추가한다.
+
+### 추가 작업 (같은 날)
+
+#### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `9a10d76` | 데모 seed에서 오늘 소독 기록만 뺌(q01 정답 기준). 실행 끝에 q01 정답(오늘 미완료 필수 항목)을 q03 정답과 함께 출력 | `supabase/seed/demo.sql` |
+| `b1f5abf` | 기준표의 블라인드 채점 안내 보강, seed 기준 정답 표(q01·q03) 추가. q01 expected를 seed 기준으로 수정 | `scripts/eval-rubric.md`, `scripts/eval-questions.json`, `scripts/eval-ai.mjs`(주석) |
+| 커밋 없음 | `scripts/eval-questions copy.json` 삭제(커밋된 적 없는 파일) | — |
+
+#### q01 정답 기준 (데모 seed)
+- 오늘(seed 실행일) **소독 기록만** 일부러 넣지 않는다. 오늘 가축 건강 점검과 차량 기록은 있으므로 q03 정답(3일 전 하루만 차량 기록 없음)은 그대로다.
+- 그래서 오늘 미완료 필수 항목은 감액 위험이 큰 순으로 다음과 같다.
+  1. 소독조 소독액 농도 확인(감액 위험 20%)
+  2. 전실(前室) 소독 현황 점검(감액 위험 20%)
+  3. 출입구 소독시설 가동 기록
+  4. CCTV 정상 작동 확인
+  5. 소독 일지 작성
+- CCTV 정상 작동 확인(f1)은 기록 type으로 자동 체크되지 않는 항목이다. 앱에서 수동으로 체크해도 서버에는 저장되지 않아서 항상 미완료로 나온다.
+- 축사 내부 분무 소독 같은 필수가 아닌 미완료 항목은 정답 목록에 넣지 않았다.
+- seed는 실행 끝에 이 목록을 실제로 넣은 기록에서 계산해 NOTICE로 출력한다. 판정용 항목 표는 `_shared/checklist.ts`의 일간 필수 항목과 `AUTO_CHECK_MAP`을 옮긴 것이다. 10개 항목을 기계적으로 대조해 제목·감액률·매핑이 일치하는 것을 확인했다. 체크리스트 항목을 바꾸면 seed의 표도 같이 고쳐야 한다.
+
+#### 블라인드 채점 보강
+- 숨길 열: 조건 열(`condition_id`, `condition`, `use_context`, `temperature`), `sources`, `tools_used`, `latency_ms`
+  - `sources`와 `tools_used`는 farmflow 조건에서만 값이 있어서 보이면 조건이 드러난다.
+  - `latency_ms`는 farmflow가 검색을 거쳐 더 느려서 조건을 짐작할 수 있다.
+- CSV는 질문마다 조건 순서대로 저장되므로 행을 섞은 사본으로 채점한다.
+
+#### 확인 결과
+- `demo.sql`: 여전히 **실행해 보지 못했다**(로컬 DB 없음). 첫 실행 때 NOTICE 두 줄(q01, q03 정답)이 나오는지 확인한다.
+- `eval-ai.mjs`: `node --check` 통과(주석만 바뀜)
+- tsc·deno check: 이번 변경은 SQL·JSON·Markdown·주석뿐이라 대상 코드가 없다. 앞선 11/27 작업의 확인 결과가 그대로 유효하다.
