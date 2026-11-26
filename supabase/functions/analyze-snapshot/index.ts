@@ -3,13 +3,40 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`;
 
+// ── 호출자 확인 ──────────────────────────────────────────────
+// 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
+// 스케줄 모드: x-cron-secret 헤더가 CRON_SECRET 시크릿과 일치 (시크릿이 없으면 항상 거절)
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+function isCronCaller(req: Request): boolean {
+  const secret = Deno.env.get('CRON_SECRET');
+  const given = req.headers.get('x-cron-secret') ?? '';
+  return !!secret && !!given && timingSafeEqual(given, secret);
+}
+
+type AuthCapable = { auth: { getUser(token: string): Promise<{ data: { user: { id: string } | null }; error: unknown }> } };
+
+async function getAuthUserId(supabase: AuthCapable, req: Request): Promise<string | null> {
+  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  if (!token || token === Deno.env.get('SUPABASE_ANON_KEY')) return null;
+  const { data, error } = await supabase.auth.getUser(token);
+  if (error || !data?.user) return null;
+  return data.user.id;
+}
+
 const DIGIT_TO_TYPE: Record<string, string> = {
   '1': '소독', '2': '차량', '3': '접종', '4': '점검', '5': '긴급',
 };
 
 // ── 이미지 URL → base64 변환 ─────────────────────────────────
 async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: string }> {
-  const res = await fetch(imageUrl);
+  const res = await fetch(imageUrl, { redirect: 'error' });
   if (!res.ok) throw new Error(`이미지 fetch 실패: ${res.status}`);
   const buffer = await res.arrayBuffer();
   const bytes = new Uint8Array(buffer);
@@ -100,11 +127,24 @@ Deno.serve(async (req) => {
   const results: Record<string, any>[] = [];
 
   // ── 수동 테스트 모드: camera_id + snapshot_url 직접 전달 ─────
-  if (body.camera_id && body.snapshot_url) {
+  if (body.camera_id || body.snapshot_url) {
+    if (!body.camera_id || typeof body.snapshot_url !== 'string') {
+      return Response.json({ error: 'camera_id와 snapshot_url이 모두 필요합니다.' }, { status: 400 });
+    }
+    if (!/^https?:\/\//i.test(body.snapshot_url)) {
+      return Response.json({ error: 'snapshot_url은 http(s) 주소여야 합니다.' }, { status: 400 });
+    }
+
+    const userId = await getAuthUserId(supabase, req);
+    if (!userId) return Response.json({ error: '로그인이 필요합니다.' }, { status: 401 });
+
     const { data: camera } = await supabase
       .from('cameras').select('*').eq('id', body.camera_id).single();
 
-    if (!camera) return Response.json({ error: 'camera not found' }, { status: 404 });
+    // 존재하지 않는 카메라와 남의 카메라를 구분하지 않고 같은 응답
+    if (!camera || camera.user_id !== userId) {
+      return Response.json({ error: 'camera not found' }, { status: 404 });
+    }
 
     try {
       const type = await classifyImage(body.snapshot_url);
@@ -131,7 +171,11 @@ Deno.serve(async (req) => {
     return Response.json({ ok: true, mode: 'manual', results });
   }
 
-  // ── 스케줄 모드: 모든 카메라 순회 ────────────────────────────
+  // ── 스케줄 모드: 모든 카메라 순회 (CRON_SECRET 필요) ─────────
+  if (!isCronCaller(req)) {
+    return Response.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
   const { data: cameras } = await supabase.from('cameras').select('*');
 
   if (!cameras?.length) {
