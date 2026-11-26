@@ -51,15 +51,27 @@ consultant-rag 응답 형식(변경 후):
   - 서버: body의 `userId`를 무시한다. `Authorization: Bearer <token>`의 토큰을 `supabaseAdmin.auth.getUser(token)`으로 확인한 `user.id`로만 기록을 조회한다. 토큰이 없거나 anon 키이거나 검증에 실패하면 401을 주지 않고 기록 조회만 건너뛴다. 이때 지침 검색은 반드시 하고, 응답에 `authenticated: false`를 넣는다.
   - 클라이언트: consultant-rag를 호출할 때 `supabase.auth.getSession()`의 `access_token`을 Authorization에 넣는다. 세션이 없으면 anon 키를 쓴다. body에서는 `userId`를 뺐다. `authenticated: false`면 답변 아래에 "로그인하면 우리 농장 기록을 반영해 답변합니다"를 표시한다.
 
+**4. 배포 사이트 JS 번들에 Gemini 키 노출**
+- 확인: 기존 배포 사이트(farmflow-eight-rho.vercel.app)의 JS 번들에 `EXPO_PUBLIC_GEMINI_KEY` 값이 그대로 들어 있다.
+- 원인: `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 문자열로 박힌다. 클라이언트에서 Gemini를 직접 호출하는 `src/lib/ai.ts`(사진 분석)와 `src/lib/stt.ts`(음성 인식)가 이 키를 쓴다.
+- 영향: 유료 키라 누구든 번들에서 꺼내 호출하면 키 소유자에게 과금된다.
+- 조치: 키 소유자(정현욱)에게 재발급과 사용 제한을 요청했다. 이미 배포된 번들에 남은 키는 재발급해야 무효가 된다.
+- 대응 계획: 새 Vercel 배포 전에 두 Gemini 호출을 Edge Function으로 옮기고, 클라이언트에서 `EXPO_PUBLIC_GEMINI_KEY`를 없앤다. 키는 Edge Function 시크릿 `GEMINI_KEY`로만 둔다.
+
 ### 그 밖에 확인한 것
 - `hajin/upgrade` 브랜치가 없어서 `main`(`0651381`)에서 새로 만들었다.
 - `node_modules`가 없어서 `npm install`을 먼저 했다.
 - `legal-rag`는 아직 `sources`를 반환하지 않는다. "참고한 지침"은 consultant 카테고리에서만 보인다.
 
 ### 배포 순서 주의
+새 Vercel 배포는 Gemini 키를 서버로 옮긴 뒤에 한다(문제 4).
+
 클라이언트는 이제 consultant-rag에 `userId`를 보내지 않는다. 함수보다 클라이언트(Vercel)가 먼저 배포되면, 지금 배포된 구버전 함수가 기록 없이 답한다. **Edge Function을 먼저 배포한 뒤 `main`에 머지한다.**
 
 ### 11/27 배포·테스트 체크리스트
+
+최우선(새 Vercel 배포 전에 끝낼 것)
+- [ ] Gemini 키 서버 이전: `ai.ts` 사진 분석과 `stt.ts` 음성 인식을 Edge Function으로 옮기고, 클라이언트 코드와 Vercel 환경변수에서 `EXPO_PUBLIC_GEMINI_KEY` 제거. 재발급된 키는 `supabase secrets set GEMINI_KEY=...`로만 등록
 
 배포
 - [ ] `supabase link` 후 `supabase functions deploy consultant-rag`
