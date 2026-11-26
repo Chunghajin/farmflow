@@ -25,7 +25,7 @@ npx tsc --noEmit                  # 타입 검사
 ## 환경변수
 
 - 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다. Gemini 키 같은 유료·비밀 키는 절대 `EXPO_PUBLIC_*`로 두지 말고 Edge Function 시크릿으로만 둡니다.
-- Edge Function 시크릿: `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`.
+- Edge Function 시크릿: `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`(analyze-snapshot 스케줄 모드), `EVAL_KEY`(consultant-rag 평가 옵션).
 - GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY`.
 
 ## 아키텍처
@@ -40,11 +40,13 @@ npx tsc --noEmit                  # 타입 검사
 
 ### 핵심 데이터 흐름: `records`
 - 방역 활동(소독, 차량, 접종, 점검, 체크리스트 저장 등)은 모두 `records` 행 하나로 저장됩니다. 사진은 Storage `quarantine-images/{userId}/...`(public URL)에 올라가고, 위·변조 증빙용 `tx_hash`(`db.ts`의 `computeTxHash`/`stampTxHash`)가 붙습니다. 방역일지 양식 데이터는 `records.form_data`(JSONB)에 들어갑니다.
-- 체크리스트(`src/app/checklist.tsx`)의 항목 정의(`INITIAL_TASKS`)는 클라이언트에만 있습니다. 완료 여부는 따로 저장하지 않고, 화면에서 `records`를 읽어 계산합니다. `form_data.checklist_item`이 있으면 그 항목만 체크하고, 없으면 `AUTO_CHECK_MAP`에 따라 `record.type`으로 매핑하며, 일간/주간/월간 기간 안의 기록만 셉니다. 수동 토글은 로컬 state에만 있다가 "저장" 시 `type: '체크리스트'` 레코드의 `form_data.notes`(JSON 문자열)에 기록됩니다.
+- 체크리스트의 항목 정의(`CHECK_TASKS`, 축종 전용 항목은 `species`), `AUTO_CHECK_MAP`, 축종 필터, 완료 판정(`computeAutoCheckedIds`)은 `supabase/functions/_shared/checklist.ts` 한 곳에 있고, `src/app/checklist.tsx`와 `consultant-rag`가 함께 씁니다(Deno·Metro 양쪽에서 import되므로 이 파일에는 외부 import나 플랫폼 전역을 쓰지 마세요). 완료 여부는 따로 저장하지 않고 `records`를 읽어 계산합니다. `form_data.checklist_item`이 있으면 그 항목만 체크하고, 없으면 `AUTO_CHECK_MAP`에 따라 `record.type`으로 매핑하며, 일간/주간/월간 기간 안의 기록만 셉니다. 축종은 `barns.kind`(없으면 `profiles.farm_types`) 기준입니다. 수동 토글은 로컬 state에만 있다가 "저장" 시 `type: '체크리스트'` 레코드의 `form_data.notes`(JSON 문자열)에 기록됩니다.
 
 ### AI / RAG
-- Q&A 탭(`src/app/(tabs)/questions.tsx`)에서 `src/app/qa-chat.tsx?id=<category>`로 이동합니다. 카테고리 정의는 `src/lib/rag-categories.ts`에 있습니다. `qa-chat.tsx`의 `callRag`가 카테고리별 Edge Function(`/functions/v1/<name>`)을 anon 키로 호출합니다: `epidemiology`→`graph-rag`, `legal`→`legal-rag`, `defense`→`defense-rag`, `consultant`→`consultant-rag`. 응답은 `{ answer }`이고, 대화 기록은 AsyncStorage `ff_chat_<category>_<userId>`에 저장됩니다.
-- Edge Function(`supabase/functions/*`)은 각각 독립된 Deno 파일이고 공유 모듈이 없습니다. 그래서 `embedQuery`, Gemini 호출, CORS 처리 코드가 함수마다 복사돼 있습니다. DB는 `SUPABASE_SERVICE_ROLE_KEY`로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터를 조회할 때는 이 점을 반드시 고려하세요.
+- Q&A 탭(`src/app/(tabs)/questions.tsx`)에서 `src/app/qa-chat.tsx?id=<category>`로 이동합니다. 카테고리 정의는 `src/lib/rag-categories.ts`에 있습니다. `qa-chat.tsx`의 `callRag`가 카테고리별 Edge Function(`/functions/v1/<name>`)을 로그인 세션의 access_token으로 호출합니다(`src/lib/edge.ts`의 `callEdgeAsUser`): `epidemiology`→`graph-rag`, `legal`·`multimodal`→`legal-rag`, `defense`→`defense-rag`, `consultant`→`consultant-rag`. 응답은 `{ answer }`(consultant-rag는 `sources`도)이고, 대화 기록은 AsyncStorage `ff_chat_<category>_<userId>`에 저장됩니다.
+- Edge Function(`supabase/functions/*`)의 공유 모듈은 `supabase/functions/_shared/`에 있습니다(`auth.ts`: 사용자 JWT 확인 `requireUser`와 service role 클라이언트, `checklist.ts`: 위 체크리스트 정의). `embedQuery`, Gemini 호출 코드는 아직 함수마다 복사돼 있습니다. DB는 `SUPABASE_SERVICE_ROLE_KEY`로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터는 반드시 검증된 user.id로 필터링하세요.
+- Gemini를 부르는 함수는 모두 로그인 사용자 JWT를 요구합니다(없거나 anon 키면 401): `graph-rag`, `legal-rag`, `defense-rag`, `consultant-rag`, `ai-assist`. `analyze-snapshot`은 수동 모드는 사용자 JWT와 카메라 소유자 확인, 스케줄 모드는 `x-cron-secret` 헤더(`CRON_SECRET` 시크릿)가 필요합니다. anon 키는 번들에 공개된 값이라 인증 수단이 아닙니다.
+- `consultant-rag`는 항상 사용자 농장의 축종·두수와 체크리스트 현황(KST 기준)을, 질문에 따라 최근 7일 기록·지침 검색·KAHIS 발생 정보를 context로 넣습니다. `x-eval-key`가 `EVAL_KEY`와 같으면 평가 옵션 `eval { useContext, temperature }`를 받습니다(`scripts/eval-ai.mjs`, 채점 기준은 `scripts/eval-rubric.md`). 데모 계정 데이터는 `supabase/seed/demo.sql`입니다.
 - 법령·지침 RAG(`legal-rag`, `defense-rag`, `consultant-rag`)는 모두 `search_legal_docs(query_embedding, match_count)` RPC를 공유합니다. 반환 행에는 `chunk`와 `source`(원본 파일명)가 있습니다. `graph-rag`는 `graph_nodes`/`graph_edges`(001, 002 마이그레이션, 데모 시드 포함)로 전파 경로를 추론합니다.
 - 프롬프트는 공통으로 마크다운 기호 금지, 법 조항 번호 금지, 인사말 금지를 지시하고, 응답에서 인사말을 정규식으로 한 번 더 잘라냅니다. 화면(`AiText`)은 줄 단위로 번호/불릿/라벨만 해석하는 단순 파서입니다.
 - `analyze-snapshot`은 CCTV 스냅샷을 Gemini Vision으로 분류해 `records`(`source: 'cctv'`)를 만듭니다. 스케줄 모드는 모든 카메라를 순회하고, 수동 모드는 `camera_id`와 `snapshot_url`을 받습니다. 제조사별 스냅샷 API는 아직 TODO입니다.
