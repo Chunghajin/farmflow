@@ -12,6 +12,7 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { extractRegionKeywords } from '../lib/notification-engine';
+import { callEdgeAsUser, EdgeAuthError } from '../lib/edge';
 
 type RagSource = { source: string; chunk: string };
 
@@ -20,10 +21,9 @@ type Message = {
   role: 'user' | 'ai';
   text: string;
   sources?: RagSource[];   // 답변에 참고한 지침 조각 (consultant-rag)
-  loginHint?: boolean;     // 비로그인이라 농장 기록 없이 답변한 경우
 };
 
-type RagResult = { answer: string; sources: RagSource[]; authenticated?: boolean };
+type RagResult = { answer: string; sources: RagSource[] };
 
 type Block =
   | { type: 'para'; text: string }
@@ -88,42 +88,19 @@ function AiText({ text, baseStyle, accent }: { text: string; baseStyle: object; 
   );
 }
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
-const BASE = `${SUPABASE_URL}/functions/v1`;
-
 // 가축질병 의심 신고 전화
 const REPORT_PHONES = ['1588-4060', '1588-9060'];
 
-// accessToken을 주면 사용자 JWT로, 없으면 anon 키로 호출한다.
-async function callRag(
-  endpoint: string,
-  body: Record<string, unknown>,
-  accessToken?: string,
-): Promise<RagResult> {
-  const res = await fetch(`${BASE}/${endpoint}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'authorization': `Bearer ${accessToken ?? SUPABASE_ANON_KEY}`,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error ?? `서버 오류: ${res.status}`);
-  }
-  const json = await res.json();
+// 모든 RAG Edge Function은 로그인 사용자 JWT를 요구한다(없으면 401 → EdgeAuthError).
+// 세션의 access_token을 Authorization에 넣어 호출한다.
+async function callRag(endpoint: string, body: Record<string, unknown>): Promise<RagResult> {
+  const json = await callEdgeAsUser<{ answer?: string; sources?: unknown }>(endpoint, body);
   const sources: RagSource[] = Array.isArray(json.sources)
     ? json.sources
         .filter((s: any) => s && typeof s.chunk === 'string' && s.chunk.trim())
         .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
     : [];
-  return {
-    answer: json.answer ?? '답변을 가져올 수 없습니다.',
-    sources,
-    authenticated: typeof json.authenticated === 'boolean' ? json.authenticated : undefined,
-  };
+  return { answer: json.answer ?? '답변을 가져올 수 없습니다.', sources };
 }
 
 // 원본 파일명에서 확장자를 떼어 표시용 이름으로
@@ -215,7 +192,7 @@ export default function QaChatScreen() {
   const addMessage = useCallback((
     role: 'user' | 'ai',
     text: string,
-    extra?: Pick<Message, 'sources' | 'loginHint'>,
+    extra?: Pick<Message, 'sources'>,
   ) => {
     const id = String(msgIdRef.current++);
     setMessages(prev => [...prev, { id, role, text, ...extra }]);
@@ -242,18 +219,16 @@ export default function QaChatScreen() {
         const r = await callRag('defense-rag', { question: q });
         addMessage('ai', r.answer);
       } else if (category.id === 'consultant') {
-        // 서버가 JWT로 본인을 확인하도록 로그인 세션의 access_token을 보낸다 (userId는 보내지 않음)
-        const { data: { session } } = await supabase.auth.getSession();
-        const r = await callRag('consultant-rag', { question: q }, session?.access_token);
-        addMessage('ai', r.answer, {
-          sources: r.sources.length > 0 ? r.sources : undefined,
-          loginHint: r.authenticated === false,
-        });
+        // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
+        const r = await callRag('consultant-rag', { question: q });
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
       } else {
         addMessage('ai', '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.');
       }
     } catch (e: any) {
-      addMessage('ai', '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
+      addMessage('ai', e instanceof EdgeAuthError
+        ? '로그인이 만료되었어요. 다시 로그인한 뒤 질문해 주세요.'
+        : '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }
@@ -290,9 +265,6 @@ export default function QaChatScreen() {
                 </View>
               ))}
             </View>
-          )}
-          {!isUser && item.loginHint && (
-            <Text style={styles.loginHint}>로그인하면 우리 농장 기록을 반영해 답변합니다</Text>
           )}
         </View>
       </View>
@@ -460,9 +432,6 @@ const styles = StyleSheet.create({
   sourceItem: { gap: 2 },
   sourceName: { fontSize: 12, fontWeight: '700', color: Semantic.fgDefault },
   sourceChunk: { fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
-  loginHint: {
-    marginTop: Spacing.s2, fontSize: 12, fontWeight: '600', color: Semantic.fgSubtle,
-  },
 
   loadingRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
