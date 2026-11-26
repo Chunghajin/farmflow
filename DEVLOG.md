@@ -371,4 +371,37 @@ Gemini 429 처리 (11/27 추가 작업 3)
 - 웹 빌드: 성공, 가짜 Gemini 키 0건
 
 #### 남은 문제
-- `realtime-notices`는 로그인 확인 없이 anon 키로 호출되고, 최대 5건의 Gemini 요약을 부른다. 공개된 anon 키로 Gemini 비용을 일으킬 수 있는 마지막 경로다. 클라이언트(`src/lib/realtime-notices.ts`)가 anon 키로 부르고 있으니, 세션 토큰으로 바꾸고 함수에 `requireUser`를 넣어야 한다. 로그인 전 화면에서도 이 공지를 쓰는지 먼저 확인해야 한다.
+- ~~`realtime-notices`가 로그인 확인 없이 anon 키로 호출되고, 최대 5건의 Gemini 요약을 부른다~~ → **해결**(아래 추가 작업 4)
+
+realtime-notices 로그인 필수 (11/27 추가 작업 4)
+- [ ] `realtime-notices` 배포는 새 클라이언트(Vercel)를 올린 **다음에** 한다. 지금 배포된 클라이언트는 이 함수를 anon 키로 부르므로, 함수를 먼저 올리면 홈·공지 화면의 실시간 공지가 빠진다(DB 공지는 그대로 보임)
+- [ ] anon 키로 curl 호출하면 401이고, 함수 로그에 Gemini 요청이 없는지
+- [ ] 로그인 상태에서 홈 공지 바와 공지 화면에 질병 발생·방역 법령 공지(요약 포함)가 보이는지
+- [ ] 세션을 만료시킨 상태(또는 함수가 401을 돌려줄 때) 홈 공지 바에 DB 공지 제목이 보이고, 공지 화면에 DB 공지 목록이 보이는지
+
+### 추가 작업 4 (같은 날)
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `ccdac6a` | `realtime-notices` 로그인 필수. 클라이언트는 세션 access_token으로 호출하고, 401이면 요약 없이 DB 공지 목록만 표시 | `supabase/functions/realtime-notices/index.ts`, `src/lib/realtime-notices.ts`, `src/app/(tabs)/index.tsx` (README·CLAUDE.md는 문서 커밋) |
+
+#### 문제 11: 공지 요약 함수가 로그인 없이 Gemini 호출 (해결)
+- 원인: `realtime-notices`는 홈 공지 바와 공지 화면에 쓰는 실시간 공지를 만든다. 질병 발생은 검역본부 API, 방역 법령은 법령해석 API에서 가져오고, 법령해석은 최대 5건을 Gemini로 요약한다. 클라이언트가 이 함수를 anon 키로 불렀고 함수도 인증을 확인하지 않았다. 그래서 공개된 anon 키만으로 Gemini 비용을 일으킬 수 있는 마지막 경로였다.
+- 해결
+  - 함수: 다른 AI 함수처럼 `_shared/auth.ts`의 `requireUser`로, Gemini를 부르기 전에 사용자 JWT를 확인한다. 없거나 anon 키면 401이다.
+  - 클라이언트(`src/lib/realtime-notices.ts`): anon 키 대신 `callEdgeAsUser`로 세션 access_token을 보낸다. 401이면 빈 목록과 `unauthorized: true`를 돌려주고 캐시하지 않는다. 그 밖의 실패도 지금처럼 빈 목록이다.
+  - 401일 때 화면 처리. 함수가 401을 주면 실시간 공지 자체를 받을 수 없으므로, 크롤러가 미리 모아 둔 `notices` DB 공지를 보여 준다. 이 공지는 GitHub Actions가 미리 요약해 두므로 화면을 볼 때 Gemini를 부르지 않는다.
+    - 공지 화면(`notices.tsx`): 원래 실시간 공지와 DB 공지를 합쳐 보여 주므로 고칠 것이 없다. DB 공지 목록만 보인다.
+    - 홈(`(tabs)/index.tsx`): 실시간 공지가 비면 하드코딩된 고정 공지를 보여 주던 것을, 401일 때는 최근 DB 공지 제목 5개로 바꿨다. DB도 비어 있으면 기존 고정 공지를 보여 준다. 401이 아닌 경우(7일 내 발생 없음 등)는 기존 동작 그대로다.
+- 호출하는 곳: 저장소 전체를 검색해 `src/app/(tabs)/index.tsx`와 `src/app/notices.tsx` 두 곳뿐임을 확인했다. 둘 다 로그인 후 화면이다.
+- 결과
+  - `src`에서 Edge Function을 anon 키로 부르는 코드가 없어졌다.
+  - Gemini를 부르는 함수 7개(ai-assist, analyze-snapshot, consultant-rag, defense-rag, graph-rag, legal-rag, realtime-notices)가 모두 사용자 JWT나 CRON_SECRET을 확인한다.
+
+#### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check supabase/functions/realtime-notices/index.ts`: 통과
+
+#### 배포 순서에 추가
+- 11/27의 "클라이언트 먼저" 순서를 따른다. 4단계(RAG 함수 배포) 때 `realtime-notices`도 함께 배포한다.
+
