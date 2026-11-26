@@ -135,15 +135,15 @@ Supabase 접속 정보는 여전히 없어서 코드만 고쳤다. 배포와 실
 - [ ] 새 Vercel 배포 후 배포 사이트 JS 번들에서 Gemini 키와 `generativelanguage` 문자열이 없는지 grep
 
 배포
-- [ ] `supabase link` 후 `supabase functions deploy consultant-rag`
+- [ ] `supabase link` 후 함수 배포. **순서는 아래 2026-11-27 섹션의 "배포 순서"를 따른다**(클라이언트 먼저)
 - [ ] `verify_jwt` 기본값(on)에서 사용자 JWT와 anon 키가 둘 다 게이트웨이를 통과하는지 확인
 - [ ] `SUPABASE_ANON_KEY` 시크릿 확인. 새 `sb_publishable_...` 키를 쓰는 프로젝트라면 클라이언트 `.env` 값과 같은 키인지 확인
 
 consultant-rag
-- [ ] 로그인 상태에서 "우리 농장 소독 기록 어때?"를 물었을 때 본인 기록이 반영되고 `authenticated: true`가 오는지
+- [ ] 로그인 상태에서 "우리 농장 소독 기록 어때?"를 물었을 때 본인 기록이 반영되는지
 - [ ] curl로 body에 다른 사람의 `userId`를 넣어도 그 사람 기록이 섞이지 않는지
-- [ ] JWT 없이 호출하면 기록 없이 답하고 `authenticated: false`가 오는지
-- [ ] 비로그인 화면에서 답변 아래에 로그인 안내가 뜨는지
+- [ ] ~~JWT 없이 호출하면 기록 없이 답하고 `authenticated: false`가 오는지~~ → 11/27 변경으로 401이 맞음(아래 "Q&A 로그인 필수"에서 확인)
+- [ ] ~~비로그인 화면에서 답변 아래에 로그인 안내가 뜨는지~~ → 안내 제거됨(11/27)
 - [ ] `search_legal_docs`가 `source` 컬럼을 반환하는지(마이그레이션에 없으므로 대시보드에서 확인). "참고한 지침"의 파일명과 내용이 제대로 보이는지
 - [ ] 자료에 없는 질문에 "제공된 자료로는 확인하기 어렵습니다"로 답하는지
 - [ ] "돼지가 열이 나요" 같은 질문에 진단하지 않고 신고·수의사 상담을 안내하는지
@@ -175,7 +175,92 @@ analyze-snapshot
 
 AI 평가
 - [ ] `supabase secrets set EVAL_KEY=...` 후 consultant-rag 재배포
-- [ ] `scripts/eval-questions.json`에 질문 10개 채우기
-- [ ] `SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... [EVAL_ID=... EVAL_PASSWORD=...] node scripts/eval-ai.mjs` 실행 → 모든 행의 status가 `ok`인지
+- [x] `scripts/eval-questions.json`에 질문 10개 채우기(11/27, `4b25ab8`)
+- [ ] 평가 직전에 `demo.sql`을 다시 실행해 q03 정답 날짜(NOTICE 출력)를 기록
+- [ ] `SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=... EVAL_PASSWORD=... node scripts/eval-ai.mjs` 실행(로그인 정보 필수) → 40행 모두 status `ok`인지
+- [ ] 블라인드 채점용으로 condition·condition_id·use_context·temperature·sources·tools_used 열을 숨긴 사본 만들기
 - [ ] `x-eval-key` 없이 `eval` 옵션을 보내면 무시되는지(응답에 `eval` 필드 없음)
 - [ ] `scripts/eval-results/`를 git에 올릴지 결정
+
+Q&A 로그인 필수 (11/27 추가)
+- [ ] graph-rag·legal-rag·defense-rag·consultant-rag를 anon 키로 curl 호출하면 모두 401인지(Gemini 호출 전에 끊기는지: 함수 로그에서 Gemini 요청이 없어야 함)
+- [ ] 로그인 상태에서 Q&A 5개 카테고리(감염 전파, 법령·보상금, 방역 도우미, 과태료, CCTV·방역일지)가 모두 답하는지
+- [ ] 세션이 만료된 상태에서 질문하면 "로그인이 만료되었어요…" 안내가 뜨는지
+
+consultant-rag 농장 context (11/27 추가)
+- [ ] 데모 계정으로 q01("오늘 아직 못 한 방역 항목…")을 물었을 때, 앱 체크리스트 화면의 오늘 미완료 항목과 같은 항목을 말하는지
+- [ ] q03("이번 주에 출입 차량 소독 기록이 빠진 날…")에 seed의 누락일(실행일 기준 3일 전) 하나만 답하는지
+- [ ] 닭·오리만 있는 계정에서 LSD 방제 항목이 context에 들어가지 않는지(함수 로그나 답변으로 확인)
+- [ ] 답변에 축사명·주소가 나오지 않는지(context에 축종·두수만 넣음)
+
+## 2026-11-27 (`hajin/upgrade`)
+
+이번에도 Supabase 접속 정보 없이 코드만 고쳤다. 11/26 저녁 작업에 이어 자정을 넘겨 진행했다.
+
+### 목적
+- 방역 도우미가 "오늘 뭘 먼저 해야 하나"에 우리 농장 기준으로 답하게 한다(평가 문항 q01, q10).
+- 평가 문항 q03의 정답이 하나로 정해지도록 데모 seed를 고친다.
+- 공개된 anon 키로 Gemini 비용을 일으킬 수 있는 남은 경로(RAG 함수 3개)를 막는다(11/26 2차 "남은 문제" 첫 항목).
+
+### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `267b742` | 체크리스트 정의·완료 판정을 공유 모듈로 분리. 앱과 consultant-rag가 같은 기준을 씀 | `supabase/functions/_shared/checklist.ts`(새 파일), `src/app/checklist.tsx` |
+| `b455dba` | 공용 인증 모듈 추가. legal-rag·defense-rag·graph-rag를 로그인 필수로(없으면 401) | `supabase/functions/_shared/auth.ts`(새 파일), `legal-rag`, `defense-rag`, `graph-rag` |
+| `55da358` | consultant-rag를 로그인 필수로 통일. 축종·두수, 체크리스트 현황, 최근 7일 날짜별 기록을 context로 추가 | `supabase/functions/consultant-rag/index.ts` |
+| `3012f97` | Q&A 모든 카테고리 호출에 세션 access_token 사용. 비로그인 안내 제거 | `src/app/qa-chat.tsx` |
+| `4569764` | 데모 seed: 실행일 기준 3일 전 차량 소독 기록만 뺌(q03 정답). 시각을 KST 날짜 기준으로 고정 | `supabase/seed/demo.sql` |
+| `4b25ab8` | 평가 질문 10개·채점 기준표 추가. 평가 스크립트를 로그인 필수로, CSV에 `condition_id`·`notes` 열 추가 | `scripts/eval-questions.json`, `scripts/eval-rubric.md`(새 파일), `scripts/eval-ai.mjs` |
+| `7255378` | CLAUDE.md에 공유 모듈·인증 방식·평가 구성 반영 | `CLAUDE.md` |
+
+### q03 정답 기준 (데모 seed)
+- 차량(사료 차량 출입·차량 소독) 기록은 최근 7일 중 매일 있고, **seed 실행일 기준 3일 전(KST) 하루만 없다.**
+- 예: 2026-11-27(금)에 실행하면 **2026-11-24(화)**만 차량 기록이 없다.
+- 날짜가 실행일에 따라 바뀌므로, 평가 직전에 `demo.sql`을 다시 실행하고 끝에 출력되는 NOTICE("q03 정답: 차량 기록이 없는 날 = …")를 채점표에 적는다.
+- 3일 전에도 소독·건강 점검·교육 기록은 있다. 그래서 "그날 아무 기록도 없다"가 아니라 "차량 기록만 없다"고 답해야 정답이다.
+
+### 발견한 문제와 해결
+
+**7. 체크리스트 정의가 클라이언트에만 있음**
+- 원인: 항목 정의(`INITIAL_TASKS`)와 완료 판정이 `checklist.tsx` 안에만 있었다. consultant-rag에 같은 내용을 복사하면 앱 화면과 AI 답변의 기준이 어긋날 수 있다.
+- 해결: `supabase/functions/_shared/checklist.ts`로 옮겼다(Supabase CLI가 지원하는 `_shared` 폴더). 클라이언트는 `../../supabase/functions/_shared/checklist`, Edge Function은 `../_shared/checklist.ts`로 import한다. 이 파일에는 외부 import와 플랫폼 전역을 쓰지 않는다.
+- 검증: 옛 정의와 기계적으로 비교해 30개 항목과 `AUTO_CHECK_MAP`이 일치했다. 옛 화면 로직과 새 `computeAutoCheckedIds`를 무작위 기록 2만 건으로 비교해 KST와 UTC에서 결과가 완전히 일치했다. 미국 동부 시간에서는 서머타임이 바뀌는 날 주변에서만 7건이 달랐는데, 한국은 서머타임이 없어 영향이 없다. 웹 빌드 번들에도 공유 모듈이 들어간 것을 확인했다.
+
+**8. consultant-rag의 날짜가 UTC 기준**
+- 원인: Edge Function 런타임은 UTC다. 기록 날짜를 `toLocaleDateString('ko-KR')`로 만들어서, 한국 시간 00~09시 기록은 하루 전 날짜로 표시될 수 있었다. 최근 기록도 15건으로 잘려서 데모 seed(7일 24건)에서는 4일 전 이전이 보이지 않았다. 이대로면 q03에 정확히 답할 수 없다.
+- 해결: 날짜와 기간(오늘, 이번 주 월요일부터, 이번 달)을 KST로 계산한다. 기록은 최근 7일을 날짜별로 모두 보여 주고, 기록이 없는 날은 "기록 없음"으로 적는다.
+
+**9. 데모 seed의 차량 기록이 격일**
+- 원인: 11/26 seed는 차량 기록을 격일로 넣어서 1·3·5일 전이 모두 비어 있었다. 그러면 q03 정답이 하루로 정해지지 않는다. 기록 시각도 "현재 − N일 − M시간"이라, 새벽에 실행하면 한국 날짜가 하루 밀렸다.
+- 해결: 차량 기록을 매일 넣고 3일 전만 뺐다. 시각은 "N일 전 00:00(KST) + 하루 중 시각"으로 고정했다.
+
+**10. RAG 함수가 anon 키로 호출 가능 (11/26 2차 "남은 문제" 해결)**
+- 해결: `_shared/auth.ts`의 `requireUser`로 graph-rag·legal-rag·defense-rag·consultant-rag 모두 Gemini를 부르기 전에 사용자 JWT를 확인한다. 없으면 401이다. 앱은 로그인해야 Q&A 화면에 들어갈 수 있어 사용자 쪽 불편은 없다.
+- consultant-rag의 "비로그인이면 기록만 건너뛰고 답하기"(11/26)와 응답의 `authenticated` 필드, 앱의 "로그인하면 우리 농장 기록을 반영해 답변합니다" 안내는 모두 없앴다.
+
+### consultant-rag context 구성 (변경 후)
+- 항상 넣음: 우리 농장 정보(축종별 두수 합계, 축사가 없으면 `profiles.farm_types`), 체크리스트 현황(일간·주간·월간별 완료/미완료, 필수·감액 위험 표시)
+- 질문에 따라 넣음: 최근 7일 날짜별 기록, 지침 검색(`sources`로도 반환), KAHIS 발생 정보
+- 넣지 않음: 축사명·주소
+- 체크리스트 기준은 앱과 같다. 다만 앱 기기에만 저장되는 두 값은 서버가 알 수 없다. 외국인 근로자 고용 여부는 앱 기본값처럼 "없음"으로 보고 근로자 항목을 빼고, f1(CCTV 육안 확인) 수동 체크는 반영하지 않는다. "오늘 차량 출입 없음"은 앱이 `차량없음` 기록을 남기므로 서버도 반영한다.
+
+### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check`: consultant-rag, legal-rag, defense-rag, graph-rag, ai-assist, analyze-snapshot 모두 통과
+- 웹 빌드(`npx expo export --platform web`): 성공. 가짜 Gemini 키 0건, `generativelanguage` 0건
+- consultant-rag의 context 생성 함수: seed와 같은 모양의 데이터로 Deno에서 실행했다. 3일 전만 차량 기록이 비고, 닭 농가에서는 LSD 항목이 빠지고, `checklist_item` 기록은 그 항목만 완료로 잡혔다.
+- `eval-ai.mjs`: 실제 질문 파일로 모의 서버에 40회 호출해 모두 `ok`가 나왔고, `condition_id` 4가지가 기준표의 조건 이름과 일치했다. 로그인 정보가 없으면 실행을 거부한다.
+- `demo.sql`: 여전히 **실행해 보지 못했다**(로컬 DB 없음).
+
+### 배포 순서 (11/26의 "함수 먼저"를 대체)
+지금 배포된 클라이언트는 RAG 함수를 anon 키로 부른다. 새 함수부터 배포하면 그 순간부터 Q&A가 모두 401로 멈춘다. 반대로 새 클라이언트는 사용자 JWT를 보내고, 지금 배포된 함수들은 JWT를 확인하지 않을 뿐 받아들이므로 클라이언트를 먼저 올려도 문제가 없다.
+1. 시크릿: `GEMINI_KEY`(어떤 키를 쓸지 결정), `CRON_SECRET`, `EVAL_KEY`
+2. `supabase functions deploy ai-assist`(새 함수라 기존 동작에 영향 없음)
+3. Vercel에 새 클라이언트 배포(`main` 머지). 배포 사이트 번들에서 Gemini 키 grep
+4. `graph-rag`, `legal-rag`, `defense-rag`, `consultant-rag` 배포(`_shared`가 함께 묶임)
+5. 정현욱에게 analyze-snapshot 스케줄 호출 주체를 확인하고 크론 헤더를 바꾼 뒤 `analyze-snapshot` 배포
+
+### 남은 문제
+- `scripts/eval-questions copy.json`(채운 질문의 원본 사본)이 커밋되지 않은 채 남아 있다. 내용은 `eval-questions.json`에 옮겼으므로 지워도 된다.
+- 돼지·가금 전용 체크리스트 항목(ASF 울타리, 가금 방조망 등)은 아직 없다. 내용을 정하면 `_shared/checklist.ts`에 `species`를 달아 추가한다.
