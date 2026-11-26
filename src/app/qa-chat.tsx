@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Alert, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -85,6 +85,9 @@ function AiText({ text, baseStyle, accent }: { text: string; baseStyle: object; 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
 const BASE = `${SUPABASE_URL}/functions/v1`;
+
+// 가축질병 의심 신고 전화
+const REPORT_PHONES = ['1588-4060', '1588-9060'];
 
 async function callRag(endpoint: string, body: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${BASE}/${endpoint}`, {
@@ -254,6 +257,31 @@ export default function QaChatScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* AI 답변 참고용 안내 (항상 표시) */}
+      <View style={styles.disclaimer} accessibilityRole="alert">
+        <Ionicons name="alert-circle" size={18} color="#b45309" style={{ marginTop: 1 }} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={styles.disclaimerText}>
+            AI 답변은 참고용이며, 가축 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
+          </Text>
+          <View style={styles.disclaimerPhones}>
+            <Text style={styles.disclaimerLabel}>신고</Text>
+            {REPORT_PHONES.map(p => (
+              <TouchableOpacity
+                key={p}
+                onPress={() => Linking.openURL(`tel:${p.replace(/-/g, '')}`)}
+                style={styles.phoneChip}
+                accessibilityRole="link"
+                accessibilityLabel={`${p}로 전화 걸기`}
+              >
+                <Ionicons name="call" size={12} color="#b45309" />
+                <Text style={styles.phoneChipText}>{p}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      </View>
+
       {/* 메시지 목록 */}
       <FlatList
         ref={flatListRef}
@@ -390,6 +418,23 @@ const styles = StyleSheet.create({
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
   },
+
+  disclaimer: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s3,
+    backgroundColor: '#fffbeb',
+    borderBottomWidth: 1, borderBottomColor: '#fcd34d',
+  },
+  disclaimerText: { fontSize: 13, fontWeight: '700', color: '#92400e', lineHeight: 19 },
+  disclaimerPhones: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  disclaimerLabel: { fontSize: 12, fontWeight: '700', color: '#92400e' },
+  phoneChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10, paddingVertical: 4,
+    borderRadius: Radius.lg, borderWidth: 1, borderColor: '#f59e0b',
+    backgroundColor: '#fff',
+  },
+  phoneChipText: { fontSize: 13, fontWeight: '800', color: '#b45309' },
 
   alertBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
