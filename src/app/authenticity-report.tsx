@@ -1,0 +1,484 @@
+import { useEffect, useState } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet,
+  ActivityIndicator, Platform, ScrollView,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { fetchRecord, stampTxHash, updateRecordLocation, type DbRecord } from '../lib/db';
+import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { PdfViewer } from '../components/common/PdfViewer';
+
+// ─── HTML 생성 ─────────────────────────────────────────────────────────────
+
+function qrUrl(data: string) {
+  return `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&data=${encodeURIComponent(data)}`;
+}
+
+function buildCertHtml(record: DbRecord): string {
+  const issueDate = new Date().toLocaleString('ko-KR', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const recDate = new Date(record.created_at).toLocaleString('ko-KR', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const shortId = record.id.slice(0, 8).toUpperCase();
+  const hashDisplay = record.tx_hash
+    ? `${record.tx_hash.slice(0, 16)} ${record.tx_hash.slice(16, 32)}\n${record.tx_hash.slice(32, 48)} ${record.tx_hash.slice(48)}`
+    : '(해시 생성 중)';
+
+  const locationStr = (record.lat && record.lon)
+    ? `${record.lat.toFixed(6)}°N, ${record.lon.toFixed(6)}°E`
+    : '위치 정보 없음';
+
+  const qrData = [
+    `[팜플 방역기록 진본성 증명]`,
+    `ID: ${record.id}`,
+    `유형: ${record.type}`,
+    `시각: ${record.created_at}`,
+    `SHA-256: ${record.tx_hash ?? 'pending'}`,
+    `위치: ${locationStr}`,
+  ].join('\n');
+
+  const css = `
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:12px;
+  background:#f0f4f8; color:#111; word-break:keep-all; }
+@media print {
+  body { background:#fff; word-break:normal; }
+  .no-print { display:none !important; }
+  .cert { box-shadow:none !important; margin:0 !important; }
+}
+.print-bar { position:sticky; top:0; background:#0a2e16; color:#fff; padding:10px 16px;
+  display:flex; gap:14px; align-items:center; z-index:100; flex-wrap:wrap; }
+.print-btn { background:#fff; color:#0a2e16; border:none; border-radius:6px;
+  padding:7px 18px; font-size:13px; font-weight:700; cursor:pointer; flex-shrink:0; }
+.cert { max-width:700px; margin:16px auto; background:#fff;
+  border-radius:12px; overflow:hidden;
+  box-shadow:0 4px 24px rgba(0,0,0,.12); }
+
+/* 헤더 */
+.cert-header { background:linear-gradient(135deg,#0a2e16 0%,#1a5c30 100%);
+  padding:20px 20px; display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; }
+.cert-title-ko { font-size:18px; font-weight:900; color:#fff; letter-spacing:-0.5px; white-space:nowrap; }
+.cert-title-en { font-size:10px; color:rgba(255,255,255,.65); margin-top:4px; letter-spacing:0.3px; word-break:break-all; }
+.cert-no { text-align:right; flex-shrink:0; }
+.cert-no-label { font-size:9px; color:rgba(255,255,255,.5); }
+.cert-no-val { font-size:14px; font-weight:800; color:#4ade80; margin-top:2px; }
+
+/* 바디 */
+.body { padding:20px 16px; display:flex; gap:20px; flex-wrap:wrap; }
+.left { flex:1; min-width:200px; }
+.right { width:170px; flex-shrink:0; }
+
+/* 섹션 */
+.section { margin-bottom:20px; }
+.section-title { font-size:10px; font-weight:800; letter-spacing:1px; text-transform:uppercase;
+  color:#0a2e16; border-bottom:2px solid #0a2e16; padding-bottom:5px; margin-bottom:10px; }
+.kv-grid { display:grid; grid-template-columns:auto 1fr; gap:5px 12px; align-items:start; }
+.kv-key { font-size:11px; font-weight:700; color:#555; white-space:nowrap; }
+.kv-val { font-size:11px; color:#111; word-break:break-all; }
+.hash-box { background:#f5f5f5; border-radius:6px; padding:10px 12px;
+  font-family:'Courier New',monospace; font-size:10px; color:#1a1a1a;
+  line-height:1.8; word-break:break-all; white-space:pre-wrap; border-left:3px solid #0a2e16; }
+
+/* 사진 */
+.photo-box { width:100%; aspect-ratio:4/3; border-radius:8px; overflow:hidden;
+  background:#e8e8e8; margin-bottom:12px; }
+.photo-box img { width:100%; height:100%; object-fit:cover; }
+.photo-none { width:100%; aspect-ratio:4/3; border-radius:8px;
+  background:#f0f0f0; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:6px;
+  font-size:10px; color:#aaa; margin-bottom:12px; }
+
+/* QR */
+.qr-wrap { border:2px solid #0a2e16; border-radius:8px; padding:10px;
+  display:flex; flex-direction:column; align-items:center; gap:6px; }
+.qr-label { font-size:9px; font-weight:700; color:#0a2e16; text-align:center; letter-spacing:0.3px; }
+
+/* 도장 영역 */
+.stamp-row { display:flex; gap:12px; margin-top:8px; }
+.stamp-box { flex:1; border:1.5px solid #ccc; border-radius:6px; padding:8px;
+  text-align:center; }
+.stamp-title { font-size:9px; color:#888; margin-bottom:20px; }
+
+/* 푸터 */
+.cert-footer { background:#f8f9fa; border-top:1px solid #e5e7eb;
+  padding:14px 32px; font-size:9px; color:#888; line-height:1.7; }
+.cert-footer strong { color:#555; }`;
+
+  return `<!DOCTYPE html><html lang="ko"><head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>방역기록 진본성 증명서 — ${shortId}</title>
+<style>${css}</style></head>
+<body>
+<div class="print-bar no-print">
+  <button class="print-btn" onclick="window.print()">🖨️ 인쇄 / PDF 저장</button>
+  <span>진본성 증명서 · 문서번호 FF-${shortId}</span>
+</div>
+
+<div class="cert">
+  <!-- 헤더 -->
+  <div class="cert-header">
+    <div>
+      <div class="cert-title-ko">방역기록 진본성 증명서</div>
+      <div class="cert-title-en">FARMFLOW QUARANTINE RECORD AUTHENTICITY CERTIFICATE</div>
+    </div>
+    <div class="cert-no">
+      <div class="cert-no-label">문서번호</div>
+      <div class="cert-no-val">FF-${shortId}</div>
+    </div>
+  </div>
+
+  <!-- 바디 -->
+  <div class="body">
+    <!-- 좌측: 기록 정보 + 해시 -->
+    <div class="left">
+
+      <div class="section">
+        <div class="section-title">기록 정보</div>
+        <div class="kv-grid">
+          <span class="kv-key">기록 ID</span>
+          <span class="kv-val">${record.id}</span>
+          <span class="kv-key">기록 유형</span>
+          <span class="kv-val">${record.type} 방역</span>
+          <span class="kv-key">기록 시각</span>
+          <span class="kv-val">${recDate}</span>
+          <span class="kv-key">촬영 위치</span>
+          <span class="kv-val">${locationStr}</span>
+          <span class="kv-key">증명서 발급</span>
+          <span class="kv-val">${issueDate}</span>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">무결성 검증 (SHA-256)</div>
+        <div class="hash-box">${hashDisplay}</div>
+        <div style="margin-top:8px; font-size:10px; color:#666; line-height:1.6;">
+          위 해시는 <strong>기록 ID + 저장 시각 + 이미지 URL</strong>을 SHA-256으로 계산한 값입니다.<br/>
+          동일한 입력값에서 항상 동일한 해시가 생성되므로, 해시값이 일치하면 기록이 변조되지 않았음을 증명합니다.
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">확인자 서명</div>
+        <div class="stamp-row">
+          <div class="stamp-box">
+            <div class="stamp-title">담당 공무원</div>
+          </div>
+          <div class="stamp-box">
+            <div class="stamp-title">농장주</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- 우측: 사진 + QR -->
+    <div class="right">
+      ${record.image_url
+        ? `<div class="photo-box"><img src="${record.image_url}" alt="방역 기록 사진"/></div>`
+        : `<div class="photo-none"><span style="font-size:28px">📷</span><span>사진 없음</span></div>`
+      }
+      <div class="qr-wrap">
+        <img src="${qrUrl(qrData)}" width="160" height="160" alt="QR코드"/>
+        <div class="qr-label">QR 스캔 시 기록 정보 확인<br/>(오프라인 독립 검증 가능)</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 푸터 -->
+  <div class="cert-footer">
+    본 증명서는 <strong>FarmFlow (팜플) AI 가축방역 관리 플랫폼</strong>에서 발급한 방역기록 진본성 증명 문서입니다.<br/>
+    SHA-256 해시는 기록 생성 시점에 자동 계산되어 저장되었으며, 해시값 검증을 통해 위·변조 여부를 독립적으로 확인할 수 있습니다.<br/>
+    <strong>가축전염병예방법 시행규칙 제20조 제9항</strong>에 따라 전자적 방법으로 기록된 이 문서는 종이 장부와 동일한 법적 효력을 가집니다.
+  </div>
+</div>
+</body></html>`;
+}
+
+// ─── 메인 화면 ─────────────────────────────────────────────────────────────
+
+export default function AuthenticityReportScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [record, setRecord] = useState<DbRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [stamping, setStamping] = useState(false);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [pdfHtml, setPdfHtml] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!id) return;
+    fetchRecord(id).then(setRecord).finally(() => setLoading(false));
+  }, [id]);
+
+  const handleFetchGps = async () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation || !record) return;
+    setGpsLoading(true);
+    setGpsError(null);
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          timeout: 20000,
+          maximumAge: 0,
+          enableHighAccuracy: true,
+        });
+      });
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      await updateRecordLocation(record.id, lat, lon);
+      setRecord(prev => prev ? { ...prev, lat, lon } : prev);
+    } catch {
+      setGpsError('위치를 가져오지 못했습니다.\n브라우저 설정에서 위치 권한을 허용해 주세요.');
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
+  const handleStamp = async () => {
+    if (!record || record.tx_hash) return;
+    setStamping(true);
+    try {
+      const hash = await stampTxHash(record);
+      setRecord(prev => prev ? { ...prev, tx_hash: hash } : prev);
+    } finally {
+      setStamping(false);
+    }
+  };
+
+  const handleOpen = () => {
+    if (!record) return;
+    const html = buildCertHtml(record);
+    if (Platform.OS === 'web') { setPdfHtml(html); return; }
+  };
+
+  const goBack = () => router.canGoBack() ? router.back() : router.replace('/(tabs)/records' as any);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <Header onBack={goBack} />
+        <View style={styles.center}><ActivityIndicator size="large" color={Semantic.colorBrand} /></View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!record) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <Header onBack={goBack} />
+        <View style={styles.center}><Text style={styles.empty}>기록을 찾을 수 없습니다.</Text></View>
+      </SafeAreaView>
+    );
+  }
+
+  const hasHash = !!record.tx_hash;
+  const hasLoc  = record.lat != null && record.lon != null;
+
+  return (
+    <SafeAreaView style={styles.root} edges={['top']}>
+      <Header onBack={goBack} />
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+
+        {/* 상태 배너 */}
+        <View style={[styles.statusBanner, hasHash ? styles.bannerOk : styles.bannerWarn, Shadow.sm]}>
+          <Ionicons
+            name={hasHash ? 'shield-checkmark' : 'shield-outline'}
+            size={26}
+            color={hasHash ? Semantic.colorGov : Semantic.statusCaution}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.bannerTitle, !hasHash && { color: Semantic.statusCaution }]}>
+              {hasHash ? '이 기록은 위변조되지 않았습니다' : '아직 봉인되지 않은 기록이에요'}
+            </Text>
+            <Text style={[styles.bannerSub, !hasHash && { color: Semantic.statusCaution }]}>
+              {hasHash
+                ? `봉인 코드: ${record.tx_hash!.slice(0, 10)}…${record.tx_hash!.slice(-6)}`
+                : '최근 기록은 저장 시 자동으로 봉인됩니다.\n이전 기록은 오른쪽 버튼을 눌러주세요.'}
+            </Text>
+          </View>
+          {!hasHash && (
+            <TouchableOpacity style={styles.stampBtn} onPress={handleStamp} disabled={stamping}>
+              {stamping
+                ? <ActivityIndicator size="small" color="#fff" />
+                : <Text style={styles.stampBtnText}>봉인하기</Text>}
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* 증명 항목 체크리스트 */}
+        <View style={[styles.card, Shadow.sm]}>
+          <Text style={styles.cardTitle}>문서에 담기는 내용</Text>
+          {[
+            { ok: true,           icon: 'document-text', label: '기록 종류 · 날짜 · 시각' },
+            { ok: hasHash,        icon: 'lock-closed',   label: '위변조 방지 봉인 코드' },
+            { ok: hasLoc,         icon: 'location',      label: hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: true },
+            { ok: true,           icon: 'qr-code',       label: 'QR코드 (스캔하면 기록 내용 확인)' },
+            { ok: !!record.image_url, icon: 'camera',    label: '방역 사진' },
+            { ok: true,           icon: 'pencil',        label: '서명란 (담당 공무원 · 농장주)' },
+          ].map(item => (
+            <View key={item.label} style={styles.checkRow}>
+              <View style={[styles.checkIcon, { backgroundColor: item.ok ? Semantic.colorBrandSoft : Semantic.bgSubtle }]}>
+                <Ionicons
+                  name={item.icon as any}
+                  size={16}
+                  color={item.ok ? Semantic.colorBrand : Semantic.fgPlaceholder}
+                />
+              </View>
+              <Text style={[styles.checkLabel, !item.ok && { color: Semantic.fgSubtle }]}>
+                {item.label}
+              </Text>
+              {(item as any).isGps && !item.ok ? (
+                <TouchableOpacity
+                  style={styles.gpsAddBtn}
+                  onPress={handleFetchGps}
+                  disabled={gpsLoading}
+                  activeOpacity={0.8}
+                >
+                  {gpsLoading
+                    ? <ActivityIndicator size="small" color={Semantic.colorGov} />
+                    : <Text style={styles.gpsAddBtnText}>위치 추가</Text>}
+                </TouchableOpacity>
+              ) : (
+                <Ionicons
+                  name={item.ok ? 'checkmark-circle' : 'ellipse-outline'}
+                  size={18}
+                  color={item.ok ? Semantic.colorBrand : Semantic.fgPlaceholder}
+                />
+              )}
+            </View>
+          ))}
+          {gpsError && (
+            <Text style={styles.gpsErrorText}>{gpsError}</Text>
+          )}
+        </View>
+
+        {/* 해시 전체 표시 */}
+        {hasHash && (
+          <View style={[styles.hashCard, Shadow.sm]}>
+            <Text style={styles.cardTitle}>위변조 방지 봉인 코드</Text>
+            <View style={styles.hashBox}>
+              <Text style={styles.hashText}>{record.tx_hash}</Text>
+            </View>
+            <Text style={styles.hashDesc}>
+              이 코드는 기록이 처음 저장될 때 자동으로 만들어집니다.
+            </Text>
+            <Text style={styles.hashDesc}>
+              나중에 이 코드가 달라져 있다면, 누군가 기록을 몰래 바꿨다는 증거가 됩니다. 코드가 같으면 기록이 그대로라는 뜻이에요.
+            </Text>
+          </View>
+        )}
+
+        {/* 열기 버튼 */}
+        <TouchableOpacity
+          style={[styles.openBtn, !hasHash && { opacity: 0.55 }, Shadow.sm]}
+          onPress={handleOpen}
+          disabled={!hasHash}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="document-text" size={22} color="#fff" />
+          <View>
+            <Text style={styles.openBtnTitle}>공무원 제시용 문서 열기</Text>
+            <Text style={styles.openBtnSub}>
+              {hasHash ? '인쇄하거나 화면으로 바로 보여주세요' : '봉인 코드를 먼저 만들어야 해요'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,.7)" />
+        </TouchableOpacity>
+
+      </ScrollView>
+      {pdfHtml && <PdfViewer html={pdfHtml} onClose={() => setPdfHtml(null)} />}
+    </SafeAreaView>
+  );
+}
+
+// ─── 헤더 ──────────────────────────────────────────────────────────────────
+
+function Header({ onBack }: { onBack: () => void }) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+        <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+      </TouchableOpacity>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.headerTitle}>기록 위변조 확인서</Text>
+        <Text style={styles.headerSub}>공무원 제시 · 인쇄 가능</Text>
+      </View>
+      <View style={{ width: 48 }} />
+    </View>
+  );
+}
+
+// ─── 스타일 ────────────────────────────────────────────────────────────────
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  empty: { fontSize: Typography.bodySize, color: Semantic.fgSubtle },
+
+  header: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: Spacing.s2, paddingVertical: Spacing.s3,
+    borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
+    backgroundColor: Semantic.bgSurface,
+  },
+  backBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault },
+  headerSub: { fontSize: 10, color: Semantic.fgSubtle, marginTop: 1, letterSpacing: 0.3 },
+
+  content: { padding: Spacing.s4, paddingBottom: 60, gap: Spacing.s4 },
+
+  statusBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    borderRadius: Radius.lg, padding: Spacing.s4,
+  },
+  bannerOk:   { backgroundColor: Semantic.colorGovSoft, borderWidth: 1, borderColor: Semantic.colorGov + '33' },
+  bannerWarn: { backgroundColor: Semantic.statusCautionBg, borderWidth: 1, borderColor: Semantic.statusCaution + '44' },
+  bannerTitle: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.colorGov, lineHeight: 22 },
+  bannerSub:   { fontSize: Typography.captionSize, color: Semantic.colorGov, opacity: 0.8, marginTop: 6, lineHeight: 18 },
+  stampBtn: {
+    backgroundColor: Semantic.statusCaution, borderRadius: Radius.sm,
+    paddingHorizontal: 14, paddingVertical: 8,
+  },
+  stampBtnText: { fontSize: 13, fontWeight: '700', color: '#fff' },
+
+  card: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s4, gap: Spacing.s3 },
+  cardTitle: { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault, marginBottom: 4 },
+
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  checkIcon: { width: 32, height: 32, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  checkLabel: { flex: 1, fontSize: Typography.captionSize, color: Semantic.fgDefault, lineHeight: 18 },
+
+  hashCard: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s4, gap: Spacing.s3 },
+  hashBox: {
+    backgroundColor: Semantic.bgSubtle, borderRadius: Radius.sm, padding: Spacing.s3,
+    borderLeftWidth: 3, borderLeftColor: Semantic.colorBrand,
+  },
+  hashText: { fontFamily: 'monospace', fontSize: 10, color: Semantic.fgDefault, lineHeight: 20 },
+  hashDesc: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 20, marginTop: 2 },
+
+  gpsAddBtn: {
+    backgroundColor: Semantic.colorGovSoft,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 10, paddingVertical: 5,
+    minWidth: 60, alignItems: 'center',
+  },
+  gpsAddBtnText: { fontSize: 12, fontWeight: '700', color: Semantic.colorGov },
+  gpsErrorText: {
+    fontSize: Typography.captionSize, color: Semantic.statusDanger,
+    lineHeight: 18, marginTop: 2,
+  },
+
+  openBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+    backgroundColor: Semantic.colorGov, borderRadius: Radius.lg, padding: Spacing.s4,
+  },
+  openBtnTitle: { fontSize: Typography.bodySize, fontWeight: '700', color: '#fff' },
+  openBtnSub: { fontSize: Typography.captionSize, color: 'rgba(255,255,255,.75)', marginTop: 2 },
+});

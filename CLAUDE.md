@@ -1,0 +1,56 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 프로젝트 개요
+
+FarmFlow(앱 이름 "팜플")는 축산 농가용 가축방역 관리 앱입니다. Expo(React Native, 주 타깃은 웹/PWA, Vercel 배포) 클라이언트와 Supabase(Postgres + Auth + Storage + Edge Functions), Gemini(`gemini-2.5-flash`, 임베딩은 `gemini-embedding-001` 768차원)로 구성됩니다. UI 문자열과 코드 주석은 한국어입니다.
+
+## 명령어
+
+```bash
+npm install                       # .npmrc에 legacy-peer-deps=true가 설정돼 있음
+npm run web                       # 웹 개발 서버 (expo start --web)
+npm start                         # Expo 개발 서버 (Expo Go로 모바일 접속)
+npx expo export --platform web    # 프로덕션 웹 빌드 → dist/ (vercel.json의 buildCommand와 같음)
+npx tsc --noEmit                  # 타입 검사
+```
+
+- 린터와 테스트 러너는 설정돼 있지 않습니다. 검증은 `tsc`와 앱을 직접 실행해서 확인하는 방식뿐입니다.
+- `tsconfig.json`의 `include`가 `**/*.ts`라서 `supabase/functions/`(Deno 코드)도 `tsc` 대상에 들어갑니다. 그래서 `Deno` 전역이나 `esm.sh` import에서 에러가 대량으로 납니다. Edge Function은 `deno check supabase/functions/<name>/index.ts`로 따로 검사하세요.
+- Edge Function 배포: `supabase functions deploy <name>`. `supabase/config.toml`이 없으므로 로컬 Supabase 스택은 구성돼 있지 않고 원격 프로젝트에 바로 배포합니다. 시크릿은 `supabase secrets set KEY=...`로 넣습니다.
+- `supabase/migrations/*.sql`은 번호 순서로 적용하는 수동 마이그레이션입니다. `legal_docs` 테이블과 `search_legal_docs` RPC는 마이그레이션 파일에 없습니다(대시보드에서 직접 생성된 것으로 보임).
+- 법령/지침 문서 적재: `SUPABASE_SERVICE_KEY=... GEMINI_KEY=... node scripts/ingest-legal.mjs <파일.docx>`. 500자 청크로 나눠 임베딩한 뒤 `legal_docs(source, chunk, embedding)`에 넣습니다.
+
+## 환경변수
+
+- 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_GEMINI_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다.
+- Edge Function 시크릿: `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`.
+- GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY`.
+
+## 아키텍처
+
+### 클라이언트 (`src/`)
+- 진입점은 `expo-router/entry`(package.json `main`)입니다. 루트의 `App.tsx`와 `index.ts`는 쓰이지 않는 Expo 템플릿 파일입니다.
+- 라우팅은 `src/app/` 파일 기반입니다. `src/app/_layout.tsx`의 `NavigationGuard`가 AsyncStorage 플래그(`onboarding_done`, `feature_intro_done`)와 `profiles.farm_setup_done`을 보고 onboarding → login → feature-intro → farm-setup → `(tabs)` 순서로 보냅니다. 웹용 PWA 메타태그와 manifest도 이 파일에서 주입합니다.
+- 인증은 `src/lib/auth.tsx`의 `AuthProvider`/`useAuth()`가 맡습니다(Supabase 세션을 AsyncStorage에 저장). DB 접근은 대부분 `src/lib/db.ts`가 anon 키와 RLS로 처리합니다. 테이블 타입은 `src/lib/supabase.ts`와 `db.ts`에 손으로 작성돼 있습니다(자동 생성 타입 없음).
+- 플랫폼별 파일은 `*.web.ts`로 분리합니다. 예를 들어 웹에서는 `src/lib/stt.web.ts`(음성 입력 미지원 스텁)가 `stt.ts` 대신 쓰입니다.
+- `babel.config.js`에는 `import.meta`를 빌드 시점에 치환하는 커스텀 플러그인이 있습니다. 웹 번들에서 SyntaxError가 나지 않게 하려는 것이므로 지우지 마세요.
+- 스타일 토큰은 `src/lib/theme.ts`(`Semantic`, `Typography`, `Spacing`, `Radius`, `Shadow`)에 있습니다.
+
+### 핵심 데이터 흐름: `records`
+- 방역 활동(소독, 차량, 접종, 점검, 체크리스트 저장 등)은 모두 `records` 행 하나로 저장됩니다. 사진은 Storage `quarantine-images/{userId}/...`(public URL)에 올라가고, 위·변조 증빙용 `tx_hash`(`db.ts`의 `computeTxHash`/`stampTxHash`)가 붙습니다. 방역일지 양식 데이터는 `records.form_data`(JSONB)에 들어갑니다.
+- 체크리스트(`src/app/checklist.tsx`)의 항목 정의(`INITIAL_TASKS`)는 클라이언트에만 있습니다. 완료 여부는 따로 저장하지 않고, 화면에서 `records`를 읽어 계산합니다. `form_data.checklist_item`이 있으면 그 항목만 체크하고, 없으면 `AUTO_CHECK_MAP`에 따라 `record.type`으로 매핑하며, 일간/주간/월간 기간 안의 기록만 셉니다. 수동 토글은 로컬 state에만 있다가 "저장" 시 `type: '체크리스트'` 레코드의 `form_data.notes`(JSON 문자열)에 기록됩니다.
+
+### AI / RAG
+- Q&A 탭(`src/app/(tabs)/questions.tsx`)에서 `src/app/qa-chat.tsx?id=<category>`로 이동합니다. 카테고리 정의는 `src/lib/rag-categories.ts`에 있습니다. `qa-chat.tsx`의 `callRag`가 카테고리별 Edge Function(`/functions/v1/<name>`)을 anon 키로 호출합니다: `epidemiology`→`graph-rag`, `legal`→`legal-rag`, `defense`→`defense-rag`, `consultant`→`consultant-rag`. 응답은 `{ answer }`이고, 대화 기록은 AsyncStorage `ff_chat_<category>_<userId>`에 저장됩니다.
+- Edge Function(`supabase/functions/*`)은 각각 독립된 Deno 파일이고 공유 모듈이 없습니다. 그래서 `embedQuery`, Gemini 호출, CORS 처리 코드가 함수마다 복사돼 있습니다. DB는 `SUPABASE_SERVICE_ROLE_KEY`로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터를 조회할 때는 이 점을 반드시 고려하세요.
+- 법령·지침 RAG(`legal-rag`, `defense-rag`, `consultant-rag`)는 모두 `search_legal_docs(query_embedding, match_count)` RPC를 공유합니다. 반환 행에는 `chunk`와 `source`(원본 파일명)가 있습니다. `graph-rag`는 `graph_nodes`/`graph_edges`(001, 002 마이그레이션, 데모 시드 포함)로 전파 경로를 추론합니다.
+- 프롬프트는 공통으로 마크다운 기호 금지, 법 조항 번호 금지, 인사말 금지를 지시하고, 응답에서 인사말을 정규식으로 한 번 더 잘라냅니다. 화면(`AiText`)은 줄 단위로 번호/불릿/라벨만 해석하는 단순 파서입니다.
+- `analyze-snapshot`은 CCTV 스냅샷을 Gemini Vision으로 분류해 `records`(`source: 'cctv'`)를 만듭니다. 스케줄 모드는 모든 카메라를 순회하고, 수동 모드는 `camera_id`와 `snapshot_url`을 받습니다. 제조사별 스냅샷 API는 아직 TODO입니다.
+- 클라이언트에서 Gemini를 직접 호출하는 곳은 `src/lib/ai.ts`(`analyzeImageForForm`, `form-fill.tsx`에서 사용)와 `src/lib/stt.ts`(현재 호출하는 곳 없음)입니다.
+
+### 백그라운드 작업 (`.github/workflows/`)
+- `daily-push.yml`: 매일 cron으로 `send-push` Edge Function을 호출합니다(Web Push, VAPID).
+- `scrape-notices.yml`: `scripts/scrape_notices.py`가 검역본부, 농식품부 등의 공지를 크롤링하고 Gemini로 요약해 `notices` 테이블에 저장합니다(KST 10시, 17시).
+- `keep-alive.yml`: Supabase 무료 플랜이 일시정지되지 않도록 매일 ping합니다.

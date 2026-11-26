@@ -1,0 +1,32 @@
+name: Scrape Notices
+
+on:
+  schedule:
+    # KST 10:00 = UTC 01:00
+    # KST 17:00 = UTC 08:00
+    - cron: '0 1,8 * * *'
+  workflow_dispatch:   # 수동 실행 허용
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r scripts/requirements.txt
+
+      - name: Run scraper
+        env:
+          SUPABASE_URL:       ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          GEMINI_KEY:         ${{ secrets.GEMINI_KEY }}
+        run: python scripts/scrape_notices.py

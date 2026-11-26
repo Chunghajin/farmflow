@@ -1,0 +1,2 @@
+ALTER TABLE barns ADD COLUMN IF NOT EXISTS address   text;
+ALTER TABLE barns ADD COLUMN IF NOT EXISTS farm_code text;

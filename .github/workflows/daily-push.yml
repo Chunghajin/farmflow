@@ -1,0 +1,21 @@
+name: Daily Push Notifications
+
+on:
+  schedule:
+    # 매일 오전 10시 KST (= 01:00 UTC)
+    - cron: '0 1 * * *'
+  # 수동 테스트용
+  workflow_dispatch:
+
+jobs:
+  send-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger send-push Edge Function
+        run: |
+          curl -s -X POST \
+            "${{ secrets.SUPABASE_URL }}/functions/v1/send-push" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            --fail-with-body

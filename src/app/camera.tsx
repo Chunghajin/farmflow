@@ -1,0 +1,162 @@
+import { useRef, useState, useEffect } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
+import { Colors } from '../lib/theme';
+import { setCaptureUri, setCaptureBase64, setCaptureChecklistItem } from '../lib/capture-store';
+
+export default function CameraScreen() {
+  const router = useRouter();
+  const { checklist_item } = useLocalSearchParams<{ checklist_item?: string }>();
+  const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView>(null);
+  const [facing, setFacing] = useState<CameraType>('back');
+  const [shooting, setShooting] = useState(false);
+
+  // iOS PWA는 매 실행마다 카메라 권한 초기화 → 마운트 시 자동 요청
+  useEffect(() => {
+    if (permission !== null && !permission.granted) {
+      requestPermission();
+    }
+  }, [permission?.granted]);
+
+  const pickFromGallery = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+      base64: true,
+    });
+    if (!result.canceled && result.assets[0]) {
+      const asset = result.assets[0];
+      setCaptureUri(asset.uri);
+      if (asset.base64) setCaptureBase64(asset.base64);
+      setCaptureChecklistItem(checklist_item ?? null);
+      router.replace('/captured' as any);
+    }
+  };
+
+  const takePicture = async () => {
+    if (shooting || !cameraRef.current) return;
+    setShooting(true);
+    try {
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.8, base64: true });
+      if (photo?.uri) {
+        setCaptureUri(photo.uri);
+        if (photo.base64) setCaptureBase64(photo.base64);
+        setCaptureChecklistItem(checklist_item ?? null);
+        router.replace('/captured' as any);
+      } else {
+        setShooting(false);
+      }
+    } catch {
+      setShooting(false);
+    }
+  };
+
+  if (!permission) return <View style={styles.root} />;
+
+  if (!permission.granted) {
+    return (
+      <View style={styles.root}>
+        <SafeAreaView edges={['top']} style={styles.topBar}>
+          <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn}>
+            <Ionicons name="chevron-back" size={28} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.topTitle}>방역 촬영</Text>
+          <View style={{ width: 48 }} />
+        </SafeAreaView>
+        <View style={styles.permBox}>
+          <Ionicons name="camera-outline" size={64} color="#fff" />
+          <Text style={styles.permText}>카메라 권한이 필요합니다</Text>
+          <Text style={styles.permSub}>아이폰 홈 화면 앱은 열 때마다{'\n'}카메라 허용이 필요해요 (iOS 정책)</Text>
+          <TouchableOpacity style={styles.permBtn} onPress={requestPermission}>
+            <Text style={styles.permBtnText}>허용하기</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" backgroundColor="#000" />
+
+      <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
+
+      <SafeAreaView edges={['top']} style={styles.topBar}>
+        <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn} accessibilityLabel="뒤로">
+          <Ionicons name="chevron-back" size={28} color="#fff" />
+        </TouchableOpacity>
+        <Text style={styles.topTitle}>방역 촬영</Text>
+        <TouchableOpacity
+          style={styles.guideBtn}
+          onPress={() => router.push('/guided-capture' as any)}
+          accessibilityLabel="가이드 촬영"
+        >
+          <Ionicons name="list" size={18} color="#fff" />
+          <Text style={styles.guideBtnText}>가이드</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+
+      <View style={styles.viewfinder}>
+        <View style={styles.target}>
+          <View style={[styles.corner, { top: 0,    left: 0,  borderTopWidth: 4,    borderLeftWidth: 4  }]} />
+          <View style={[styles.corner, { top: 0,    right: 0, borderTopWidth: 4,    borderRightWidth: 4 }]} />
+          <View style={[styles.corner, { bottom: 0, left: 0,  borderBottomWidth: 4, borderLeftWidth: 4  }]} />
+          <View style={[styles.corner, { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4 }]} />
+          <View style={[styles.circle, styles.circleDone]} />
+        </View>
+      </View>
+
+      <SafeAreaView edges={['bottom']} style={styles.shutterRow}>
+        <TouchableOpacity style={styles.sideBtn} onPress={pickFromGallery} accessibilityLabel="갤러리">
+          <Ionicons name="images" size={28} color="#fff" />
+          <Text style={styles.sideBtnLabel}>업로드</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={[styles.shutter, shooting && { opacity: 0.5 }]} activeOpacity={0.8} onPress={takePicture} disabled={shooting} accessibilityLabel="촬영">
+          <View style={styles.shutterInner} />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.sideBtn} onPress={() => setFacing(f => f === 'back' ? 'front' : 'back')} accessibilityLabel="전환">
+          <Ionicons name="camera-reverse" size={28} color="#fff" />
+          <Text style={styles.sideBtnLabel}>전환</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const BLUE = Colors.blue400;
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000' },
+  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 6 },
+  backBtn: { width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  topTitle: { flex: 1, textAlign: 'center', fontSize: 20, fontWeight: '700', color: '#fff' },
+  permBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, paddingHorizontal: 32 },
+  permText: { fontSize: 18, color: '#fff', textAlign: 'center', fontWeight: '700' },
+  permSub: { fontSize: 13, color: 'rgba(255,255,255,0.6)', textAlign: 'center', lineHeight: 20 },
+  permBtn: { backgroundColor: BLUE, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 14 },
+  permBtnText: { fontSize: 18, fontWeight: '700', color: '#fff' },
+  guideBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 20,
+    paddingHorizontal: 12, paddingVertical: 6,
+  },
+  guideBtnText: { fontSize: 13, fontWeight: '700', color: '#fff' },
+  viewfinder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  target: { width: 260, height: 260, alignItems: 'center', justifyContent: 'center' },
+  corner: { position: 'absolute', width: 40, height: 40, borderColor: BLUE, borderWidth: 0 },
+  circle: { width: 228, height: 228, borderRadius: 114, borderWidth: 3, borderColor: BLUE },
+  circleActive: { shadowColor: BLUE, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.6, shadowRadius: 16, elevation: 8 },
+  circleDone: { borderColor: Colors.lime500, shadowColor: Colors.lime500, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 12, elevation: 6 },
+  shutterRow: { backgroundColor: '#000', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: 20, paddingBottom: 12 },
+  sideBtn: { width: 64, alignItems: 'center', gap: 4 },
+  sideBtnLabel: { fontSize: 13, color: '#fff' },
+  shutter: { width: 78, height: 78, borderRadius: 39, borderWidth: 6, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#fff' },
+});

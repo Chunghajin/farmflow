@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "팜플",
+    "slug": "farmflow",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/logo.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/images/logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/logo.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/images/favicon.png",
+      "bundler": "metro",
+      "name": "팜플",
+      "shortName": "팜플",
+      "description": "AI 가축방역 관리 플랫폼",
+      "themeColor": "#0a2e16",
+      "backgroundColor": "#ffffff"
+    },
+    "plugins": ["expo-router"],
+    "scheme": "farmflow",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
