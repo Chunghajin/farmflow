@@ -149,7 +149,8 @@ consultant-rag
 - [ ] "돼지가 열이 나요" 같은 질문에 진단하지 않고 신고·수의사 상담을 안내하는지
 
 클라이언트
-- [ ] CCTV·방역일지 카테고리 추천 질문 4개의 답변 품질(legal-rag 프롬프트가 보상금 위주임)
+- [ ] CCTV·방역일지 카테고리 추천 질문 4개의 답변 품질. 11/27부터 전용 프롬프트(`category: 'multimodal'`)를 쓰므로 보상금 얘기 없이 기록 의무에 답하는지, 자료에 없으면 "확인하기 어렵습니다"로 답하는지
+- [ ] 법령·보상금 카테고리 답변이 이전과 같은지(`category` 없음/`legal` → 기존 프롬프트)
 - [ ] 안내 배너가 보이는지, 전화 링크 두 개가 모바일 웹에서 동작하는지
 - [ ] 감염 전파 카테고리에서 인근 공지 배너가 뜬 뒤 질문하면 graph-rag 요청에 `nearbyAlerts`가 들어가는지(네트워크 탭)
 - [ ] 방역일지 자동 채우기에서 사진 분석이 동작하는지, Gemini 요청에 주소가 빠졌는지
@@ -323,3 +324,51 @@ consultant-rag 농장 context (11/27 추가)
 
 #### 남은 문제
 - 답변 문체로 조건을 짐작할 수 있다. 예를 들어 baseline은 마크다운 기호를 쓰고 farmflow는 금지돼 있다. 답변 내용을 고치면 평가가 왜곡되므로 손대지 않았고, 기준표에 "짐작이 되더라도 기준표대로만 채점"을 적었다.
+
+Gemini 429 처리 (11/27 추가 작업 3)
+- [ ] Gemini 한도를 넘겼을 때(또는 잘못된 키로 429를 재현할 수 없으면, 짧은 시간에 연속 호출) 각 함수가 HTTP 429와 `{ code: 'rate_limited' }`를 돌려주는지
+- [ ] Q&A 화면에 "지금 요청이 많아요. 잠시 후 다시 시도해 주세요."가 뜨고, 다른 오류("지금 연결이 어려워요…")와 구분되는지
+- [ ] 평가 스크립트 실행 중 429가 나면 해당 행 status가 `http_429`로 남는지(이 경우 `--delay`를 늘려 다시 실행)
+- [ ] `realtime-notices` 배포 후 홈 공지가 그대로 보이는지(429면 요약 대신 본문 앞부분, 응답에 `rateLimited: true`)
+
+제출
+- [ ] README.md의 배포 URL·데모 계정 칸 채우기
+
+### 추가 작업 3 (같은 날)
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `afeb7fd` | Gemini 429를 다른 오류와 구분해 처리. 모든 Gemini 호출 함수가 HTTP 429 + `code: 'rate_limited'`로 응답하고, Q&A 화면은 "지금 요청이 많아요…"로 안내 | `supabase/functions/_shared/gemini.ts`(새 파일), Gemini를 부르는 함수 7개, `src/lib/edge.ts`, `src/app/qa-chat.tsx` |
+| `81958ed` | legal-rag에 CCTV·방역일지(multimodal) 전용 프롬프트 추가. `body.category`로 분기하고 legal은 기존 그대로 | `supabase/functions/legal-rag/index.ts`, `src/app/qa-chat.tsx` |
+| `45b885c` | 제출용 README 작성(교수님·다른 조 평가자 대상). 배포 URL·데모 계정 칸은 비워 둠 | `README.md`(새 파일) |
+
+#### 429 처리 방식
+- `_shared/gemini.ts`의 `assertGeminiOk`는 Gemini 응답이 429면 `GeminiRateLimitError`를 던진다. 그 밖의 실패는 기존처럼 일반 오류다.
+- 각 핸들러는 이 오류를 잡아 `rateLimitResponse`로 응답한다: HTTP 429, `{ error: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.", code: "rate_limited" }`. Gemini가 `Retry-After`를 주면 그대로 전달한다.
+- 함수별 처리
+  - legal-rag, graph-rag, consultant-rag, ai-assist: 생성·임베딩 호출 모두 대상
+  - defense-rag: 관련성 평가·질의 재작성 같은 보조 단계도 429면 바로 멈춘다(다음 호출도 실패할 것이므로). 그 밖의 실패는 기존처럼 대체값으로 넘어간다.
+  - analyze-snapshot: 429면 남은 카메라 처리를 멈추고, 지금까지의 결과와 함께 429를 돌려준다.
+  - realtime-notices: 홈 화면 공지 목록이 비면 안 되므로 실패로 돌려주지 않는다. 요약만 본문 앞부분으로 대체하고 응답에 `rateLimited: true`를 붙인다.
+- 클라이언트: `edge.ts`의 `callEdgeAsUser`가 429를 `EdgeRateLimitError`로 던진다. qa-chat은 이 오류, 로그인 만료(401), 그 밖의 오류를 서로 다른 문구로 안내한다. 사진 자동 채우기(`ai.ts`)는 기존처럼 조용히 건너뛴다.
+- 확인: Deno에서 429(`Retry-After` 있음/없음), 500, 200 응답으로 공용 모듈을 직접 실행했다. 429만 HTTP 429 응답이 되고 500은 일반 오류로 남았다.
+
+#### multimodal 전용 프롬프트
+- `legal-rag`가 `body.category`를 받는다. `multimodal`이면 새 프롬프트를 쓰고, 값이 없거나 다른 값이면 기존 legal 프롬프트를 그대로 쓴다. 기존 프롬프트 본문은 한 글자도 바꾸지 않았다.
+- 초점은 방역일지(소독 기록) 작성 항목, CCTV 설치·영상 보관 기준, 출입자·출입 차량 기록 의무다. 보상금·과태료는 질문이 직접 묻지 않으면 다루지 않는다.
+- 근거가 없으면 "제공된 자료로는 확인하기 어렵습니다"로 답하는 규칙은 consultant-rag와 같다. 기존 legal 프롬프트처럼 법령 수치를 박아 두지 않았다. 자료에 있을 때만 수치를 말하게 하려는 것이다.
+- 지침 검색이 기록 의무 문서를 찾도록, multimodal 질문은 주제어("방역일지·출입기록·CCTV 기록 의무")를 붙여 임베딩한다.
+
+#### README
+- 대상: 교수님과 다른 조 평가자
+- 내용: 소개, 주요 기능, AI 상담 5개 분야, 시스템 구조 흐름도, 기술 스택, 로컬 실행 방법과 환경변수(이름만), 프로토타입 기반 문구, 이번 개선 내역, 알려진 한계, 저장소 구성
+- 법령 수치(감액률 등)는 코드에서 확인할 수 없어 README에 넣지 않았다.
+- Node 요구 버전은 React Native 0.81 기준 20.19.4 이상으로 적었다.
+
+#### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check`: consultant-rag, legal-rag, defense-rag, graph-rag, ai-assist, analyze-snapshot, realtime-notices 모두 통과
+- 웹 빌드: 성공, 가짜 Gemini 키 0건
+
+#### 남은 문제
+- `realtime-notices`는 로그인 확인 없이 anon 키로 호출되고, 최대 5건의 Gemini 요약을 부른다. 공개된 anon 키로 Gemini 비용을 일으킬 수 있는 마지막 경로다. 클라이언트(`src/lib/realtime-notices.ts`)가 anon 키로 부르고 있으니, 세션 토큰으로 바꾸고 함수에 `requireUser`를 넣어야 한다. 로그인 전 화면에서도 이 공지를 쓰는지 먼저 확인해야 한다.
