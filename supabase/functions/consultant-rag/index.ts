@@ -170,18 +170,23 @@ function toolChecklist(rows: RecordRow[], kinds: Set<string> | null, now: Date):
   const visible = CHECK_TASKS.filter(t => isTaskVisible(t, { hasWorkers: false, vehicleNone, farmKinds: kinds }));
 
   const label: Record<Freq, string> = { daily: '일간(오늘)', weekly: '주간(이번 주 월요일부터)', monthly: '월간(이번 달)' };
+  const penaltyPct = (t: typeof CHECK_TASKS[number]) => Number(t.penalty?.match(/(\d+)%/)?.[1] ?? 0);
   const fmt = (t: typeof CHECK_TASKS[number]) => {
     const tags = [CATEGORY_LABELS[t.category]];
     if (t.mandatory) tags.push('필수');
-    const pen = t.penalty?.match(/(\d+)%/)?.[1];
+    const pen = penaltyPct(t);
     if (pen) tags.push(`미이행 시 보상금 감액 위험 ${pen}%`);
     return `${t.title}(${tags.join(', ')})`;
   };
+  // 미완료는 우선순위 순으로 넣는다: 감액 % 큰 항목 → 감액 표시 없는 필수 항목 → 그 밖의 항목 (같으면 원래 순서)
+  // 모델이 "감액 %가 큰 순서"를 스스로 고르지 못한 경우가 있어(2026-11-28 solar) 코드에서 정렬한다
+  const byPriority = (a: typeof CHECK_TASKS[number], b: typeof CHECK_TASKS[number]) =>
+    (penaltyPct(b) - penaltyPct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory));
 
   const blocks = (['daily', 'weekly', 'monthly'] as Freq[]).map(f => {
     const items = visible.filter(t => t.freq === f);
     const ok = items.filter(t => done.has(t.id));
-    const todo = items.filter(t => !done.has(t.id));
+    const todo = items.filter(t => !done.has(t.id)).sort(byPriority);   // Array.sort는 안정 정렬
     return `[${label[f]}] 완료 ${ok.length}/${items.length}
 미완료: ${todo.length ? todo.map(fmt).join('; ') : '없음'}
 완료: ${ok.length ? ok.map(t => t.title).join('; ') : '없음'}`;
