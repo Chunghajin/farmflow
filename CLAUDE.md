@@ -26,7 +26,7 @@ npx tsc --noEmit                  # 타입 검사
 - Edge Function 배포: `supabase functions deploy <name>`. `supabase/config.toml`이 없으므로 로컬 Supabase 스택은 구성돼 있지 않고 원격 프로젝트에 바로 배포합니다. 시크릿은 `supabase secrets set KEY=...`로 넣습니다.
 - `supabase/migrations/*.sql`은 번호 순서(000 → 012)로 적용하는 수동 마이그레이션입니다. `000_base_schema.sql`이 기본 테이블(profiles, cameras, records, notices, notifications, legal_docs, barns), RLS, `search_legal_docs` RPC, `quarantine-images` 버킷, 가입 트리거를 만듭니다. 새 프로젝트를 세우는 전체 순서는 `SETUP.md`에 있습니다.
 - `npm run test:db`(`scripts/test-migrations.mjs`)는 PGlite 메모리 DB에 migration과 seed를 적용하고 RLS를 점검합니다. auth·storage·역할은 스크립트 안의 테스트 전용 stub입니다. migration을 고치면 이 테스트를 돌리세요.
-- 법령/지침 문서 적재: `SUPABASE_URL=... SUPABASE_SERVICE_KEY=... GEMINI_KEY=... node scripts/ingest-legal.mjs [--title "문서 제목"] <파일.pdf|.docx|.txt|.md>`. 500자 청크로 나눠 임베딩한 뒤 `legal_docs(source, chunk, embedding)`에 넣습니다. `source`는 문서 제목(앱의 출처 표시에 그대로 보임)이고, 같은 source로 다시 넣으면 교체됩니다. `--dry-run`은 키 없이 추출 결과만 봅니다.
+- 법령/지침 문서 적재: `SUPABASE_URL=... SUPABASE_SERVICE_KEY=... GEMINI_KEY=... node scripts/ingest-legal.mjs [--title "문서 제목"] <파일.pdf|.docx|.txt|.md>`. 500자 청크로 나눠 임베딩한 뒤 `legal_docs(source, chunk, embedding)`에 넣습니다. `source`는 문서 제목(앱의 출처 표시에 그대로 보임)이고, 같은 source로 다시 넣으면 교체됩니다. `--dry-run`은 키 없이 추출 결과만 봅니다. `--sections scripts/sop-sections.json`은 SOP 문서별로 넣을 장·절(목차 쪽 번호 + `pageOffset`)과 제목을 정합니다. 임베딩은 `batchEmbedContents`로 묶어 요청하고, 같은 source에 이미 있는 청크는 건너뛰므로 중간에 멈추면 같은 명령으로 이어서 넣습니다. 단위 테스트는 `npm run test:ingest`입니다.
 - 데모 seed: `supabase/seed/demo.sql`(데모 계정 기록, UUID 지정 필요), `supabase/seed/graph-demo.sql`(감염 전파 그래프, 실행 시점 기준 최근 14일).
 
 ## 환경변수

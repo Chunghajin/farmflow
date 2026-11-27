@@ -182,7 +182,17 @@ curl -X POST "https://$REF.supabase.co/functions/v1/analyze-snapshot" \
 node scripts/ingest-legal.mjs --dry-run ~/Downloads/ASF_SOP.pdf
 ```
 
-추출된 글자 수, 청크 개수, 앞부분 청크 3개, 그리고 **source로 저장될 제목**이 나옵니다. 한글이 깨지지 않았는지 확인합니다.
+추출된 글자 수, 청크 개수, 청크 샘플 2개, 그리고 **source로 저장될 제목**이 나옵니다. 한글이 깨지지 않았는지 확인합니다. PDF는 쪽마다 반복되는 머리말·쪽 번호, 목차 점선 줄, 세로로 쪼개진 장 탭 글자를 자동으로 지웁니다.
+
+#### 농가에 필요한 장·절만 넣기 (`--sections`)
+
+SOP에는 방역기관 내부 업무(시료채취, 살처분, 초소 운영 등)도 많이 들어 있습니다. `scripts/sop-sections.json`에 문서별로 넣을 장·절과 제목(`title`)을 정해 두었고, 다음처럼 쓰면 됩니다.
+
+```bash
+node scripts/ingest-legal.mjs --dry-run --sections scripts/sop-sections.json ../sop-docs/*
+```
+
+절마다 포함/제외, 인쇄 쪽 범위, 청크 수가 표로 나옵니다. 넣을 절을 바꾸려면 json에서 해당 절의 `include`를 바꿉니다. 새 문서를 추가할 때는 목차의 장·절과 쪽 번호를 순서대로 적고, `pageOffset`(PDF 쪽 − 인쇄된 쪽 번호)을 넣습니다. 실행하면 본문의 쪽 번호와 맞는지 자동으로 확인해 줍니다.
 
 ### 5-3. 적재
 
@@ -193,13 +203,17 @@ export SUPABASE_URL=https://<ref>.supabase.co
 read -s "SUPABASE_SERVICE_KEY?service_role 키: " && export SUPABASE_SERVICE_KEY && echo
 read -s "GEMINI_KEY?Gemini 키: " && export GEMINI_KEY && echo
 
+# 설정 파일로 여러 문서를 한 번에 (제목은 설정의 title)
+node scripts/ingest-legal.mjs --sections scripts/sop-sections.json ../sop-docs/*
+
+# 문서 하나를 제목을 정해서
 node scripts/ingest-legal.mjs --title "아프리카돼지열병 긴급행동지침(SOP)" ~/Downloads/ASF_SOP.pdf
-node scripts/ingest-legal.mjs --title "구제역 긴급행동지침(SOP)" ~/Downloads/FMD_SOP.pdf
 ```
 
-- `--title`에 넣은 제목이 `source`로 저장되고, 앱의 "참고한 지침"과 AI 답변의 출처 표시에 그대로 보입니다. 안 주면 PDF 메타데이터 제목 → 파일명 순으로 정합니다.
-- 같은 제목으로 다시 실행하면 기존 청크를 지우고 새로 넣습니다(중복 없음). 지우지 않고 덧붙이려면 `--append`.
-- 청크마다 Gemini 임베딩을 한 번씩 부르므로 100쪽짜리 지침은 수 분 걸립니다. 요청 한도(429)에 걸리면 알아서 기다렸다가 다시 시도합니다.
+- source(문서 제목)는 `--title` → 설정의 `title` → PDF 메타데이터 제목 → 파일명 순으로 정합니다. 앱의 "참고한 지침"과 AI 답변의 출처 표시에 그대로 보입니다.
+- 임베딩은 청크 50개씩 묶어서(`batchEmbedContents`) 요청하고, 묶음마다 바로 저장합니다. 묶음 크기는 `--batch-size`(1~100)로 바꿀 수 있습니다.
+- **중간에 멈춰도 같은 명령을 다시 실행하면 이어서 넣습니다.** DB에 이미 있는 청크(같은 source, 같은 내용)는 건너뜁니다. 요청 한도(429)에 걸리면 기다렸다가 다시 시도하고, 하루 한도라면 다음 날 다시 실행하면 됩니다.
+- 다 넣은 뒤에는 이번 결과에 없는 예전 청크(절 선택을 바꿨을 때 등)와 중복 청크를 지웁니다. 지우지 않으려면 `--append`.
 
 확인:
 
