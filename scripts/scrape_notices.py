@@ -82,10 +82,22 @@ def save_notice(sb: Client, tag: str, title: str, body: str, source_url: str) ->
 
 # ── Gemini 요약 ───────────────────────────────────────────────────
 
-GEMINI_URL = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    "gemini-2.5-flash:generateContent?key=" + GEMINI_KEY
-)
+# 모델은 GEMINI_MODEL(없으면 기본값), thinking은 GEMINI_THINKING_LEVEL로 정한다. Edge Function(_shared/gemini.ts)과 같은 규칙.
+#   gemini-2.5-* : thinkingBudget 0 / 그 밖: thinkingLevel(기본 low, 'default'면 보내지 않음)
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "").strip() or DEFAULT_GEMINI_MODEL
+THINKING_HEADROOM_TOKENS = 1024   # thinking 토큰도 maxOutputTokens 안에서 쓰이므로 여유를 둔다
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+
+
+def thinking_config(model: str) -> Optional[dict]:
+    level = (os.environ.get("GEMINI_THINKING_LEVEL") or "").strip().lower()
+    if level == "default":
+        return None
+    if model.startswith("gemini-2.5-"):
+        return {"thinkingBudget": 0}
+    return {"thinkingLevel": level or "low"}
+
 
 def summarize(title: str, raw: str) -> str:
     """Gemini로 축산 농가용 2줄 요약 생성."""
@@ -94,21 +106,21 @@ def summarize(title: str, raw: str) -> str:
         "핵심 행동 사항이 있으면 포함하세요. **, ##, 인사말 절대 금지.\n\n"
         f"제목: {title}\n내용: {raw[:800]}"
     )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0,
-            "maxOutputTokens": 150,
-            "thinkingConfig": {"thinkingBudget": 0},
-        },
-    }
+    thinking = thinking_config(GEMINI_MODEL)
+    thinking_on = not (thinking and thinking.get("thinkingBudget") == 0)
+    gen_config = {"temperature": 0, "maxOutputTokens": 150 + (THINKING_HEADROOM_TOKENS if thinking_on else 0)}
+    if thinking:
+        gen_config["thinkingConfig"] = thinking
+    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_config}
     try:
-        r = requests.post(GEMINI_URL, json=payload, timeout=25)
+        r = requests.post(GEMINI_URL, json=payload, headers={"x-goog-api-key": GEMINI_KEY}, timeout=40)
         r.raise_for_status()
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        parts = r.json()["candidates"][0]["content"].get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
         return text if text else raw[:200]
     except Exception as e:
-        print(f"  ⚠️  Gemini 오류: {e}")
+        # 예외 메시지에 요청 URL이 들어갈 수 있지만, 키는 헤더로 보내므로 노출되지 않는다
+        print(f"  ⚠️  Gemini 오류({GEMINI_MODEL}): {e}")
         return raw[:200] if raw else title
 
 
