@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, SUPABASE_PUBLISHABLE_KEY } from './supabase';
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 
@@ -17,6 +17,8 @@ export async function callEdgeAsUser<T>(name: string, body: Record<string, unkno
     method: 'POST',
     headers: {
       'content-type': 'application/json',
+      // 키는 apikey 헤더로, Authorization에는 사용자 JWT만 (Supabase 새 API 키 권장 방식)
+      'apikey': SUPABASE_PUBLISHABLE_KEY,
       'authorization': `Bearer ${session.access_token}`,
     },
     body: JSON.stringify(body),

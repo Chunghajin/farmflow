@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, SUPABASE_PUBLISHABLE_KEY } from './supabase';
 
 const VAPID_PUBLIC_KEY = process.env.EXPO_PUBLIC_VAPID_PUBLIC_KEY ?? '';
 
@@ -55,6 +55,7 @@ export async function subscribePush(userId: string): Promise<boolean> {
       {
         method: 'POST',
         headers: {
+          'apikey': SUPABASE_PUBLISHABLE_KEY,
           'Authorization': `Bearer ${session?.access_token ?? ''}`,
           'Content-Type': 'application/json',
         },
