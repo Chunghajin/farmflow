@@ -144,18 +144,37 @@ CLI로는 `npx supabase@latest db advisors --remote --type security`로 Supabase
 |---|---|---|---|---|
 | `GEMINI_KEY` | **필수** | 모든 AI 기능이 서버 오류로 실패합니다. Q&A 5개 카테고리 전부, 사진으로 방역일지 자동 채우기, 실시간 공지 요약, CCTV 분석이 안 됩니다. 기록 작성·체크리스트·공지 목록 같은 AI 아닌 기능은 정상입니다. | [Google AI Studio](https://aistudio.google.com) → Get API key | 즉시(몇 분) |
 | `YSAI_API_KEY` | 권장 | 교내 LLM(Yonsei LLM) 키(`sk-...`). 없으면 체인에서 교내 LLM을 건너뛰고 Gemini부터 씁니다. Gemini 무료 등급은 **모델별 하루 20건**뿐이라 사실상 필요합니다. | 연세대 교내 LLM 포털 | 즉시 |
-| `LLM_TEXT_CHAIN` | 선택 | 텍스트(Q&A 4종·공지 요약) 공급자 순서. 비우면 `ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite`. `공급자:모델`을 쉼표로 적고, 이 값만 바꾸면 **재배포 없이** 순서·모델이 바뀝니다. | 직접 입력 | 즉시 |
-| `LLM_VISION_CHAIN` | 선택 | 이미지(사진 방역일지·CCTV 분석). 비우면 `ysai:gemma4-31b,gemini:gemini-3.6-flash` | 직접 입력 | 즉시 |
-| `LLM_AUDIO_CHAIN` | 선택 | 음성(받아쓰기). Gemini만 받습니다. 비우면 `gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite` | 직접 입력 | 즉시 |
-| `LLM_TIMEOUT_MS` | 선택 | 한 번 호출의 시간 제한. 비우면 20000(20초). 체인 3개면 최악의 경우 약 60초 뒤 오류로 끝납니다(함수 한도 150초 안). 대체 조건은 429·500·502·503·504·시간 초과·연결 오류이고, 400·401·403·404는 대체하지 않습니다. | 직접 입력 | 즉시 |
+| `LLM_TEXT_CHAIN` | 선택 | 텍스트(Q&A 4종·공지 요약) 공급자 순서. 비우면 `ysai:solar-open2,gemini:gemini-3.5-flash-lite,gemini:gemma-4-31b-it`. `공급자:모델`을 쉼표로 적고, 이 값만 바꾸면 **재배포 없이** 순서·모델이 바뀝니다. 3.6·3.8-flash는 무료 한도가 작아 기본 체인에서 뺐습니다. | 직접 입력 | 즉시 |
+| `LLM_VISION_CHAIN` | 선택 | 이미지(사진 방역일지·CCTV 분석). 비우면 `ysai:gemma4-31b,gemini:gemma-4-31b-it,gemini:gemini-3.5-flash-lite` | 직접 입력 | 즉시 |
+| `LLM_AUDIO_CHAIN` | 선택 | 음성(받아쓰기). Gemini만 받습니다. 비우면 `gemini:gemini-3.5-flash-lite`(Gemini API의 gemma는 음성 입력을 받지 않음) | 직접 입력 | 즉시 |
+| `LLM_TIMEOUT_MS` | 선택 | 한 번 호출의 시간 제한. 비우면 20000(20초). 대체 조건은 429·500·502·503·504·시간 초과·연결 오류이고, 400·401·403·404는 대체하지 않습니다. | 직접 입력 | 즉시 |
+| `LLM_TIMEOUT_MS_GEMMA` | 선택 | Gemini API의 `gemma-*` 모델만 적용하는 시간 제한. 비우면 45000(45초). 성공한 호출이 22.9~27.4초 걸려 20초로는 항상 시간 초과였습니다(2026-11-28). 텍스트 체인 최악의 경우 20+20+45 = 약 85초(함수 한도 150초 안). | 직접 입력 | 즉시 |
 | `YSAI_REASONING_EFFORT` | 선택 | solar 계열의 추론 단계. 비우면 `none`(추론 없음, 2~4초). `high`면 느려집니다. | 직접 입력 | 즉시 |
-| `GEMINI_THINKING_LEVEL` | 선택 | Gemini thinking. 비우면 모델마다 가장 낮은 단계(3.6-flash는 `minimal`, 그 밖은 `low`). `default`면 모델 기본값(medium)인데, 호출마다 thinking 토큰이 1,000~1,500개 더 들고 2~16배 느렸으며 답이 잘리기도 했습니다(2026-11-27, 3.6-flash 측정). | 직접 입력 | 즉시 |
+| `GEMINI_THINKING_LEVEL` | 선택 | Gemini thinking. 비우면 모델마다 가장 낮은 단계(3.5-flash-lite·3.6-flash·gemma는 `minimal`, 그 밖은 `low`, 2.5는 budget 0). gemma는 이 값과 상관없이 `minimal`입니다(`low`·`thinkingBudget`은 400). `default`면 모델 기본값(medium)인데, 호출마다 thinking 토큰이 1,000~1,500개 더 들고 2~16배 느렸으며 답이 잘리기도 했습니다(2026-11-27, 3.6-flash 측정). | 직접 입력 | 즉시 |
 | `MAFRA_API_KEY` | 선택 | 검역본부 가축질병 발생정보를 못 가져옵니다. 감염경로 Q&A(`graph-rag`)는 "전국 가축질병 발생 현황" 없이 이동 기록만으로, 농장 컨설턴트(`consultant-rag`)는 인근 발생 정보 없이 답합니다. 실시간 공지(`realtime-notices`)의 질병 발생 목록이 비어서 홈·공지 화면에는 DB 공지만 보입니다. 에러는 나지 않습니다. | [농림축산식품 공공데이터포털](https://data.mafra.go.kr) 회원가입 → 가축질병 발생정보 API 인증키 신청 | 신청 후 발급. 보통 당일~1일 정도로 알려져 있으나 확인 필요 |
 | `LAW_OC` | 선택 | 국가법령정보센터의 농식품부 법령해석례 검색을 건너뜁니다. 법령 Q&A(`legal-rag`)와 방역 Q&A(`defense-rag`)는 `legal_docs`에 넣은 지침 문서만으로 답하고, 실시간 공지의 법령 목록이 비어 있습니다. 에러는 나지 않습니다. | [국가법령정보 공동활용](https://open.law.go.kr) 회원가입 → OPEN API 사용 신청. 값은 가입한 이메일의 `@` 앞부분(OC) | 신청 후 승인 필요. 보통 1~2일 정도로 알려져 있으나 확인 필요 |
 | `VAPID_PUBLIC_KEY` | 선택 (푸시 알림을 쓸 때 필수) | `send-push`가 알림을 보내지 못하고 응답의 `errors`에 구독마다 오류가 쌓입니다. 앱의 다른 기능에는 영향이 없습니다. | 직접 생성: `npx web-push generate-vapid-keys` (Public Key) | 즉시 |
 | `VAPID_PRIVATE_KEY` | 선택 (위와 한 쌍) | 위와 같음 | 같은 명령의 Private Key | 즉시 |
 | `CRON_SECRET` | 선택 | CCTV 분석(`analyze-snapshot`)의 스케줄 모드가 항상 401로 거절됩니다. 수동 모드(로그인 사용자가 본인 카메라 사진 분석)는 정상입니다. 참고로 제조사별 스냅샷 연동이 아직 TODO라 스케줄 모드는 지금도 카메라를 건너뛰기만 합니다. | 직접 생성: `openssl rand -hex 32` | 즉시 |
 | `EVAL_KEY` | 선택 (평가를 돌릴 때 필수) | `consultant-rag`가 평가 옵션(`eval`)을 조용히 무시합니다. 일반 사용에는 영향이 없고, `scripts/eval-ai.mjs` 결과의 status가 `eval_ignored`로 찍힙니다. | 직접 생성: `openssl rand -hex 32` | 즉시 |
+
+### 3-1. 생성 모델 한도와 체인 (2026-11-28 기준)
+
+AI 기능은 교내 LLM을 먼저 쓰고, 실패(429·5xx·시간 초과·연결 오류)하면 Gemini로 넘어갑니다. Gemini 무료 등급은 한도가 작아서, 교내 LLM 키(`YSAI_API_KEY`)가 없으면 시연 중에도 금방 막힙니다.
+
+| 모델 (공급자:ID) | 쓰는 곳 (체인 순서) | 무료 등급 한도 | 확인한 내용 |
+|---|---|---|---|
+| `ysai:solar-open2` | 텍스트 1순위 | 매뉴얼에 없음 | 학교 밖(Supabase 서울)에서 접속됨. 2~5초. 32,768토큰(입력+출력). 한국어 약 2자당 1토큰 |
+| `ysai:gemma4-31b` | 이미지 1순위 | 매뉴얼에 없음 | 이미지 입력 정상. 1~3초 |
+| `gemini:gemini-3.5-flash-lite` | 텍스트 2순위, 이미지 3순위, 음성 1순위 | AI Studio 값 기입 필요 | thinking `minimal` 지원(생각 토큰 0). 음성(WAV) 입력 정상. 1~3초 |
+| `gemini:gemma-4-31b-it` | 텍스트 3순위, 이미지 2순위 | AI Studio 값 기입 필요 | 입력 262,144·출력 32,768토큰. thinking은 `minimal`만 지원(`low`·`thinkingBudget`은 400). 이미지 정상, **음성 입력 불가**(400). 성공 시 23~27초라 시간 제한 45초. 과부하(503)가 잦음(2026-11-28 호출 11번 중 4번 성공, 나머지 503). system instruction은 503으로 확인 못 함(앱은 쓰지 않음) |
+| `gemini:gemini-3.6-flash` | 자동 체인에서 제외 | **하루 20건**(429 본문: `generate_content_free_tier_requests, limit: 20`) | 시크릿으로 체인에 넣을 수는 있음 |
+| `gemini:gemini-3.8-flash` | 자동 체인에서 제외 | AI Studio 값 기입 필요 | 11/27 내내 과부하(503) |
+| `gemini:gemini-embedding-001` | 지침 검색 임베딩 | AI Studio 값 기입 필요 | 생성 체인과 별개 |
+
+- Gemini 한도는 프로젝트 단위, 모델별로 따로 셉니다. 하루 한도는 태평양 시간 자정(한국 17:00)에 초기화됩니다.
+- "AI Studio 값 기입 필요" 칸은 https://aistudio.google.com/rate-limit 에서 키가 속한 프로젝트의 RPM·RPD를 보고 채웁니다.
+- 지금 어떤 모델이 답하는지는 함수 로그로 봅니다: `npx supabase@latest logs --remote --search llm_usage --since 1h`. 응답의 `provider`·`model`·`modelFallback`에도 남습니다.
 
 VAPID 키 만들기:
 

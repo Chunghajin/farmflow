@@ -79,7 +79,7 @@
 |---|---|
 | 클라이언트 | Expo 54(React Native 0.81, React 19), expo-router, TypeScript, 웹/PWA 빌드 |
 | 백엔드 | Supabase: Postgres, Auth, Storage, Edge Functions(Deno) |
-| AI | 교내 LLM(Yonsei LLM) `solar-open2`(텍스트)·`gemma4-31b`(이미지)가 먼저, 실패하면 Google Gemini `gemini-3.6-flash` → `gemini-3.5-flash-lite`로 자동 대체(순서는 시크릿으로 변경). 음성 인식과 임베딩(`gemini-embedding-001`, 768차원)은 Gemini |
+| AI | 교내 LLM(Yonsei LLM) `solar-open2`(텍스트)·`gemma4-31b`(이미지)가 먼저, 실패하면 Google Gemini `gemini-3.5-flash-lite`·`gemma-4-31b-it`로 자동 대체(순서는 시크릿으로 변경). 음성 인식과 임베딩(`gemini-embedding-001`, 768차원)은 Gemini |
 | 배포·자동화 | Vercel(웹), GitHub Actions(크롤링·푸시·keep-alive), Web Push(VAPID) |
 | 데이터 수집 | Python 크롤러(`scripts/scrape_notices.py`), 문서 적재 스크립트(`scripts/ingest-legal.mjs`) |
 
