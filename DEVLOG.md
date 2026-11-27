@@ -405,3 +405,128 @@ realtime-notices 로그인 필수 (11/27 추가 작업 4)
 #### 배포 순서에 추가
 - 11/27의 "클라이언트 먼저" 순서를 따른다. 4단계(RAG 함수 배포) 때 `realtime-notices`도 함께 배포한다.
 
+
+### 추가 작업 5 (같은 날): 새 Supabase 프로젝트로 처음부터 세우기
+
+정현욱의 Supabase 프로젝트가 응답하지 않는다. 그래서 새 프로젝트에서도 저장소만으로 DB·함수·데이터를 처음부터 세울 수 있게 준비했다. 실제 프로젝트에는 아무것도 적용하지 않았다. 대신 PGlite(WASM Postgres + pgvector)로 migration과 seed를 적용해 확인했다.
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `d7d02b8` | 기본 스키마 000: profiles, cameras, records, notices, notifications, legal_docs(+barns) 테이블과 RLS, `search_legal_docs`, `quarantine-images` 버킷·정책, 가입 트리거. 가입할 때 이름을 메타데이터로 전달 | `supabase/migrations/000_base_schema.sql`, `src/app/login.tsx` |
+| `4f29fb9` | 그래프 테이블 RLS, `get_subgraph`는 service_role 전용 | `supabase/migrations/012_graph_rls.sql` |
+| `be66c06` | 감염 전파 그래프 데모 seed (상대 날짜, ASF 시나리오) | `supabase/seed/graph-demo.sql` |
+| `0c753a5` | PGlite migration 테스트 (`npm run test:db`) | `scripts/test-migrations.mjs`, `package.json` |
+| `f28f9d7` | ingest-legal: 환경변수·인자, PDF 지원, source = 문서 제목 | `scripts/ingest-legal.mjs`, `package.json` |
+| `a71f1cc` | keep-alive의 하드코딩된 프로젝트 URL을 시크릿으로 | `.github/workflows/keep-alive.yml` |
+| `2ab6517` | SETUP.md, README·CLAUDE.md 갱신 | `SETUP.md`, `README.md`, `CLAUDE.md` |
+
+#### 000 migration 설계
+- 001~011이 나중에 `ADD COLUMN IF NOT EXISTS`로 붙이는 컬럼은 000에 넣지 않았다. 대상은 profiles 확장(003), notices `source_url`(005), records `video_url`·`form_data`·`lat/lon`(006·008·010)이다. 그래서 000 → 012를 순서대로 적용해도 충돌하지 않는다.
+- barns는 records.barn_id FK 때문에 000에서 004와 같은 정의로 먼저 만든다. 004의 `CREATE TABLE IF NOT EXISTS`는 건너뛰고, 정책은 004가 만든다.
+- 컬럼 근거
+  - 타입: `src/lib/supabase.ts`, `db.ts`
+  - insert 코드: `register-camera.tsx`, `analyze-snapshot`
+  - 크롤러: `scrape_notices.py`
+- 추측한 부분은 `[추측]` 주석으로 표시했다.
+  - profiles의 `farm_name`·`region`·`livestock_type`: 타입에만 있다.
+  - cameras의 `hls_url`: 읽기만 하고 쓰는 곳이 없다.
+  - records의 `source` 기본값 `'app'`
+  - notifications 테이블 전체: insert하는 코드가 없다.
+  - 버킷 용량·형식 제한
+- RLS
+  - profiles, cameras, records: 본인만 접근한다.
+  - notices: 로그인 사용자만 읽고, 쓰기는 service_role만 한다.
+  - notifications: 본인만 읽고 읽음 처리한다.
+  - legal_docs: 정책 없이 RLS만 켜서 service_role만 접근한다.
+- `search_legal_docs(query_embedding vector(768), match_count)`: 코사인 유사도 순으로 `id, source, chunk, similarity`를 돌려준다. 실행 권한은 service_role에만 있다.
+- 스토리지: 공개 버킷이고, 업로드·수정·삭제는 `{userId}/` 폴더만 허용한다. 앱의 `uploadImage` 경로와 `ai-assist`의 허용 경로에 맞췄다.
+- 회원가입 트리거 `handle_new_user`: `raw_user_meta_data.name`으로 profiles 행을 만든다.
+
+#### 발견한 문제와 해결
+- **문제 12: 기본 테이블이 migration에 없음 (해결)**
+  - 원인: profiles·records·notices·notifications·cameras·legal_docs, `search_legal_docs`, 스토리지 버킷은 대시보드에서 손으로 만들어졌다. 그래서 저장소만으로는 새 프로젝트를 세울 수 없었다.
+  - 해결: `000_base_schema.sql`
+- **문제 13: 가입 직후 profiles 저장이 조용히 실패할 수 있음 (해결)**
+  - 원인: `login.tsx`는 `signUp` 직후 클라이언트에서 profiles를 upsert하고 에러를 확인하지 않는다. 새 프로젝트는 이메일 확인이 기본으로 켜져 있어 가입 직후 세션이 없고, 그러면 upsert가 RLS에 막힌다. 앱은 `@farmflow.local` 가짜 이메일을 쓰므로 확인 메일도 받을 수 없다.
+  - 해결: 가입 트리거로 profiles를 서버에서 만든다. 이름은 `signUp`의 `options.data.name`으로 넘긴다. SETUP.md에 "Confirm email 끄기"를 필수 단계로 적었다.
+- **문제 14: 감염 전파 그래프 테이블이 공개 (해결)**
+  - 원인: 001의 `graph_nodes`·`graph_edges`에 RLS가 없어서 anon 키로 PostgREST를 통해 누구나 읽고 쓸 수 있었다.
+  - 해결: 012에서 RLS를 켰다. `get_subgraph` 실행 권한은 service_role에만 준다. graph-rag는 service_role로 읽으므로 영향이 없다.
+- **문제 15: 그래프 시드가 늘 빈 결과 (해결)**
+  - 원인: `get_subgraph`는 최근 14일 이벤트만 보는데, 001의 시드는 2025-05로 날짜가 고정돼 있다. 새 프로젝트에서는 감염경로 Q&A가 늘 "관련 이동 기록이 없습니다"가 된다.
+  - 해결: `graph-demo.sql`은 실행 시점 기준 상대 날짜를 쓴다. 다시 실행해도 되도록 `metadata.seed='graph-demo'` 행만 교체한다.
+  - 시나리오: 여주 ASF 확진 농장 → 확진 전날 들른 사료차 → 같은 날 데모 농장(경기 이천)·이천 한우농장 방문. 컨설턴트 경로도 있다. 연결 없는 분뇨수거차와 20일 전 기록은 결과에서 빠지는지 확인하는 비교용이다.
+- **문제 16: 옛 프로젝트 주소·로컬 경로 하드코딩 (해결)**
+  - `ingest-legal.mjs`: 프로젝트 URL과 Windows 경로가 하드코딩돼 있었다. 이제 `SUPABASE_URL` 환경변수와 파일 인자를 받는다.
+  - `keep-alive.yml`: 옛 프로젝트 URL을 `secrets.SUPABASE_URL`로 바꿨다.
+  - 저장소 전체를 검색해 남은 곳이 없음을 확인했다.
+
+#### ingest-legal.mjs
+- 지원 형식은 `.pdf`(unpdf), `.docx`, `.txt`, `.md`이고 파일을 여러 개 넣을 수 있다. HWP는 PDF로 바꾸라고 안내한다. 글자가 거의 없는 PDF는 스캔본으로 보고 건너뛴다.
+- source: `--title`을 쓰고, 없으면 PDF 메타데이터 제목, 그것도 없으면 파일명을 쓴다. "Microsoft Word - …", "제목 없음", `.hwp` 파일명 같은 메타데이터 제목은 버린다.
+- 같은 source로 다시 넣으면 기존 청크를 지우고 새로 넣는다(`--append`이면 추가). 임베딩을 모두 만든 뒤에 DB를 바꾸므로, 중간에 실패해도 기존 데이터는 남는다.
+- 임베딩 429·5xx는 Retry-After 값만큼, 또는 지수 백오프로 기다렸다가 최대 5번 다시 시도한다.
+- 청크(500자/겹침 50)와 임베딩(`gemini-embedding-001`, 768차원)은 함수 쪽 질의 임베딩과 같게 유지했다.
+- 확인: puppeteer로 만든 한국어 PDF(2쪽, 쪽 번호 포함)를 `--dry-run`으로 돌렸다.
+  - 한글 추출, 메타데이터 제목, 쪽 번호 줄 제거, `--title`이 정상이었다.
+  - 환경변수 누락, `--title`에 파일 여러 개, 없는 파일도 의도한 에러로 끝났다.
+  - **DB 저장과 Gemini 임베딩 경로는 실제 프로젝트가 없어서 돌리지 못했다.**
+
+#### PGlite 테스트 (`npm run test:db`)
+- 구성
+  - PGlite 0.6.0(Postgres 19 WASM)과 `@electric-sql/pglite-pgvector`를 쓴다.
+  - Supabase에만 있는 것은 스크립트 안의 stub으로 흉내 낸다. 대상은 `anon`·`authenticated`·`service_role` 역할, `auth.users`, `auth.uid()`(request.jwt.claim.sub), `storage.buckets/objects`, `storage.foldername()`이다. stub은 migration 파일에 넣지 않았다.
+  - 역할을 바꿔 실행할 때는 트랜잭션 안에서 `set_config('request.jwt.claim.sub')`와 `SET LOCAL ROLE`을 쓴다.
+- 결과: **49/49 통과**
+  - migration 13개(000~012)를 순서대로 적용했을 때 에러가 없다. 000과 012는 다시 실행해도 에러가 없다.
+  - 가입 트리거가 profiles를 만들고 메타데이터 이름을 반영한다.
+  - profiles, records, barns, cameras, attachments: 본인 것만 보이고 고칠 수 있다. 남의 user_id로 insert하면 거절된다. 축사를 지우면 기록의 barn_id는 NULL로 남는다.
+  - notices: 로그인 사용자는 읽기만 되고 anon은 0행이다. service_role insert와 source_url UNIQUE가 동작한다.
+  - notifications: 본인 것만 보이고 읽음 처리가 된다.
+  - storage: 본인 폴더 업로드는 되고, 남의 폴더·루트·anon 업로드는 거절된다.
+  - search_legal_docs
+    - service_role로 source·chunk가 반환되고, 유사도 순 정렬과 match_count가 맞다.
+    - PostgREST처럼 JSON 배열 문자열을 vector로 캐스팅해도 동작한다.
+    - authenticated·anon은 permission denied다.
+    - HNSW 인덱스가 생성된다.
+  - 그래프
+    - 001 시드만 있으면 `get_subgraph`가 0행이다(문제 15를 재현).
+    - anon은 graph_nodes가 0행이고 graph_edges 쓰기가 거절된다.
+    - authenticated는 `get_subgraph` 실행 권한이 없다.
+  - graph-demo.sql: 두 번 실행해도 노드는 8개다. `get_subgraph`는 중복을 빼고 5개 연결을 돌려주고, 비교용과 20일 전 기록은 빠진다.
+  - demo.sql
+    - UUID가 기본값이면 중단된다. 두 번 실행해도 되고, 데모 계정으로 기록과 축사 2개가 보인다.
+    - 오늘 소독 0건, 3일 전 차량 0건, 2일 전 차량 1건이고 tx_hash는 모두 64자다.
+    - NOTICE: 기록 23건, q03 정답 2026-11-24, q01 정답 5개 항목(앞의 목록과 같음).
+- 테스트를 만들면서 테스트 쪽 버그 1건을 고쳤다. anon 쓰기 테스트를 `INSERT … SELECT FROM graph_nodes`로 짰더니, RLS 때문에 0행이 insert되어 "성공"으로 보였다. 노드 id를 직접 지정하게 바꿨다.
+- 이 테스트로 확인하지 못하는 것
+  - Supabase 실제 auth·storage 스키마와의 차이(stub은 컬럼 일부만 있다)
+  - Postgres 버전 차이: PGlite는 19, Supabase는 15/17
+  - PostgREST·Storage API·GoTrue를 거치는 동작: 공개 URL 읽기, signUp 메타데이터 전달 등
+
+#### SETUP.md
+- 순서: 프로젝트 생성(서울 리전, legacy JWT 키 사용) → Confirm email 끄기 → migration 000~012(SQL Editor 붙여넣기 또는 psql)와 확인 쿼리 → 시크릿 → 함수 9개 배포 → 지침 문서 적재 → 데모 계정·seed 2개 → Vercel 환경변수와 재배포 → GitHub Actions 시크릿 → 확인 체크리스트와 자주 나는 문제
+- 시크릿 표에는 필수/선택, 없을 때 동작, 발급처, 걸리는 시간을 적었다. 필수는 `GEMINI_KEY` 하나다. 나머지는 없어도 에러 없이 기능이 빠지는 방식이고, 그 내용은 코드에서 확인했다.
+  - `MAFRA_API_KEY`: 발생 정보 없이 답한다.
+  - `LAW_OC`: 법령해석례 없이 답한다.
+  - `VAPID_*`: 푸시만 실패한다.
+  - `CRON_SECRET`: 스케줄 모드만 401이다.
+  - `EVAL_KEY`: eval 옵션을 무시한다.
+- MAFRA·LAW_OC 발급 소요 시간은 확실하지 않아 "확인 필요"로 적었다.
+- GitHub Actions 시크릿 누락을 바로잡았다. `daily-push.yml`은 `SUPABASE_SERVICE_ROLE_KEY`, `scrape-notices.yml`은 `SUPABASE_SERVICE_KEY`를 쓰는데, CLAUDE.md·README에는 뒤의 것만 있었다. 둘 다 적었다.
+
+#### 남은 문제 (이번에 고치지 않음)
+- `send-push`는 Authorization 토큰의 payload만 디코드해 `role === 'service_role'`을 확인하고, 서명은 검증하지 않는다. 지금은 Supabase 게이트웨이의 JWT 검증이 앞에서 막아 주므로 안전하다. 그래서 SETUP.md에 "`--no-verify-jwt`로 배포하지 말 것"을 적었다.
+- `send-push`의 "오늘"이 UTC 날짜다. 10:00 KST에 실행되면 "오늘"이 09:00 KST부터라서, 그 전 새벽 기록은 빠진다. 새벽에 소독한 농가에도 "오늘 소독기록 미작성" 푸시가 갈 수 있다.
+- `send-push`의 VAPID subject에 팀원 개인 이메일이 하드코딩돼 있다. 시크릿으로 옮기는 것을 검토한다.
+- cameras의 `p2p_password`와 `rtsp_url`(계정 포함)이 평문으로 저장된다. RLS로 본인만 읽지만 암호화는 아니다.
+
+#### 새 프로젝트 구축 체크리스트 (SETUP.md 순서)
+- [ ] 새 프로젝트 생성, legacy anon·service_role 키 확인, Confirm email 끄기
+- [ ] migration 000~012 적용 후 테이블 11개와 `quarantine-images` 버킷 확인
+- [ ] 시크릿: `GEMINI_KEY`(필수), `MAFRA_API_KEY`·`LAW_OC`(신청 필요, 오늘 신청), `VAPID_*`, `CRON_SECRET`, `EVAL_KEY`
+- [ ] 함수 9개 배포, 비로그인 호출 401 확인
+- [ ] 농식품부 SOP PDF `--dry-run`으로 한글 추출 확인 → 적재 → `legal_docs` source별 개수 확인
+- [ ] 데모 계정 생성 → demo.sql → graph-demo.sql → `demo-account.ts` 채우기
+- [ ] Vercel 환경변수 3개 교체 후 재배포, GitHub Actions 시크릿 5개 교체 후 Scrape Notices 수동 실행
+- [ ] 실제 프로젝트에서 처음 확인할 것: 앱 회원가입 시 트리거가 이름을 넣는지(PGlite로는 GoTrue 메타데이터 전달을 확인 못 함), 사진 업로드와 공개 URL 읽기, ingest-legal 실제 저장
