@@ -802,3 +802,84 @@ realtime-notices 로그인 필수 (11/27 추가 작업 4)
 - [ ] 6: 데모 계정과 seed 2개
 - [ ] 7: `.env`, Vercel 환경변수와 재배포
 - [ ] 8: 확인 체크리스트
+
+### 추가 작업 10 (같은 날): 새 API 키(publishable·secret)로 전환, 4단계 함수 배포와 호출 매트릭스
+
+legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 2027년 초인데, 사용자는 2026년 말로 알고 있었다. 제출·발표 기간(12월 초)에 꺼질 위험을 피하려고 새 키로 옮겼다. 이 프로젝트에는 legacy 키와 새 키가 둘 다 있고 둘 다 동작한다(Management API 조회와 `/auth/v1/settings` 호출로 확인). 사용자 JWT는 ES256으로 서명된다(공개 JWKS).
+
+#### 점검 결과 (고치기 전)
+- 클라이언트 `EXPO_PUBLIC_SUPABASE_ANON_KEY`에 publishable 키를 넣으면 그대로 동작한다. supabase-js 2.106 공식 사용법이다.
+- 함수의 `token === SUPABASE_ANON_KEY` 비교는 지름길일 뿐이고, 실제 검증은 `auth.getUser`가 한다. 그래서 publishable 키를 Bearer로 보내도 401이 맞게 나왔다.
+- 진짜 문제는 관리자 클라이언트 6곳과 `register-push`였다. legacy 환경변수(`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`)를 직접 읽고 있어서, legacy 키가 꺼지면 DB 접근이 끊긴다.
+- `send-push`는 JWT payload의 `role`만 읽었다. 그래서 secret 키(JWT 아님)로 부르면 항상 401이었다. daily-push가 매일 실패했을 것이다.
+  - 위조 JWT는 게이트웨이가 막으므로 보안 구멍은 아니었다.
+- keep-alive
+  - publishable 키를 Bearer에도 넣고 있었다.
+  - 401도 성공으로 쳤다.
+  - 루트 `/rest/v1/`을 호출해서 DB까지 닿는지 불확실했다.
+- supabase-py 최신(2.33.0)은 `sb_` 키로 `create_client`를 할 수 있다. 격리 venv에서 가짜 키로 확인했다.
+
+#### 커밋
+| 커밋 | 내용 |
+|---|---|
+| `192aa47` | `_shared/auth.ts`에 `secretKey`·`publishableKey`(새 키 JSON 우선, 없으면 legacy), `isSecretKey`, `bearerUserToken`, `getUserId` 추가. RAG 3개·ai-assist·analyze-snapshot을 공용 함수로 교체 |
+| `d8df824` | `send-push`가 secret 키를 함수 안에서 직접 비교. `daily-push.yml`은 `apikey` 헤더로 호출 |
+| `379e50b` | `register-push`: publishable 키 사용, CORS에 `apikey` 허용 |
+| `fd1b0b3` | 클라이언트 직접 `fetch`(edge.ts, push-subscription.ts)에 `apikey` 헤더 추가 |
+| `59a6b51` | keep-alive: publishable 키는 `apikey`로만 보냄. `notices`를 실제로 조회하고 200만 성공 |
+| `127d54d` | `supabase>=2.33.0`. 스크립트의 키 안내 문구 |
+| `6fdb6c8` | SETUP·CLAUDE·README 새 키 기준으로 갱신 |
+
+- 변수·시크릿 이름은 그대로 두고 값만 새 키로 넣었다. Actions 시크릿은 사용자가 이미 새 키로 넣어 두었다.
+  - `SUPABASE_ANON_KEY` = publishable
+  - `SUPABASE_SERVICE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` = secret
+
+#### 검증 (배포 전)
+- `deno check`: 함수 9개가 기준치와 같다. 8개 통과, `send-push`는 예전 Web Push 타입 에러 11개 그대로다(바꾼 줄에서 난 에러 없음).
+- `npx tsc --noEmit`: 에러 0개
+- `npm run test:db`: 55/55
+- 공용 키 함수 단위 확인(Deno, 가짜 env): 18/18
+  - 새 키만 있을 때, legacy만 있을 때, 키가 없을 때
+  - `default` 우선, 이름이 다른 secret 키도 인정
+  - publishable 키나 접두사만 같은 값은 거절
+  - API 키는 사용자 토큰으로 보지 않음
+
+#### 4단계: 함수 9개 배포
+- `npx supabase@latest functions deploy <fn> --use-api`로 배포했다. Docker가 꺼져 있어서 서버에서 번들링했다.
+- 9개 모두 ACTIVE, `verify_jwt=true`, v1
+- 시크릿: `GEMINI_KEY`, `MAFRA_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `EVAL_KEY` (`LAW_OC`는 아직 없음)
+
+#### 호출 매트릭스 (배포 후)
+- 방법
+  - 키는 CLI `projects api-keys --reveal`로 프로세스 메모리에만 받았고, 출력은 가렸다. secret 키는 `--reveal` 없이는 마스킹된 값이 와서 처음에 "Invalid API key"가 났다.
+  - 사용자 JWT는 Admin API로 만든 임시 계정(`matrix-<랜덤>@farmflow.local`)으로 받았다. 끝나고 삭제했다(200). FK가 모두 `ON DELETE CASCADE`라 딸린 행도 같이 지워진다.
+
+| 요청 | RAG 4개 + realtime-notices | ai-assist | register-push | analyze-snapshot(스케줄) | send-push |
+|---|---|---|---|---|---|
+| 헤더 없음 | 401 게이트웨이 | 401 게이트웨이 | 401 게이트웨이 | 401 게이트웨이 | 401 게이트웨이 |
+| publishable@apikey | 401 함수 | 401 함수 | 401 함수 | 401 함수 | 401 함수 |
+| publishable@apikey+Bearer (supabase-js 기본) | 401 함수 | 401 함수 | 401 함수 | - | 401 함수 |
+| secret@apikey | 401 함수 | 401 함수 | 401 함수 | 401 함수 | **200** (`no subscriptions`) |
+| legacy anon (consultant-rag) | 401 함수 | | | | |
+| legacy service_role | | | | | 401 함수 |
+| 사용자 JWT + publishable | 인증 통과 → RAG 4개 500 `Gemini 오류: 404`, realtime-notices 200 | 400 (잘못된 task, 의도) | 400 (필드 없음, 의도) | 401 (스케줄 모드는 cron 헤더 필요, 의도) | 401 함수 |
+| 사용자 JWT만 (지금 배포된 옛 클라이언트) | 인증 통과(consultant-rag) | | | | |
+
+- 확인한 것
+  - 게이트웨이는 헤더가 아예 없을 때만 막는다(`UNAUTHORIZED_NO_AUTH_HEADER`). `sb_` 키는 `apikey`로만 와도 통과시킨다. 인증은 모두 함수 안에서 이루어졌다. 문서끼리 어긋나던 부분이 이렇게 정리됐다.
+  - `send-push`는 secret 키로만 동작한다. publishable 키나 사용자 JWT로는 401이다.
+  - `register-push` preflight가 `apikey`를 허용한다.
+  - keep-alive와 같은 요청(`notices`, publishable@apikey)은 200 `[]`
+- **발견 1: legacy service_role 키로 `send-push`를 부르면 401**
+  - 함수 런타임의 `SUPABASE_SERVICE_ROLE_KEY` 값이 대시보드의 legacy service_role 키와 다른 것으로 보인다. 런타임 값은 보지 않았다.
+  - 새 키로만 쓰므로 운영에는 문제가 없다. SETUP.md의 "legacy로 되돌리기" 설명에서 send-push를 뺐다.
+- **발견 2: Gemini 호출이 404 (RAG 4개)**
+  - 인증과 DB 접근은 통과했고, 이후 `gemini-2.5-flash` 호출에서 실패했다. 임베딩을 쓰지 않는 graph-rag도 404라서 생성 모델 쪽 문제로 보인다.
+  - Google 문서(aistudio.google.com/docs/deprecations)에 따르면 `gemini-2.5-flash`는 deprecated로 AI Studio에서 더 이상 고를 수 없고, shutdown은 2026-12-01이다. 그 뒤 요청은 `gemini-3.5-flash-lite`로 자동 전환된다고 적혀 있다. 현재 안정판 Flash는 `gemini-3.8-flash`(이미지·오디오 입력 지원)다. `gemini-embedding-001`은 2028-05-14까지 쓸 수 있다.
+  - 새로 발급한 키에서 deprecated 모델이 404를 내는 것으로 추정한다. 키로 모델 목록을 조회해 보고 확정할 것.
+  - 모델 교체는 이번 범위 밖이라 고치지 않았다. 함수 6개와 `scrape_notices.py`에 모델 이름이 박혀 있다.
+
+#### 남은 일
+- [ ] Gemini 모델 확인과 교체 (사용자 결정 필요)
+- [ ] keep-alive·daily-push 수정은 `main`에 머지해야 예약 실행(cron)에 반영된다. 수동 실행은 브랜치를 골라 돌릴 수 있다.
+- [ ] 5단계 지침 문서, 6단계 데모 seed, 7단계 `.env`·Vercel, 8단계 확인
