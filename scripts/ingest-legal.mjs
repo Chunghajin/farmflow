@@ -104,9 +104,12 @@ function fail(msg) {
 }
 
 // ── 1. PDF 쪽 정리 ───────────────────────────────────────────────
+// 제어 문자 제거: NUL(U+0000)은 Postgres가 text·jsonb에 저장하지 못해 "unsupported Unicode escape sequence"로 실패한다.
+// 구제역 SOP PDF 추출 결과에 U+0000 36개, U+009F 139개가 있었다(2026-11-28). 탭·줄바꿈은 남긴다.
+export const stripControl = (s) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
 // 줄 단위 기본 정리: 공백 정리, 사용자 정의 영역(PUA, U+E000~F8FF) 문자 제거
 // (HWP 글꼴의 글머리표 기호가 이 영역으로 나온다)
-const normLine = (l) => l.replace(/[-]/g, '').replace(/[ \t ]+/g, ' ').trim();
+const normLine = (l) => stripControl(l).replace(/[-]/g, '').replace(/[ \t ]+/g, ' ').trim();
 
 // 쪽 번호만 있는 줄: "12", "- 12 -", "12 / 300", "⚫ 12"
 const PAGE_NUMBER_LINE = /^(?:[-–—]\s*)?\d{1,4}(?:\s*[-–—])?$|^\d{1,4}\s*\/\s*\d{1,4}$|^⚫\s*\d{1,4}$/;
@@ -289,6 +292,7 @@ export function sectionPageRanges(doc, totalPages) {
 // ── 5. 텍스트 → 청크 ─────────────────────────────────────────────
 // label이 있으면 각 청크 앞에 "[절 이름]" 한 줄을 붙인다 (어느 절의 내용인지 검색·답변에 남기기 위함).
 export function chunkText(text, label = null, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP) {
+  text = stripControl(text);   // txt·docx 경로도 같은 정리
   const normalized = text.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   const chunks = [];
   let start = 0;
@@ -378,10 +382,11 @@ export function makeGeminiEmbedder(geminiKey, { log = (m) => process.stdout.writ
   return async function embedBatch(texts) {
     for (let attempt = 1; ; attempt++) {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:batchEmbedContents?key=${geminiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:batchEmbedContents`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          // 키는 URL이 아니라 헤더로 (오류 메시지·로그에 주소째 남지 않게)
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': geminiKey },
           body: JSON.stringify({
             requests: texts.map((text) => ({
               model: `models/${EMBED_MODEL}`,

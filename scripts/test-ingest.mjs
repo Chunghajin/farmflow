@@ -10,7 +10,7 @@
 // - --sections 쪽 범위 계산: pageOffset, 경계 쪽 포함 규칙, 같은 쪽에서 시작하는 절
 // - 분당 한도 조절(pacer): 최근 60초 토큰·요청이 예산을 넘으면 기다림 (가짜 시계)
 import {
-  syncDocument, makeRatePacer, estimateTokens, EMBED_LIMITS, cleanPdfPages, sectionPageRanges, chunkText, detectPrintedPage, findDocConfig, loadSectionsConfig,
+  syncDocument, makeRatePacer, estimateTokens, EMBED_LIMITS, stripControl, cleanPdfPages, sectionPageRanges, chunkText, detectPrintedPage, findDocConfig, loadSectionsConfig,
 } from './ingest-legal.mjs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -145,7 +145,7 @@ const sync = (o) => syncDocument({ delayMs: 0, ...o });
   check('청크: 각 청크 앞에 [절 이름] 한 줄', cs.length === 3 && cs.every((c) => c.startsWith('[제3장 1. 평시 표준행동요령]\n')));
   const cfgPath = join(dirname(fileURLToPath(import.meta.url)), 'sop-sections.json');
   const cfg = loadSectionsConfig(cfgPath);
-  check('설정: scripts/sop-sections.json을 읽고 검증 통과', cfg.documents.length === 5);
+  check('설정: scripts/sop-sections.json을 읽고 검증 통과', cfg.documents.length === 6);
   // macOS 파일명은 NFD로 올 수 있다
   const nfd = '/x/' + '럼피스킨 긴급행동지침(SOP) 전문 240719 개정.pdf'.normalize('NFD');
   check('설정: NFD 파일명도 같은 문서로 찾음', findDocConfig(cfg, nfd)?.pageOffset === 5);
@@ -181,6 +181,15 @@ const sync = (o) => syncDocument({ delayMs: 0, ...o });
   const chunks = Array.from({ length: 120 }, (_, i) => `${i}`.padEnd(500, '가'));
   const r = await sync({ source: 'P', chunks, store: fakeStore(), embedBatch: emb.embedBatch, batchSize: 20, pacer: p4 });
   check('sync + pacer: 20개씩 6번 요청, 분당 예산 때문에 1번 대기', emb.calls === 6 && r.inserted === 120 && s4.length === 1, JSON.stringify({ calls: emb.calls, sleeps: s4 }));
+}
+
+// ── 10. 제어 문자 제거 (Postgres는 NUL을 저장하지 못함) ──────────────
+{
+  check('제어 문자: NUL·C1(U+009F)·DEL 제거, 탭·줄바꿈·한글은 유지', stripControl('가\u0000나\u009f다\u007f\t라\n마') === '가나다\t라\n마');
+  const cs = chunkText('가'.repeat(300) + '\u0000' + '나'.repeat(300));
+  check('제어 문자: chunkText 결과에 NUL 없음', cs.every((c) => !c.includes('\u0000')) && cs.join('').includes('가나'));
+  const { pages } = cleanPdfPages(['머리\u0000말 본문입니다\u009f']);
+  check('제어 문자: PDF 쪽 정리에서도 제거', pages[0].includes('머리말 본문입니다') && !/[\u0000\u009f]/.test(pages[0]), JSON.stringify(pages));
 }
 
 const failed = results.filter((x) => !x).length;
