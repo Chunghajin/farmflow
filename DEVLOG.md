@@ -883,3 +883,52 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - [ ] Gemini 모델 확인과 교체 (사용자 결정 필요)
 - [ ] keep-alive·daily-push 수정은 `main`에 머지해야 예약 실행(cron)에 반영된다. 수동 실행은 브랜치를 골라 돌릴 수 있다.
 - [ ] 5단계 지침 문서, 6단계 데모 seed, 7단계 `.env`·Vercel, 8단계 확인
+
+### 추가 작업 11 (같은 날): 생성 모델을 `GEMINI_MODEL` 시크릿으로, gemini-3.8-flash로 교체, thinking 최소화
+
+#### 바꾼 내용
+- `_shared/gemini.ts`에 `geminiGenerate(label, { parts, maxOutputTokens, temperature })`를 추가했다. 생성 모델 호출 10곳(함수 7개)을 모두 이 함수로 바꿨다.
+  - 모델: `GEMINI_MODEL` 시크릿, 없으면 `gemini-3.8-flash`. 재배포 없이 시크릿만 바꾸면 모델이 바뀐다.
+  - thinking
+    - `gemini-2.5-*`이면 `thinkingBudget: 0`, 그 밖에는 `thinkingLevel: GEMINI_THINKING_LEVEL`(기본 `low`)
+    - 값이 `default`면 thinkingConfig를 보내지 않는다.
+    - 3.8-flash는 `minimal`을 지원하지 않아 에러가 나므로(문서) 기본값을 `low`로 했다.
+  - thinking 토큰도 `maxOutputTokens` 안에서 쓰이므로, thinking이 켜진 모델은 답 길이 제한에 1,024토큰 여유를 더한다.
+  - 엔드포인트는 v1beta로 통일했다. ai-assist와 analyze-snapshot은 v1이었다. 키는 URL이 아니라 `x-goog-api-key` 헤더로 보낸다.
+  - 응답 텍스트는 생각 파트를 뺀 text 파트를 모두 이어 붙인다. 예전에는 일부 함수가 `parts[0]`만 읽었다.
+  - 호출마다 `gemini_usage` 로그를 한 줄씩 남긴다(모델, thinking, 상태, ms, prompt·output·thoughts 토큰, finishReason). 실패하면 Gemini 응답 앞 300자를 error 로그로 남긴다.
+- `scripts/scrape_notices.py`도 같은 규칙으로 바꿨다(`GEMINI_MODEL`, `GEMINI_THINKING_LEVEL`, 헤더로 키 전송). `scrape-notices.yml`이 두 시크릿을 넘긴다.
+- 임베딩(`gemini-embedding-001`)은 그대로 뒀다.
+- 시크릿: 함수와 Actions 모두 `GEMINI_MODEL=gemini-3.8-flash`. `GEMINI_THINKING_LEVEL`은 넣지 않았다(기본 `low`).
+- 검증
+  - `deno check` 9개가 기준치와 같다(`send-push`만 예전 11개).
+  - `tsc` 0개, `test:db` 55/55
+- 함수 7개를 재배포했다.
+
+#### 호출 결과 (로그인 사용자, Q&A 4종)
+| 차수 | 모델·thinking | consultant | legal | defense | graph |
+|---|---|---|---|---|---|
+| 1 | 3.8 · low | 500 (Gemini 503) | 500 (503) | 500 (503) | 500 (503) |
+| 2 | 3.8 · low | 500 (503) | 500 (503) | 500 (503) | 응답 없음(>120초) |
+| 3 | **3.6 · low** (시크릿만 바꿈) | **200** 5.0초 | **200** 3.4초 | **200** 3.4초 | **200** 6.8초 |
+| 4 | 3.6 · default(medium) | 200 (MAX_TOKENS로 잘림) | 200 28초 | (연결 끊김) | |
+| 5 | 3.8 · low | 500 (503, 38초) | **504** (150초 게이트웨이 한도) | 500 (503) | 500 (503, 116초) |
+
+- 3.8의 503 본문은 "This model is currently experiencing high demand ... try again later"(UNAVAILABLE)다. 요청 형식(thinkingLevel, temperature)을 거절한 것이 아니다. 오늘 측정한 동안 계속됐고, 실패하기까지 오래 걸리는 경우가 있었다.
+- `sources` 0은 `legal_docs`가 비어 있어서다(5단계 전).
+- thinking 측정(3.6, `gemini_usage` 로그)
+
+| 호출 | low | default(medium) |
+|---|---|---|
+| consultant-rag | thoughts 0, out 337, 3.3초, STOP | thoughts **1,463**, out 57, 6.9초, **MAX_TOKENS**(답 잘림) |
+| legal-rag | thoughts 0, out 91, 1.7초 | thoughts **1,071**, out 91, **28.2초** |
+
+  - medium은 호출당 thinking 토큰이 1,000~1,500개 더 들고(출력으로 과금), 2~16배 느렸으며, 답이 잘리기도 했다. 그래서 기본값을 `low`로 둔다.
+  - 3.8의 `low` 토큰 수는 503 때문에 재지 못했다.
+- 임시 계정은 매번 지웠고, 남은 사용자는 0명이다.
+- 시크릿 정리: `GEMINI_THINKING_LEVEL`은 첫 삭제 명령이 에러를 냈지만 실제로는 지워졌다(다시 지우면 "not found"). `GEMINI_MODEL`은 3.8로 되돌렸다.
+- legal-rag의 로그 라벨(legal과 multimodal)이 반대로 붙어 있어 바로잡고 재배포했다.
+
+#### 남은 문제
+- [ ] **지금 `GEMINI_MODEL=gemini-3.8-flash`라 Q&A가 503으로 실패한다.** 사용자 결정이 필요하다: 3.6으로 바꿀지, 자동 대체 모델과 시간 제한을 넣을지
+- [ ] `geminiGenerate`에 시간 제한이 없다. Gemini가 늦게 실패하면 함수가 150초 한도까지 기다리다 504가 난다.
