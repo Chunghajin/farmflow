@@ -37,7 +37,7 @@ Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
 > - publishable 키는 anon 키와 권한이 같습니다(RLS 그대로). 번들에 들어가는 공개 값입니다.
 > - secret 키는 service_role 권한(RLS 우회)입니다. 브라우저 User-Agent로 보내면 Supabase가 401로 거절합니다.
 > - 새 키는 JWT가 아니므로 `apikey` 헤더로 보냅니다. `Authorization: Bearer`에는 로그인 사용자의 JWT만 넣습니다.
-> - 코드는 legacy 키도 받으므로, 새 키에 문제가 생기면 값만 legacy 키로 바꿔 되돌릴 수 있습니다(Legacy API Keys 탭이 켜져 있는 동안).
+> - 앱(`.env`·Vercel)과 keep-alive·scrape-notices는 legacy 키 값으로 바꿔도 동작합니다(Legacy API Keys 탭이 켜져 있는 동안). 단 `send-push`는 legacy service_role 키를 받지 않았습니다(2026-11-27 호출 확인. 함수 런타임의 `SUPABASE_SERVICE_ROLE_KEY`가 대시보드의 legacy 키와 다름). daily-push는 secret 키로만 씁니다.
 
 ### 1-1. 이메일 확인 끄기 (필수)
 
@@ -182,7 +182,7 @@ done
 ```
 
 - `test-law-api`는 개발용이라 배포하지 않습니다.
-- 기본 설정(`verify_jwt` 켜짐)으로 배포합니다. 게이트웨이는 사용자 JWT의 서명을 확인하지만, 새 키(publishable·secret)도 통과시키므로 **인증 수단으로 보지 않습니다.** 그래서 모든 함수가 함수 안에서 직접 인증합니다.
+- 기본 설정(`verify_jwt` 켜짐)으로 배포합니다. 게이트웨이는 `apikey`·`Authorization`이 둘 다 없으면 막고(`UNAUTHORIZED_NO_AUTH_HEADER`), 사용자 JWT는 서명을 확인하지만, 새 키(publishable·secret)는 `apikey` 헤더로만 와도 그대로 통과시킵니다(2026-11-27 호출 확인). 그래서 게이트웨이를 **인증 수단으로 보지 않고** 모든 함수가 함수 안에서 직접 인증합니다.
   - 로그인이 필요한 함수: `_shared/auth.ts`의 `requireUser`/`getUserId`가 `auth.getUser`로 사용자 JWT를 확인합니다. API 키만 보낸 요청은 401입니다.
   - `send-push`: 요청의 `apikey`(또는 Bearer)가 프로젝트 secret 키와 정확히 같을 때만 동작합니다.
 - Docker 관련 에러가 나면 명령 끝에 `--use-api`를 붙여 다시 실행합니다(서버에서 번들링).
