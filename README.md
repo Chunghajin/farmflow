@@ -107,10 +107,11 @@ supabase secrets set KEY=값                        # 시크릿 등록
 ```
 
 ### 데이터베이스
-- `supabase/migrations/*.sql`을 번호 순서대로 적용합니다.
-- 지침 문서 테이블 `legal_docs`와 검색 함수 `search_legal_docs`는 마이그레이션 파일에 없습니다(Supabase 대시보드에서 생성).
-- 지침 문서 적재: `node scripts/ingest-legal.mjs <파일.docx>`(환경변수 `SUPABASE_SERVICE_KEY`, `GEMINI_KEY` 필요)
-- 데모 데이터: `supabase/seed/demo.sql` 맨 위의 `demo_user`에 데모 계정 UUID를 넣고 SQL Editor에서 실행합니다.
+새 Supabase 프로젝트를 처음부터 세우는 전체 순서(migration, 시크릿, 함수 배포, 문서 적재, 데모 데이터, Vercel)는 [SETUP.md](SETUP.md)에 있습니다.
+
+- `supabase/migrations/*.sql`을 번호 순서(000 → 012)대로 적용합니다. `npm run test:db`로 메모리 DB(PGlite)에 먼저 적용해 볼 수 있습니다.
+- 지침 문서 적재: `node scripts/ingest-legal.mjs --title "문서 제목" <파일.pdf|.docx>`(환경변수 `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY` 필요)
+- 데모 데이터: `supabase/seed/demo.sql`(데모 계정 UUID 지정 후 실행), `supabase/seed/graph-demo.sql`(감염 전파 그래프)
 
 ### 필요한 환경변수 (값은 저장소에 포함하지 않음)
 
@@ -118,7 +119,7 @@ supabase secrets set KEY=값                        # 시크릿 등록
 |---|---|
 | 클라이언트 `.env` | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY` |
 | Edge Function 시크릿 | `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`, `LAW_OC`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `EVAL_KEY` |
-| GitHub Actions 시크릿 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY` |
+| GitHub Actions 시크릿 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_KEY` |
 
 `EXPO_PUBLIC_*` 값은 빌드할 때 브라우저 코드에 그대로 들어가므로 공개된 값으로 취급합니다. 유료·비밀 키는 이 이름으로 두지 않습니다.
 
@@ -154,6 +155,7 @@ supabase secrets set KEY=값                        # 시크릿 등록
 - 감염 전파 상담에 인근 지역 공지가 전달되지 않던 버그를 고쳤습니다.
 - 타입 검사 에러 69개를 정리했습니다.
 - Edge Function 공용 모듈(`supabase/functions/_shared/`)을 도입했습니다.
+- 대시보드에서 손으로 만들어져 저장소에 없던 기본 테이블·RLS·벡터 검색 함수·스토리지 정책을 migration(`000_base_schema.sql`)으로 옮겨, 새 Supabase 프로젝트에서도 처음부터 세울 수 있게 했습니다. 공개 키로 누구나 읽고 쓸 수 있던 감염 전파 그래프 테이블도 잠갔습니다(`012_graph_rls.sql`).
 
 ## 7. 알려진 한계
 
@@ -167,8 +169,9 @@ src/app/                 화면(expo-router 파일 기반 라우팅)
 src/lib/                 인증, DB 접근, Edge Function 호출, 테마 등
 supabase/functions/      Edge Functions(Deno). _shared/는 공용 모듈
 supabase/migrations/     DB 마이그레이션(번호 순서대로 적용)
-supabase/seed/demo.sql   평가용 데모 계정 데이터
+supabase/seed/           평가용 데모 데이터(demo.sql: 농장 기록, graph-demo.sql: 감염 전파 그래프)
 scripts/                 공지 크롤러, 문서 적재, AI 평가 스크립트·질문·채점 기준
 .github/workflows/       정기 작업(공지 크롤링, 일일 푸시, keep-alive)
+SETUP.md                 새 Supabase 프로젝트 구축 순서
 DEVLOG.md                작업 기록
 ```

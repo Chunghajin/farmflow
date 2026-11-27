@@ -1,0 +1,319 @@
+# 새 Supabase 프로젝트로 FarmFlow 세우기
+
+새 Supabase 프로젝트를 만들고 DB, 시크릿, Edge Function, 지침 문서, 데모 데이터, Vercel까지 처음부터 연결하는 순서입니다. 위에서부터 차례대로 하면 됩니다. 처음 하면 문서 적재를 빼고 1~2시간 정도 걸립니다.
+
+> 화면 메뉴 이름은 Supabase·Vercel 대시보드가 바뀌면 조금 다를 수 있습니다. 비슷한 이름을 찾으면 됩니다.
+
+## 0. 준비물
+
+| 준비물 | 확인 방법 |
+|---|---|
+| Node.js 20.19.4 이상 | `node -v` |
+| 저장소 클론과 패키지 설치 | `npm install` |
+| Supabase 계정 | https://supabase.com |
+| Gemini API 키 | 아래 [3. 시크릿](#3-edge-function-시크릿-설정) 표 참고 |
+| (배포할 때) Vercel 계정, GitHub 저장소 관리자 권한 | |
+
+Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
+
+---
+
+## 1. Supabase 프로젝트 만들기
+
+1. Supabase 대시보드에서 **New project**를 누릅니다.
+   - Region: **Northeast Asia (Seoul)**
+   - Database Password: 만든 비밀번호를 따로 적어 둡니다(나중에 DB에 직접 접속할 때 필요).
+2. 프로젝트가 만들어지면(2~3분) 아래 값을 메모합니다.
+
+| 값 | 위치 | 어디에 쓰나 |
+|---|---|---|
+| Project URL (`https://<ref>.supabase.co`) | Project Settings → API (또는 Data API) | Vercel, GitHub Actions, 문서 적재 |
+| Project ref (URL의 `<ref>` 부분) | 위 URL에서 | 함수 배포 명령 |
+| **anon** 키 | Project Settings → API Keys → **Legacy API Keys** 탭 | Vercel, GitHub Actions |
+| **service_role** 키 | 같은 탭 | GitHub Actions, 문서 적재 (**절대 공개 금지**) |
+
+> **JWT 형식(legacy) 키를 쓰세요.** 새 프로젝트에는 `sb_publishable_...`/`sb_secret_...` 형식의 새 키도 보이는데, 이 앱은 JWT 형식(`eyJ...`로 시작) 키를 전제로 합니다. Edge Function 게이트웨이의 JWT 검증과 `send-push`의 service_role 확인이 JWT를 읽기 때문입니다. Legacy 탭이 비활성화돼 있으면 활성화한 뒤 씁니다.
+
+### 1-1. 이메일 확인 끄기 (필수)
+
+**Authentication → Sign In / Providers → Email**에서 **Confirm email을 끕니다.**
+
+앱은 사용자가 입력한 아이디를 `<아이디>@farmflow.local`이라는 가짜 이메일로 바꿔서 가입시킵니다(`src/app/login.tsx`). 확인 메일을 받을 수 없으므로, 이 설정이 켜져 있으면 아무도 로그인하지 못합니다. Email provider 자체는 켜 둡니다.
+
+---
+
+## 2. DB 만들기 (migration 적용)
+
+`supabase/migrations/`의 SQL 13개를 **번호 순서대로** 실행합니다.
+
+```
+000_base_schema.sql      ← 기본 테이블, RLS, 벡터 검색, 스토리지 버킷, 가입 트리거
+001_graph_rag.sql ~ 011_push_subscriptions.sql
+012_graph_rls.sql        ← 그래프 테이블 잠금
+```
+
+### 방법 A: SQL Editor에 붙여넣기 (추천)
+
+1. 대시보드 왼쪽 **SQL Editor** → **New query**
+2. 터미널에서 파일 내용을 클립보드로 복사합니다(macOS).
+   ```bash
+   pbcopy < supabase/migrations/000_base_schema.sql
+   ```
+3. SQL Editor에 붙여넣고 **Run**을 누릅니다. "Success. No rows returned"가 나오면 다음 파일로 넘어갑니다.
+4. `001` → `002` → … → `012`까지 같은 방법으로 반복합니다.
+
+> 중간에 에러가 나면 멈추고 에러 메시지를 확인하세요. `000`과 `012`는 다시 실행해도 괜찮지만, `009`와 `011`은 두 번 실행하면 "policy already exists" 에러가 납니다(이미 적용된 것이므로 무시하고 다음으로 넘어가면 됩니다).
+
+### 방법 B: psql로 한 번에
+
+psql이 설치돼 있다면 대시보드 상단 **Connect** 버튼에서 연결 문자열(URI)을 복사해 한 번에 적용할 수 있습니다.
+
+```bash
+DB_URL='postgresql://postgres.<ref>:<DB비밀번호>@...pooler.supabase.com:5432/postgres'
+for f in supabase/migrations/*.sql; do
+  echo "== $f"; psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$f" || break
+done
+```
+
+### 적용 확인
+
+SQL Editor에서 실행합니다.
+
+```sql
+select table_name from information_schema.tables
+where table_schema = 'public' order by 1;
+```
+
+다음 11개가 보이면 됩니다: `attachments`, `barns`, `cameras`, `graph_edges`, `graph_nodes`, `legal_docs`, `notices`, `notifications`, `profiles`, `push_subscriptions`, `records`
+
+**Storage** 메뉴에 `quarantine-images` 버킷(Public)도 생겨 있어야 합니다.
+
+> migration을 실제 프로젝트에 넣기 전에 로컬에서 먼저 돌려 볼 수 있습니다: `npm run test:db`
+> (PGlite라는 메모리 Postgres에 000~012와 seed를 적용하고 RLS를 점검합니다. 네트워크에 아무것도 보내지 않습니다.)
+
+---
+
+## 3. Edge Function 시크릿 설정
+
+**Edge Functions → Secrets**(또는 Project Settings → Edge Functions)에서 이름과 값을 넣고 저장합니다.
+
+> `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`는 Supabase가 모든 함수에 **자동으로 넣어 줍니다.** 직접 만들지 마세요(`SUPABASE_`로 시작하는 이름은 설정할 수도 없습니다).
+
+| 이름 | 필수/선택 | 없으면 어떻게 되나 | 발급처 | 걸리는 시간 |
+|---|---|---|---|---|
+| `GEMINI_KEY` | **필수** | 모든 AI 기능이 서버 오류로 실패합니다. Q&A 5개 카테고리 전부, 사진으로 방역일지 자동 채우기, 실시간 공지 요약, CCTV 분석이 안 됩니다. 기록 작성·체크리스트·공지 목록 같은 AI 아닌 기능은 정상입니다. | [Google AI Studio](https://aistudio.google.com) → Get API key | 즉시(몇 분) |
+| `MAFRA_API_KEY` | 선택 | 검역본부 가축질병 발생정보를 못 가져옵니다. 감염경로 Q&A(`graph-rag`)는 "전국 가축질병 발생 현황" 없이 이동 기록만으로, 농장 컨설턴트(`consultant-rag`)는 인근 발생 정보 없이 답합니다. 실시간 공지(`realtime-notices`)의 질병 발생 목록이 비어서 홈·공지 화면에는 DB 공지만 보입니다. 에러는 나지 않습니다. | [농림축산식품 공공데이터포털](https://data.mafra.go.kr) 회원가입 → 가축질병 발생정보 API 인증키 신청 | 신청 후 발급. 보통 당일~1일 정도로 알려져 있으나 확인 필요 |
+| `LAW_OC` | 선택 | 국가법령정보센터의 농식품부 법령해석례 검색을 건너뜁니다. 법령 Q&A(`legal-rag`)와 방역 Q&A(`defense-rag`)는 `legal_docs`에 넣은 지침 문서만으로 답하고, 실시간 공지의 법령 목록이 비어 있습니다. 에러는 나지 않습니다. | [국가법령정보 공동활용](https://open.law.go.kr) 회원가입 → OPEN API 사용 신청. 값은 가입한 이메일의 `@` 앞부분(OC) | 신청 후 승인 필요. 보통 1~2일 정도로 알려져 있으나 확인 필요 |
+| `VAPID_PUBLIC_KEY` | 선택 (푸시 알림을 쓸 때 필수) | `send-push`가 알림을 보내지 못하고 응답의 `errors`에 구독마다 오류가 쌓입니다. 앱의 다른 기능에는 영향이 없습니다. | 직접 생성: `npx web-push generate-vapid-keys` (Public Key) | 즉시 |
+| `VAPID_PRIVATE_KEY` | 선택 (위와 한 쌍) | 위와 같음 | 같은 명령의 Private Key | 즉시 |
+| `CRON_SECRET` | 선택 | CCTV 분석(`analyze-snapshot`)의 스케줄 모드가 항상 401로 거절됩니다. 수동 모드(로그인 사용자가 본인 카메라 사진 분석)는 정상입니다. 참고로 제조사별 스냅샷 연동이 아직 TODO라 스케줄 모드는 지금도 카메라를 건너뛰기만 합니다. | 직접 생성: `openssl rand -hex 32` | 즉시 |
+| `EVAL_KEY` | 선택 (평가를 돌릴 때 필수) | `consultant-rag`가 평가 옵션(`eval`)을 조용히 무시합니다. 일반 사용에는 영향이 없고, `scripts/eval-ai.mjs` 결과의 status가 `eval_ignored`로 찍힙니다. | 직접 생성: `openssl rand -hex 32` | 즉시 |
+
+VAPID 키 만들기:
+
+```bash
+npx web-push generate-vapid-keys
+# Public Key  → VAPID_PUBLIC_KEY (시크릿)  +  EXPO_PUBLIC_VAPID_PUBLIC_KEY (Vercel, 6단계)
+# Private Key → VAPID_PRIVATE_KEY (시크릿에만. 절대 EXPO_PUBLIC_로 두지 말 것)
+```
+
+> 비밀 키(Gemini, service_role, VAPID private 등)는 **절대 `EXPO_PUBLIC_*` 환경변수로 두지 마세요.** `EXPO_PUBLIC_*` 값은 웹 번들에 그대로 들어가 누구나 볼 수 있습니다.
+
+---
+
+## 4. Edge Function 배포
+
+### 4-1. CLI 로그인 (처음 한 번)
+
+```bash
+npx supabase login      # 브라우저가 열리면 로그인 → 터미널로 돌아옴
+```
+
+### 4-2. 배포
+
+저장소 루트에서 실행합니다. `<ref>`는 1단계에서 메모한 Project ref입니다.
+
+```bash
+REF=<ref>
+for fn in ai-assist consultant-rag legal-rag defense-rag graph-rag realtime-notices register-push send-push analyze-snapshot; do
+  npx supabase functions deploy "$fn" --project-ref "$REF" || break
+done
+```
+
+- `test-law-api`는 개발용이라 배포하지 않습니다.
+- **`--no-verify-jwt`를 붙이지 마세요.** Supabase 게이트웨이가 JWT 서명을 먼저 확인하는 것을 전제로 한 함수가 있습니다. 특히 `send-push`는 토큰 안의 `role`만 읽으므로, 게이트웨이 검증을 끄면 위조 토큰으로 호출될 수 있습니다.
+- Docker 관련 에러가 나면 명령 끝에 `--use-api`를 붙여 다시 실행합니다(서버에서 번들링).
+- `supabase/config.toml`이 없어서 "config not found" 같은 경고가 나올 수 있는데, 배포에는 문제없습니다.
+
+배포 확인: 대시보드 **Edge Functions** 목록에 9개가 보이면 됩니다. 로그인 없이 호출하면 401이 나와야 정상입니다.
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -X POST "https://$REF.supabase.co/functions/v1/consultant-rag"
+# → 401
+```
+
+### 4-3. CCTV 스케줄 모드를 쓸 경우
+
+`analyze-snapshot`을 주기적으로 부를 때는 anon 키(게이트웨이 통과용)와 `x-cron-secret`을 같이 보냅니다. 본문은 비워 둡니다.
+
+```bash
+curl -X POST "https://$REF.supabase.co/functions/v1/analyze-snapshot" \
+  -H "Authorization: Bearer <anon 키>" \
+  -H "x-cron-secret: <CRON_SECRET 값>"
+```
+
+---
+
+## 5. 방역 지침 문서 넣기 (RAG용)
+
+법령 Q&A, 방역 Q&A, 농장 컨설턴트는 `legal_docs` 테이블에서 지침을 검색합니다. **이 테이블이 비어 있으면** 세 기능이 근거 없이 "제공된 자료로는 확인하기 어렵습니다"라고 답하는 일이 많아집니다.
+
+### 5-1. 문서 준비
+
+농림축산식품부 누리집(mafra.go.kr)에서 "긴급행동지침" 또는 "SOP"를 검색해 공개된 가축전염병 긴급행동지침을 내려받습니다. 예: 아프리카돼지열병, 구제역, 고병원성 조류인플루엔자.
+
+- 형식: `.pdf`, `.docx`, `.txt`, `.md`
+- **HWP는 바로 넣을 수 없습니다.** 한글 프로그램에서 "다른 이름으로 저장 → PDF"로 바꿔서 넣습니다.
+- 스캔한 이미지 PDF(글자를 마우스로 선택할 수 없는 PDF)는 글자가 추출되지 않아 건너뜁니다.
+
+### 5-2. 미리보기 (키 없이)
+
+```bash
+node scripts/ingest-legal.mjs --dry-run ~/Downloads/ASF_SOP.pdf
+```
+
+추출된 글자 수, 청크 개수, 앞부분 청크 3개, 그리고 **source로 저장될 제목**이 나옵니다. 한글이 깨지지 않았는지 확인합니다.
+
+### 5-3. 적재
+
+키는 화면과 셸 기록에 남지 않게 `read -s`로 넣습니다(붙여넣고 Enter, 화면에 안 보임). 아래는 macOS 기본 셸(zsh) 문법입니다.
+
+```bash
+export SUPABASE_URL=https://<ref>.supabase.co
+read -s "SUPABASE_SERVICE_KEY?service_role 키: " && export SUPABASE_SERVICE_KEY && echo
+read -s "GEMINI_KEY?Gemini 키: " && export GEMINI_KEY && echo
+
+node scripts/ingest-legal.mjs --title "아프리카돼지열병 긴급행동지침(SOP)" ~/Downloads/ASF_SOP.pdf
+node scripts/ingest-legal.mjs --title "구제역 긴급행동지침(SOP)" ~/Downloads/FMD_SOP.pdf
+```
+
+- `--title`에 넣은 제목이 `source`로 저장되고, 앱의 "참고한 지침"과 AI 답변의 출처 표시에 그대로 보입니다. 안 주면 PDF 메타데이터 제목 → 파일명 순으로 정합니다.
+- 같은 제목으로 다시 실행하면 기존 청크를 지우고 새로 넣습니다(중복 없음). 지우지 않고 덧붙이려면 `--append`.
+- 청크마다 Gemini 임베딩을 한 번씩 부르므로 100쪽짜리 지침은 수 분 걸립니다. 요청 한도(429)에 걸리면 알아서 기다렸다가 다시 시도합니다.
+
+확인:
+
+```sql
+select source, count(*) from legal_docs group by source order by 1;
+```
+
+---
+
+## 6. 데모 데이터 넣기
+
+### 6-1. 데모 계정 만들기
+
+1. **Authentication → Users → Add user → Create new user**
+   - Email: `demo@farmflow.local` (앱에서는 아이디 `demo`로 로그인)
+   - Password: 데모용 비밀번호
+   - **Auto Confirm User**에 체크
+2. 목록에서 방금 만든 사용자의 **UID**를 복사합니다.
+
+> 이 계정은 로그인 화면에 공개됩니다. 실제 농가 정보나 개인정보를 넣지 마세요.
+
+### 6-2. 농장 기록 seed (`supabase/seed/demo.sql`)
+
+1. `demo.sql`의 `demo_user uuid := '00000000-...'` 부분을 복사한 UID로 바꿉니다(저장소에는 커밋하지 마세요).
+2. 파일 전체를 SQL Editor에 붙여넣고 Run을 누릅니다.
+3. 결과의 NOTICE(메시지)에 평가 정답이 나옵니다.
+   - `q03 정답: 차량 기록이 없는 날 = YYYY-MM-DD`
+   - `q01 정답: 오늘(...) 미완료 필수 항목 = ...`
+
+> 기록 날짜가 "실행일 기준 최근 7일"로 만들어지므로 **평가 직전에 다시 실행**하세요. 여러 번 실행해도 데모 계정 데이터만 지우고 새로 넣습니다.
+
+### 6-3. 감염 전파 그래프 seed (`supabase/seed/graph-demo.sql`)
+
+UID를 바꿀 필요 없이 파일 전체를 SQL Editor에서 실행합니다. 확인:
+
+```sql
+select distinct from_name, relation_type, to_name from get_subgraph(3);
+-- 5행: 확진 농장(여주 ASF)과 연결된 사료차·컨설턴트, 그 차량이 들른 데모 농장 등
+```
+
+> `get_subgraph`는 최근 14일 이벤트만 봅니다. 14일이 지나면 다시 실행하세요.
+
+### 6-4. 앱에 데모 계정 표시
+
+`src/lib/demo-account.ts`에 값을 채웁니다.
+
+```ts
+export const DEMO_ACCOUNT = {
+  id: 'demo',
+  password: '<6-1에서 정한 비밀번호>',
+};
+```
+
+---
+
+## 7. Vercel 환경변수와 배포
+
+### 7-1. 환경변수
+
+Vercel 프로젝트 → **Settings → Environment Variables**에 넣습니다(Production, Preview 둘 다).
+
+| 이름 | 값 |
+|---|---|
+| `EXPO_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | anon 키 (legacy JWT) |
+| `EXPO_PUBLIC_VAPID_PUBLIC_KEY` | VAPID Public Key (푸시를 안 쓰면 비워도 됨. 그러면 푸시 구독만 동작하지 않음) |
+
+이 세 개 말고는 넣지 않습니다. 특히 `EXPO_PUBLIC_GEMINI_KEY`는 더 이상 쓰지 않으니 남아 있다면 **삭제**합니다.
+
+### 7-2. 배포
+
+- 처음이면 **Add New → Project**에서 GitHub 저장소를 가져옵니다. 빌드 설정은 `vercel.json`(`npx expo export --platform web`, 출력 `dist`)을 그대로 씁니다.
+- 이미 있는 프로젝트면 환경변수를 바꾼 뒤 **Deployments → 최근 배포 → Redeploy**를 누릅니다. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 들어가므로 **다시 빌드해야 반영됩니다.**
+
+로컬에서 확인하려면 저장소 루트에 `.env`(gitignore 대상)를 만들고 같은 세 값을 넣은 뒤 `npm run web`을 실행합니다.
+
+### 7-3. GitHub Actions 시크릿 (공지 수집·푸시·keep-alive)
+
+GitHub 저장소 → **Settings → Secrets and variables → Actions**
+
+| 이름 | 값 | 쓰는 워크플로 |
+|---|---|---|
+| `SUPABASE_URL` | `https://<ref>.supabase.co` | 세 워크플로 모두 |
+| `SUPABASE_ANON_KEY` | anon 키 | keep-alive |
+| `SUPABASE_SERVICE_KEY` | service_role 키 | scrape-notices (공지 수집) |
+| `SUPABASE_SERVICE_ROLE_KEY` | service_role 키 (위와 같은 값) | daily-push (푸시) |
+| `GEMINI_KEY` | Gemini 키 | scrape-notices (공지 요약) |
+
+넣은 뒤 **Actions** 탭에서 `Scrape Notices`를 **Run workflow**로 한 번 수동 실행하면 `notices` 테이블이 채워집니다.
+
+---
+
+## 8. 끝까지 확인하기
+
+- [ ] 앱에서 새 아이디로 회원가입 → 바로 로그인됨 (안 되면 1-1의 Confirm email 확인)
+- [ ] 농장 설정 완료 → 홈 화면으로 넘어감 (`profiles.farm_setup_done`)
+- [ ] 축사 추가, 사진 찍어 방역 기록 저장 → Storage `quarantine-images/<UID>/`에 사진이 생김
+- [ ] 방역일지 자동 채우기(사진 분석) 동작 (`ai-assist`)
+- [ ] Q&A 5개 카테고리가 모두 답함. 법령·방역·컨설턴트 답변에 "참고한 지침"으로 5단계에서 넣은 문서 제목이 보임
+- [ ] 데모 계정으로 로그인 → 기록 7일치, 체크리스트 현황이 보임
+- [ ] 컨설턴트에 "이번 주에 출입 차량 소독 기록이 빠진 날 있어?" → 6-2의 q03 날짜와 같음
+- [ ] 감염경로 Q&A에 "우리 농장 근처 위험한 차량 있어?" → 사료차 경기81바1234 언급
+- [ ] 공지 화면에 공지가 보임 (7-3의 Scrape Notices 실행 후)
+- [ ] 로그아웃 상태에서 함수를 호출하면 401 (4-2의 curl)
+
+## 자주 나는 문제
+
+| 증상 | 원인과 해결 |
+|---|---|
+| 가입은 되는데 로그인이 안 됨 | 1-1의 Confirm email이 켜져 있음 |
+| 농장 설정 저장이 안 됨 | 000 migration이 빠져 가입 트리거가 없음 → 2단계 확인 |
+| 사진 업로드 실패 | `quarantine-images` 버킷이나 정책이 없음 → 000 다시 실행 |
+| Q&A가 "로그인이 만료되었어요" | 함수의 JWT 확인 실패. Vercel의 anon 키와 URL이 같은 프로젝트 것인지 확인 |
+| Q&A가 "지금 연결이 어려워요" | 함수 배포가 안 됐거나 `GEMINI_KEY`가 없음 → Edge Functions → 해당 함수 → Logs 확인 |
+| Q&A가 "지금 요청이 많아요" | Gemini 요청 한도 초과(429). 잠시 후 다시 시도 |
+| 지침 근거가 안 나옴 | `legal_docs`가 비어 있음 → 5단계 |
+| 감염경로 Q&A가 "관련 이동 기록이 없습니다" | 그래프 seed가 14일 지남 → 6-3 다시 실행 |

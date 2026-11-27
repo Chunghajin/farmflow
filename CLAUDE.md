@@ -24,14 +24,16 @@ npx tsc --noEmit                  # 타입 검사
 - 린터와 테스트 러너는 설정돼 있지 않습니다. 검증은 `tsc`와 앱을 직접 실행해서 확인하는 방식뿐입니다.
 - `tsconfig.json`의 `include`가 `**/*.ts`라서 `supabase/functions/`(Deno 코드)도 `tsc` 대상에 들어갑니다. 그래서 `Deno` 전역이나 `esm.sh` import에서 에러가 대량으로 납니다. Edge Function은 `deno check supabase/functions/<name>/index.ts`로 따로 검사하세요.
 - Edge Function 배포: `supabase functions deploy <name>`. `supabase/config.toml`이 없으므로 로컬 Supabase 스택은 구성돼 있지 않고 원격 프로젝트에 바로 배포합니다. 시크릿은 `supabase secrets set KEY=...`로 넣습니다.
-- `supabase/migrations/*.sql`은 번호 순서로 적용하는 수동 마이그레이션입니다. `legal_docs` 테이블과 `search_legal_docs` RPC는 마이그레이션 파일에 없습니다(대시보드에서 직접 생성된 것으로 보임).
-- 법령/지침 문서 적재: `SUPABASE_SERVICE_KEY=... GEMINI_KEY=... node scripts/ingest-legal.mjs <파일.docx>`. 500자 청크로 나눠 임베딩한 뒤 `legal_docs(source, chunk, embedding)`에 넣습니다.
+- `supabase/migrations/*.sql`은 번호 순서(000 → 012)로 적용하는 수동 마이그레이션입니다. `000_base_schema.sql`이 기본 테이블(profiles, cameras, records, notices, notifications, legal_docs, barns), RLS, `search_legal_docs` RPC, `quarantine-images` 버킷, 가입 트리거를 만듭니다. 새 프로젝트를 세우는 전체 순서는 `SETUP.md`에 있습니다.
+- `npm run test:db`(`scripts/test-migrations.mjs`)는 PGlite 메모리 DB에 migration과 seed를 적용하고 RLS를 점검합니다. auth·storage·역할은 스크립트 안의 테스트 전용 stub입니다. migration을 고치면 이 테스트를 돌리세요.
+- 법령/지침 문서 적재: `SUPABASE_URL=... SUPABASE_SERVICE_KEY=... GEMINI_KEY=... node scripts/ingest-legal.mjs [--title "문서 제목"] <파일.pdf|.docx|.txt|.md>`. 500자 청크로 나눠 임베딩한 뒤 `legal_docs(source, chunk, embedding)`에 넣습니다. `source`는 문서 제목(앱의 출처 표시에 그대로 보임)이고, 같은 source로 다시 넣으면 교체됩니다. `--dry-run`은 키 없이 추출 결과만 봅니다.
+- 데모 seed: `supabase/seed/demo.sql`(데모 계정 기록, UUID 지정 필요), `supabase/seed/graph-demo.sql`(감염 전파 그래프, 실행 시점 기준 최근 14일).
 
 ## 환경변수
 
 - 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다. Gemini 키 같은 유료·비밀 키는 절대 `EXPO_PUBLIC_*`로 두지 말고 Edge Function 시크릿으로만 둡니다.
 - Edge Function 시크릿: `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`(analyze-snapshot 스케줄 모드), `EVAL_KEY`(consultant-rag 평가 옵션).
-- GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY`.
+- GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`(scrape-notices), `SUPABASE_SERVICE_ROLE_KEY`(daily-push, 위와 같은 값), `GEMINI_KEY`.
 
 ## 아키텍처
 
