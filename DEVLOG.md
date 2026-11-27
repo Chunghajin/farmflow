@@ -517,7 +517,7 @@ realtime-notices 로그인 필수 (11/27 추가 작업 4)
 
 #### 남은 문제 (이번에 고치지 않음)
 - `send-push`는 Authorization 토큰의 payload만 디코드해 `role === 'service_role'`을 확인하고, 서명은 검증하지 않는다. 지금은 Supabase 게이트웨이의 JWT 검증이 앞에서 막아 주므로 안전하다. 그래서 SETUP.md에 "`--no-verify-jwt`로 배포하지 말 것"을 적었다.
-- `send-push`의 "오늘"이 UTC 날짜다. 10:00 KST에 실행되면 "오늘"이 09:00 KST부터라서, 그 전 새벽 기록은 빠진다. 새벽에 소독한 농가에도 "오늘 소독기록 미작성" 푸시가 갈 수 있다.
+- ~~`send-push`의 "오늘"이 UTC 날짜다. 10:00 KST에 실행되면 "오늘"이 09:00 KST부터라서, 그 전 새벽 기록은 빠진다. 새벽에 소독한 농가에도 "오늘 소독기록 미작성" 푸시가 갈 수 있다.~~ → **해결**(아래 추가 작업 6)
 - `send-push`의 VAPID subject에 팀원 개인 이메일이 하드코딩돼 있다. 시크릿으로 옮기는 것을 검토한다.
 - cameras의 `p2p_password`와 `rtsp_url`(계정 포함)이 평문으로 저장된다. RLS로 본인만 읽지만 암호화는 아니다.
 
@@ -530,3 +530,28 @@ realtime-notices 로그인 필수 (11/27 추가 작업 4)
 - [ ] 데모 계정 생성 → demo.sql → graph-demo.sql → `demo-account.ts` 채우기
 - [ ] Vercel 환경변수 3개 교체 후 재배포, GitHub Actions 시크릿 5개 교체 후 Scrape Notices 수동 실행
 - [ ] 실제 프로젝트에서 처음 확인할 것: 앱 회원가입 시 트리거가 이름을 넣는지(PGlite로는 GoTrue 메타데이터 전달을 확인 못 함), 사진 업로드와 공개 URL 읽기, ingest-legal 실제 저장
+
+### 추가 작업 6 (같은 날): send-push "오늘"을 한국 시간 기준으로
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `a6b003a` | send-push의 오늘 기록 조회를 KST 기준으로 바꿨다. `_shared`의 `periodStarts`를 재사용하고, `KST_OFFSET_MIN`을 공유 모듈로 옮겼다 | `supabase/functions/send-push/index.ts`, `supabase/functions/_shared/checklist.ts`, `supabase/functions/consultant-rag/index.ts` |
+
+#### 문제 17: 푸시 알림의 "오늘"이 UTC 날짜 (해결)
+- 원인: `send-push`가 `new Date().toISOString().slice(0, 10)`(UTC 날짜)로 `T00:00Z~T23:59Z` 범위를 조회했다. daily-push는 01:00 UTC(10:00 KST)에 실행되므로 "오늘"이 09:00 KST부터였다. 그 전 새벽(00:00~08:59 KST)에 남긴 소독·차량 기록이 빠져서, 이미 기록한 농가에도 "오늘 소독기록 미작성" 푸시가 갈 수 있었다.
+- 해결
+  - 체크리스트와 consultant-rag가 쓰는 `periodStarts(now, KST_OFFSET_MIN)`로 `[오늘 00:00 KST, 내일 00:00 KST)`를 구해 `gte`/`lt`로 조회한다.
+  - consultant-rag에만 있던 `KST_OFFSET_MIN = 540`을 `_shared/checklist.ts`로 옮겨 두 함수가 같은 값을 쓴다.
+  - `checklist.ts`에는 상수만 추가했으므로 Deno·Metro 양쪽 import 조건(외부 import·플랫폼 전역 없음)을 그대로 지킨다.
+- 경계값 확인: `deno run`으로 `periodStarts`를 돌렸다.
+  - 01:00 UTC(10:00 KST, 실제 실행 시각): 11/26 15:00Z~11/27 15:00Z, 곧 11/27 하루 전체(KST)
+  - 15:00:00Z(00:00 KST): 그날부터 시작
+  - 14:59:59Z(23:59:59 KST): 전날로 계산
+
+#### 확인 결과
+- `deno check supabase/functions/consultant-rag/index.ts`: 통과
+- `npx tsc --noEmit`: 통과. 클라이언트도 `checklist.ts`를 import한다.
+- `deno check supabase/functions/send-push/index.ts`: **에러 11개, 변경 전과 같다.** 모두 Web Push 암호화 코드(VAPID 서명, aes128gcm 암호화)의 `Uint8Array<ArrayBufferLike>` → `ArrayBuffer`/`BufferSource` 타입 불일치(TS2345, TS2769)다. Deno의 최신 TypeScript 타입에서 생기는 기존 에러이고, 이번에 바꾼 줄에서 난 에러는 없다. 범위 밖이라 고치지 않았다. 고칠 때는 런타임을 바꾸지 않는 타입 단언으로 정리하고 실제 푸시 발송으로 확인해야 한다.
+
+#### 배포 후 확인
+- [ ] `send-push` 재배포 후 GitHub Actions `Daily Push Notifications`를 수동 실행했을 때, 그날 새벽(KST)에 소독 기록을 남긴 계정에는 "오늘 소독기록 미작성" 푸시가 가지 않는지
