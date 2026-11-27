@@ -6,7 +6,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test:db": "node scripts/test-migrations.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
@@ -36,6 +37,8 @@
     "zustand": "^4.5.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0",
+    "@electric-sql/pglite-pgvector": "^0.1.0",
     "@types/react": "~19.1.0",
     "babel-preset-expo": "^56.0.15",
     "puppeteer": "^25.1.0",
