@@ -90,11 +90,12 @@ async function extractPdf(buffer) {
   return { text: text.map(cleanPdfPage).join('\n\n'), metaTitle, pages: totalPages };
 }
 
-// PDF 페이지 텍스트 정리: 쪽 번호 줄 제거, 공백 정리
+// PDF 페이지 텍스트 정리: 쪽 번호 줄 제거, 공백 정리,
+// 사용자 정의 영역(PUA, U+E000~F8FF) 문자 제거: HWP 글꼴의 글머리표 기호가 이 영역으로 나온다
 function cleanPdfPage(page) {
   return page
     .split('\n')
-    .map((l) => l.replace(/[ \t ]+/g, ' ').trim())
+    .map((l) => l.replace(/[-]/g, '').replace(/[ \t ]+/g, ' ').trim())
     .filter((l) => l && !/^[-–—\s]*\d{1,4}[-–—\s]*$/.test(l) && !/^\d{1,4}\s*\/\s*\d{1,4}$/.test(l))
     .join('\n');
 }
@@ -123,10 +124,25 @@ async function extractFile(path) {
 // ── 2. source(문서 제목) 정하기 ──────────────────────────────────
 // PDF 메타데이터 제목은 "Microsoft Word - 파일명", "제목 없음", 원본 .hwp 파일명처럼
 // 쓸모없는 경우가 많아서 그런 값은 버리고 파일명을 쓴다.
+// 한글(HWP)에서 만든 PDF는 제목이 "<5B32...>"처럼 EUC-KR 바이트의 16진수 문자열로 들어 있기도 하다.
+function decodeHexTitle(t) {
+  const m = /^<([0-9A-Fa-f\s]+)>$/.exec(t.trim());
+  if (!m) return t;
+  const bytes = Buffer.from(m[1].replace(/\s+/g, ''), 'hex');
+  for (const enc of ['utf-8', 'euc-kr']) {
+    try { return new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { /* 다음 인코딩 */ }
+  }
+  return null;
+}
+
 function usableMetaTitle(t) {
   if (!t) return null;
-  const s = t.replace(/^Microsoft Word\s*-\s*/i, '').replace(/\s+/g, ' ').trim();
+  const decoded = decodeHexTitle(t);
+  if (!decoded) return null;
+  const s = decoded.replace(/^Microsoft Word\s*-\s*/i, '').replace(/\s+/g, ' ').trim();
   if (s.length < 4 || s.length > 200) return null;
+  if (/[\u0000-\u001f�]/.test(s)) return null;   // 깨진 문자
+  if (/^<.*>$/.test(s)) return null;                   // 디코딩 못 한 16진수
   if (/^(untitled|제목\s*없음|무제|document\d*|문서\d*)$/i.test(s)) return null;
   if (/\.(hwpx?|docx?|pdf|txt)$/i.test(s)) return null;
   return s;
