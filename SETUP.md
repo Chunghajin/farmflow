@@ -149,6 +149,7 @@ CLI로는 `npx supabase@latest db advisors --remote --type security`로 Supabase
 | `LLM_AUDIO_CHAIN` | 선택 | 음성(받아쓰기). Gemini만 받습니다. 비우면 `gemini:gemini-3.5-flash-lite`(Gemini API의 gemma는 음성 입력을 받지 않음) | 직접 입력 | 즉시 |
 | `LLM_TIMEOUT_MS` | 선택 | 한 번 호출의 시간 제한. 비우면 20000(20초). 대체 조건은 429·500·502·503·504·시간 초과·연결 오류이고, 400·401·403·404는 대체하지 않습니다. | 직접 입력 | 즉시 |
 | `LLM_TIMEOUT_MS_GEMMA` | 선택 | Gemini API의 `gemma-*` 모델만 적용하는 시간 제한. 비우면 45000(45초). 성공한 호출이 22.9~27.4초 걸려 20초로는 항상 시간 초과였습니다(2026-11-28). 텍스트 체인 최악의 경우 20+20+45 = 약 85초(함수 한도 150초 안). | 직접 입력 | 즉시 |
+| `RAG_MIN_SIMILARITY` | 선택 | consultant 지침 검색에서 남길 최소 유사도(코사인). 비우면 0.68. consultant는 질문과 상관없이 항상 지침을 검색하고 이 값보다 낮은 조각은 버립니다. 평가 질문으로 정한 값입니다(관련 있는 질문 1위 0.707~0.827, 관련 없는 사료비 질문 0.626). | 직접 입력 | 즉시 |
 | `YSAI_REASONING_EFFORT` | 선택 | solar 계열의 추론 단계. 비우면 `none`(추론 없음, 2~4초). `high`면 느려집니다. | 직접 입력 | 즉시 |
 | `GEMINI_THINKING_LEVEL` | 선택 | Gemini thinking. 비우면 모델마다 가장 낮은 단계(3.5-flash-lite·3.6-flash·gemma는 `minimal`, 그 밖은 `low`, 2.5는 budget 0). gemma는 이 값과 상관없이 `minimal`입니다(`low`·`thinkingBudget`은 400). `default`면 모델 기본값(medium)인데, 호출마다 thinking 토큰이 1,000~1,500개 더 들고 2~16배 느렸으며 답이 잘리기도 했습니다(2026-11-27, 3.6-flash 측정). | 직접 입력 | 즉시 |
 | `MAFRA_API_KEY` | 선택 | 검역본부 가축질병 발생정보를 못 가져옵니다. 감염경로 Q&A(`graph-rag`)는 "전국 가축질병 발생 현황" 없이 이동 기록만으로, 농장 컨설턴트(`consultant-rag`)는 인근 발생 정보 없이 답합니다. 실시간 공지(`realtime-notices`)의 질병 발생 목록이 비어서 홈·공지 화면에는 DB 공지만 보입니다. 에러는 나지 않습니다. | [농림축산식품 공공데이터포털](https://data.mafra.go.kr) 회원가입 → 가축질병 발생정보 API 인증키 신청 | 신청 후 발급. 보통 당일~1일 정도로 알려져 있으나 확인 필요 |
@@ -295,6 +296,11 @@ node scripts/ingest-legal.mjs --title "아프리카돼지열병 긴급행동지�
 ```sql
 select source, count(*) from legal_docs group by source order by 1;
 ```
+
+2026-11-28 적재 결과(농가용 장·절, `scripts/sop-sections.json`): 구제역 151, 조류인플루엔자 274, 아프리카돼지열병 138, 아프리카돼지열병 중점방역관리지구 방역시설 기준 1, 럼피스킨 116, 살처분 보상금 감액 기준 3, 합계 683청크(약 11분).
+
+- PDF 추출 결과에 NUL(U+0000) 같은 제어 문자가 있으면 Postgres가 저장을 거부합니다("unsupported Unicode escape sequence"). 적재 스크립트가 청크를 만들기 전에 지웁니다.
+- 실패해도 저장된 묶음은 남으므로, 같은 명령을 다시 실행하면 나머지만 넣습니다.
 
 ---
 
