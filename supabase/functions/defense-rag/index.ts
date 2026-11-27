@@ -1,5 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { requireUser } from '../_shared/auth.ts';
+import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
@@ -58,10 +57,7 @@ async function embedQuery(text: string): Promise<number[]> {
 
 // ── 1단계 (Retrieve): 법령 문서 검색 ──────────────────────────────
 async function retrieveDocs(query: string): Promise<{ chunks: string[]; context: string }> {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+  const supabase = adminClient();
   const embedding = await embedQuery(query);
   const { data, error } = await supabase.rpc('search_legal_docs', {
     query_embedding: embedding,

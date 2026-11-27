@@ -1,5 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { requireUser } from '../_shared/auth.ts';
+import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
@@ -34,11 +33,7 @@ async function fetchMafraOutbreaks(): Promise<string | null> {
 
 // ── 1단계: 재귀 쿼리로 서브그래프 추출 ─────────────────────────
 async function fetchSubgraph(): Promise<string> {
-  // 클라이언트를 호출 시점에 생성 (환경변수 확실히 주입된 후)
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+  const supabase = adminClient();
 
   const { data: edges, error } = await supabase.rpc('get_subgraph', { max_depth: 3 });
 

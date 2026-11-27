@@ -1,4 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { adminClient, getUserId, timingSafeEqual } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
@@ -7,28 +7,10 @@ const GEMINI_URL = `https://generativelanguage.googleapis.com/v1/models/gemini-2
 // ── 호출자 확인 ──────────────────────────────────────────────
 // 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
 // 스케줄 모드: x-cron-secret 헤더가 CRON_SECRET 시크릿과 일치 (시크릿이 없으면 항상 거절)
-function timingSafeEqual(a: string, b: string): boolean {
-  const ea = new TextEncoder().encode(a);
-  const eb = new TextEncoder().encode(b);
-  let diff = ea.length ^ eb.length;
-  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
-  return diff === 0;
-}
-
 function isCronCaller(req: Request): boolean {
   const secret = Deno.env.get('CRON_SECRET');
   const given = req.headers.get('x-cron-secret') ?? '';
   return !!secret && !!given && timingSafeEqual(given, secret);
-}
-
-type AuthCapable = { auth: { getUser(token: string): Promise<{ data: { user: { id: string } | null }; error: unknown }> } };
-
-async function getAuthUserId(supabase: AuthCapable, req: Request): Promise<string | null> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
-  if (!token || token === Deno.env.get('SUPABASE_ANON_KEY')) return null;
-  const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data?.user) return null;
-  return data.user.id;
 }
 
 const DIGIT_TO_TYPE: Record<string, string> = {
@@ -118,10 +100,7 @@ async function fetchSnapshotUrl(camera: Record<string, any>): Promise<string | n
 
 // ── 메인 핸들러 ──────────────────────────────────────────────
 Deno.serve(async (req) => {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-  );
+  const supabase = adminClient();
 
   let body: Record<string, any> = {};
   try { body = await req.json(); } catch { /* GET 요청도 허용 */ }
@@ -137,7 +116,7 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'snapshot_url은 http(s) 주소여야 합니다.' }, { status: 400 });
     }
 
-    const userId = await getAuthUserId(supabase, req);
+    const userId = await getUserId(req);
     if (!userId) return Response.json({ error: '로그인이 필요합니다.' }, { status: 401 });
 
     const { data: camera } = await supabase

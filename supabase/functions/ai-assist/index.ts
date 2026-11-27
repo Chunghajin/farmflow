@@ -1,9 +1,9 @@
 // ai-assist: 클라이언트가 Gemini 키 없이 쓰는 AI 보조 기능
-// - 로그인 사용자 JWT가 확인될 때만 Gemini를 호출한다 (anon 키·비로그인은 401)
+// - 로그인 사용자 JWT가 확인될 때만 Gemini를 호출한다 (publishable·anon 키만 보내거나 비로그인이면 401)
 // - 작업 종류(task)와 프롬프트는 서버에 고정한다. 임의 프롬프트를 넘기는 범용 프록시로 쓰이지 않게 하기 위함
 //   form-fill  : 방역 사진 → 방역일지 자동 채우기 값
 //   transcribe : 음성(base64) → 한국어 받아쓰기
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { getUserId } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
@@ -12,8 +12,6 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
-
-const supabaseAdmin = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -33,15 +31,11 @@ class HttpError extends Error {
 }
 
 // ── 요청자 확인 ─────────────────────────────────────────────────
+// API 키(publishable·secret)만 보내거나 토큰 검증에 실패하면 401
 async function requireUserId(req: Request): Promise<string> {
-  const header = req.headers.get('authorization') ?? '';
-  const token = header.replace(/^Bearer\s+/i, '').trim();
-  if (!token || token === Deno.env.get('SUPABASE_ANON_KEY')) {
-    throw new HttpError(401, '로그인이 필요합니다.');
-  }
-  const { data, error } = await supabaseAdmin.auth.getUser(token);
-  if (error || !data?.user) throw new HttpError(401, '로그인이 필요합니다.');
-  return data.user.id;
+  const userId = await getUserId(req);
+  if (!userId) throw new HttpError(401, '로그인이 필요합니다.');
+  return userId;
 }
 
 // ── 유틸 ────────────────────────────────────────────────────────
