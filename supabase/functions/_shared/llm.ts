@@ -1,20 +1,27 @@
 // Edge Function 공용: 생성 모델 호출 (교내 LLM + Gemini, Deno 전용)
 //
 // 공급자 순서(체인)는 시크릿으로 정한다. 앞에서부터 부르고, 실패하면 다음 공급자로 넘어간다.
-//   LLM_TEXT_CHAIN   : 텍스트 (Q&A 4종, 공지 요약)        기본 ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite
-//   LLM_VISION_CHAIN : 이미지 (사진 방역일지, CCTV 분석)   기본 ysai:gemma4-31b,gemini:gemini-3.6-flash
-//   LLM_AUDIO_CHAIN  : 음성 (받아쓰기, Gemini만 지원)     기본 gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite
+//   LLM_TEXT_CHAIN   : 텍스트 (Q&A 4종, 공지 요약)        기본 ysai:solar-open2,gemini:gemini-3.5-flash-lite,gemini:gemma-4-31b-it
+//   LLM_VISION_CHAIN : 이미지 (사진 방역일지, CCTV 분석)   기본 ysai:gemma4-31b,gemini:gemma-4-31b-it,gemini:gemini-3.5-flash-lite
+//   LLM_AUDIO_CHAIN  : 음성 (받아쓰기, Gemini만 지원)     기본 gemini:gemini-3.5-flash-lite
+//   gemini-3.6/3.8-flash는 무료 등급 한도가 작아 자동 체인에서 뺐다(2026-11-28). 시크릿으로 넣을 수는 있다.
+//   Gemini API의 gemma-4-31b-it는 음성 입력을 받지 않는다(400 "Audio input modality is not enabled").
 //   형식: "공급자:모델"을 쉼표로. 공급자를 빼면 gemini-로 시작하는 모델은 gemini, 그 밖은 ysai로 본다.
 //   키(YSAI_API_KEY, GEMINI_KEY)가 없는 공급자는 건너뛴다.
 // 대체 조건: 429(한도), 500·502·503·504(서버 오류·과부하), 시간 초과, 연결 오류.
 //   400·401·403·404 같은 요청·인증 문제는 다음 공급자에서도 대개 같으므로 대체하지 않고 바로 실패한다.
-// 시간 제한: 한 번 호출에 LLM_TIMEOUT_MS(기본 20초). 체인 3개면 최악의 경우 약 60초(함수 한도 150초 안).
+// 시간 제한: 한 번 호출에 LLM_TIMEOUT_MS(기본 20초).
+//   예외: Gemini API의 gemma-* 는 LLM_TIMEOUT_MS_GEMMA(기본 45초). 2026-11-28 측정에서 성공한 호출이 22.9~27.4초 걸려
+//   20초로는 항상 시간 초과였다. 텍스트 체인 최악의 경우 20+20+45 = 약 85초(함수 한도 150초 안).
 //
 // 공급자별 설정
 //   ysai   : 교내 LLM(Yonsei LLM, OpenAI 호환). YSAI_BASE_URL(기본 https://ysai.yonsei.ac.kr/api/v1), Bearer YSAI_API_KEY.
 //            solar 계열은 reasoning_effort(YSAI_REASONING_EFFORT, 기본 none)를 보낸다. gemma에는 보내지 않는다.
 //   gemini : generateContent v1beta, 키는 x-goog-api-key 헤더.
-//            thinking은 모델별 최저 단계(2.5는 budget 0, 3.6-flash는 minimal, 그 밖은 low). GEMINI_THINKING_LEVEL로 덮어쓴다.
+//            thinking은 모델별 최저 단계. 2.5는 budget 0, 3.5-flash-lite·3.6-flash·gemma는 minimal, 그 밖은 low.
+//            GEMINI_THINKING_LEVEL로 덮어쓴다(gemma는 덮어쓰지 않는다: low와 budget은 400 "not supported").
+//            gemma에 thinking 설정을 빼면 생각에 출력 토큰을 다 써서 빈 답이 나왔다(197토큰, 2026-11-28).
+//            system instruction은 쓰지 않는다(모든 내용을 사용자 메시지 하나로 보낸다). gemma 지원 여부와 상관없다.
 // 임베딩(gemini-embedding-001)은 여기서 다루지 않는다.
 //
 // 이력: 2026-11-27 새 Gemini 키는 gemini-2.5-flash 접근 불가(신규 사용자 제한) → 3.x로 교체.
@@ -26,12 +33,13 @@ export type Provider = 'ysai' | 'gemini';
 export type ChainEntry = { provider: Provider; model: string };
 
 const DEFAULT_CHAINS: Record<LlmKind, string> = {
-  text: 'ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite',
-  vision: 'ysai:gemma4-31b,gemini:gemini-3.6-flash',
-  audio: 'gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite',
+  text: 'ysai:solar-open2,gemini:gemini-3.5-flash-lite,gemini:gemma-4-31b-it',
+  vision: 'ysai:gemma4-31b,gemini:gemma-4-31b-it,gemini:gemini-3.5-flash-lite',
+  audio: 'gemini:gemini-3.5-flash-lite',
 };
 const CHAIN_ENV: Record<LlmKind, string> = { text: 'LLM_TEXT_CHAIN', vision: 'LLM_VISION_CHAIN', audio: 'LLM_AUDIO_CHAIN' };
 const DEFAULT_TIMEOUT_MS = 20_000;
+const DEFAULT_GEMMA_TIMEOUT_MS = 45_000;
 const DEFAULT_YSAI_BASE = 'https://ysai.yonsei.ac.kr/api/v1';
 // 생각(추론) 토큰도 출력 한도 안에서 쓰이므로, 생각이 켜진 호출은 답 길이 제한에 이만큼 여유를 더한다
 const THINKING_HEADROOM_TOKENS = 1024;
@@ -57,16 +65,20 @@ export function llmChain(kind: LlmKind): ChainEntry[] {
   return kind === 'audio' ? parsed.filter((e) => e.provider === 'gemini') : parsed;
 }
 
-function timeoutMs(): number {
-  const n = Number(env('LLM_TIMEOUT_MS'));
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_MS;
+const isGeminiGemma = (e: ChainEntry) => e.provider === 'gemini' && /^gemma-/.test(e.model);
+
+export function timeoutMsFor(entry: ChainEntry): number {
+  const name = isGeminiGemma(entry) ? 'LLM_TIMEOUT_MS_GEMMA' : 'LLM_TIMEOUT_MS';
+  const n = Number(env(name));
+  return Number.isFinite(n) && n > 0 ? n : (isGeminiGemma(entry) ? DEFAULT_GEMMA_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
 }
 
 export function geminiThinkingConfig(model: string): Record<string, unknown> | null {
   const level = env('GEMINI_THINKING_LEVEL').toLowerCase();
   if (level === 'default') return null;
+  if (/^gemma-/.test(model)) return { thinkingLevel: 'minimal' };
   if (/^gemini-2\.5-/.test(model)) return { thinkingBudget: 0 };
-  return { thinkingLevel: level || (/^gemini-3\.6-flash/.test(model) ? 'minimal' : 'low') };
+  return { thinkingLevel: level || (/^gemini-3\.(5-flash-lite|6-flash)/.test(model) ? 'minimal' : 'low') };
 }
 
 function ysaiReasoningEffort(model: string): string | null {
@@ -179,7 +191,7 @@ async function attemptOnce(label: string, kind: LlmKind, entry: ChainEntry, inde
     return { ok: false, status: 'no_key', retryAfterSec: null };
   }
   try {
-    const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(timeoutMs()) });
+    const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(timeoutMsFor(entry)) });
     if (!res.ok) {
       log(res.status);
       const ra = Number(res.headers.get('retry-after'));
@@ -195,7 +207,7 @@ async function attemptOnce(label: string, kind: LlmKind, entry: ChainEntry, inde
     const name = (e as Error)?.name;
     const timedOut = name === 'TimeoutError' || name === 'AbortError';
     log(timedOut ? 'timeout' : 'network');
-    console.error(`[${label}] ${entry.provider}:${entry.model} ${timedOut ? `시간 초과(${timeoutMs()}ms)` : `연결 오류: ${(e as Error)?.message ?? ''}`}`);
+    console.error(`[${label}] ${entry.provider}:${entry.model} ${timedOut ? `시간 초과(${timeoutMsFor(entry)}ms)` : `연결 오류: ${(e as Error)?.message ?? ''}`}`);
     return { ok: false, status: timedOut ? 'timeout' : 'network', retryAfterSec: null };
   }
 }

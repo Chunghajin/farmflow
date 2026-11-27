@@ -83,13 +83,14 @@ def save_notice(sb: Client, tag: str, title: str, body: str, source_url: str) ->
 # ── Gemini 요약 ───────────────────────────────────────────────────
 
 # 공급자 순서·대체·시간 제한은 Edge Function(_shared/llm.ts)과 같다.
-#   LLM_TEXT_CHAIN : "공급자:모델" 쉼표 목록. 기본 ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite
+#   LLM_TEXT_CHAIN : "공급자:모델" 쉼표 목록. 기본 ysai:solar-open2,gemini:gemini-3.5-flash-lite,gemini:gemma-4-31b-it
 #                    공급자를 빼면 gemini-로 시작하는 모델은 gemini, 그 밖은 ysai. 키가 없는 공급자는 건너뛴다.
 #   대체 조건      : 429, 500, 502, 503, 504, 시간 초과, 연결 오류
-#   LLM_TIMEOUT_MS : 한 번 호출의 시간 제한 (기본 20초)
+#   LLM_TIMEOUT_MS : 한 번 호출의 시간 제한 (기본 20초). Gemini API의 gemma-*는 LLM_TIMEOUT_MS_GEMMA(기본 45초, 응답이 23~27초 걸림)
 #   ysai           : 교내 LLM(OpenAI 호환). YSAI_API_KEY, YSAI_BASE_URL. solar는 reasoning_effort(YSAI_REASONING_EFFORT, 기본 none)
-#   gemini         : thinking은 모델별 최저 단계(2.5는 budget 0, 3.6-flash는 minimal, 그 밖은 low). GEMINI_THINKING_LEVEL로 덮어쓴다.
-DEFAULT_TEXT_CHAIN = "ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite"
+#   gemini         : thinking은 모델별 최저 단계(2.5는 budget 0, 3.5-flash-lite·3.6-flash·gemma는 minimal, 그 밖은 low).
+#                    GEMINI_THINKING_LEVEL로 덮어쓴다(gemma는 minimal 고정: low·budget은 400).
+DEFAULT_TEXT_CHAIN = "ysai:solar-open2,gemini:gemini-3.5-flash-lite,gemini:gemma-4-31b-it"
 DEFAULT_YSAI_BASE = "https://ysai.yonsei.ac.kr/api/v1"
 THINKING_HEADROOM_TOKENS = 1024   # 생각 토큰도 출력 한도 안에서 쓰이므로 여유를 둔다
 RETRYABLE = {429, 500, 502, 503, 504, "timeout", "network"}
@@ -111,19 +112,28 @@ def parse_chain(raw: str) -> list:
 
 
 TEXT_CHAIN = parse_chain(_env("LLM_TEXT_CHAIN") or DEFAULT_TEXT_CHAIN)
-try:
-    LLM_TIMEOUT_SEC = max(float(_env("LLM_TIMEOUT_MS") or 20000), 1) / 1000
-except ValueError:
-    LLM_TIMEOUT_SEC = 20.0
+def _timeout_sec(name: str, default_ms: float) -> float:
+    try:
+        return max(float(_env(name) or default_ms), 1) / 1000
+    except ValueError:
+        return default_ms / 1000
+
+
+LLM_TIMEOUT_SEC = _timeout_sec("LLM_TIMEOUT_MS", 20000)
+GEMMA_TIMEOUT_SEC = _timeout_sec("LLM_TIMEOUT_MS_GEMMA", 45000)
 
 
 def thinking_config(model: str) -> Optional[dict]:
     level = _env("GEMINI_THINKING_LEVEL").lower()
     if level == "default":
         return None
+    if model.startswith("gemma-"):
+        return {"thinkingLevel": "minimal"}
     if model.startswith("gemini-2.5-"):
         return {"thinkingBudget": 0}
-    return {"thinkingLevel": level or ("minimal" if model.startswith("gemini-3.6-flash") else "low")}
+    # 모델마다 가장 낮은 단계: 3.5-flash-lite·3.6-flash는 minimal, 그 밖(3.8 등)은 low(3.8은 minimal 미지원)
+    low_min = model.startswith("gemini-3.5-flash-lite") or model.startswith("gemini-3.6-flash")
+    return {"thinkingLevel": level or ("minimal" if low_min else "low")}
 
 
 def _llm_once(provider: str, model: str, prompt: str, max_tokens: int):
@@ -154,7 +164,8 @@ def _llm_once(provider: str, model: str, prompt: str, max_tokens: int):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         headers = {"x-goog-api-key": key}
     try:
-        r = requests.post(url, json=body, headers=headers, timeout=LLM_TIMEOUT_SEC)
+        timeout = GEMMA_TIMEOUT_SEC if provider == "gemini" and model.startswith("gemma-") else LLM_TIMEOUT_SEC
+        r = requests.post(url, json=body, headers=headers, timeout=timeout)
     except requests.Timeout:
         return None, "timeout"
     except requests.RequestException:
