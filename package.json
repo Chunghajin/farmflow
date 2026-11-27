@@ -43,7 +43,8 @@
     "babel-preset-expo": "^56.0.15",
     "puppeteer": "^25.1.0",
     "sharp": "^0.35.1",
-    "typescript": "~5.9.2"
+    "typescript": "~5.9.2",
+    "unpdf": "^2.2.3"
   },
   "private": true
 }
