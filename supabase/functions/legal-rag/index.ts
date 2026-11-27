@@ -1,8 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { assertGeminiOk, geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // 요청 body.category로 프롬프트를 고른다. 없거나 모르는 값이면 legal(기존 동작)
 //   legal      : 법령·보상금 안내 (기존 프롬프트 그대로)
@@ -108,22 +107,7 @@ ${hasContext ? `\n=== 법령·지침 자료 ===\n${context}\n================\n`
 - 별표(*), 샵(#), 대시(-) 등 마크다운 기호 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 600, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-
-  await assertGeminiOk(res);
-  const json = await res.json();
-  const parts = json.candidates?.[0]?.content?.parts ?? [];
-  const raw = parts.filter((p: any) => typeof p.text === 'string').map((p: any) => p.text).join('').trim();
+  const raw = await geminiGenerate('legal-rag:multimodal', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
   const text = raw
     .replace(/\*\*/g, '').replace(/##/g, '')
     .replace(/^(어르신[,!\s]*|농장주님[,!\s]*|안녕하세요[,!\s]*)+/g, '')
@@ -155,22 +139,7 @@ ${hasContext ? `아래 법령 자료와 최신 검색 결과를 참고하여 답
 
 
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 500, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-
-  await assertGeminiOk(res);
-  const json = await res.json();
-  const parts = json.candidates?.[0]?.content?.parts ?? [];
-  const raw = parts.filter((p: any) => typeof p.text === 'string').map((p: any) => p.text).join('').trim();
+  const raw = await geminiGenerate('legal-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature: 0.1 });
   const text = raw
     .replace(/\*\*/g, '').replace(/##/g, '')
     .replace(/^(어르신[,!\s]*|농장주님[,!\s]*|안녕하세요[,!\s]*)+/g, '')

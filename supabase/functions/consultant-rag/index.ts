@@ -1,12 +1,11 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { assertGeminiOk, geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // 날짜·기간은 한국 시간 기준 (Edge Function 런타임은 UTC → _shared의 KST_OFFSET_MIN 사용)
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -226,20 +225,7 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
 async function callGeminiText(prompt: string, temperature: number): Promise<string> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature, maxOutputTokens: 500, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  await assertGeminiOk(res);
-  const json = await res.json();
-  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+  return await geminiGenerate('consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
 }
 
 // 평가용 기준선: 자료·규칙 없이 질문만 보낸다 (후처리도 하지 않음)

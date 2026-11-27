@@ -1,8 +1,5 @@
 import { adminClient, getUserId, timingSafeEqual } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
-
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`;
+import { geminiGenerate, isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
 
 // ── 호출자 확인 ──────────────────────────────────────────────
 // 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
@@ -34,15 +31,11 @@ async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: 
 async function classifyImage(imageUrl: string): Promise<string | null> {
   const { data, mimeType } = await urlToBase64(imageUrl);
 
-  const res = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        parts: [
-          { inlineData: { mimeType, data } },
-          {
-            text: `What is the MAIN activity visible in this farm surveillance photo?
+  const raw = await geminiGenerate('analyze-snapshot', {
+    parts: [
+      { inlineData: { mimeType, data } },
+      {
+        text: `What is the MAIN activity visible in this farm surveillance photo?
 Reply with ONLY a single digit. Do not explain.
 
 0 = Nothing relevant — empty area, normal walking, no clear activity
@@ -53,17 +46,12 @@ Reply with ONLY a single digit. Do not explain.
 5 = Dead or visibly sick animal, or emergency situation
 
 Answer with a single digit (0/1/2/3/4/5):`,
-          },
-        ],
-      }],
-      generationConfig: { maxOutputTokens: 5, temperature: 0 },
-    }),
+      },
+    ],
+    maxOutputTokens: 5,
+    temperature: 0,
   });
-
-  if (res.status === 429) await assertGeminiOk(res);   // → GeminiRateLimitError
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status} ${await res.text()}`);
-  const json = await res.json();
-  const text: string = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '0';
+  const text = raw || '0';
   const digit = text.match(/[0-5]/)?.[0] ?? '0';
 
   console.log(`[classify] digit=${digit} raw="${text}"`);

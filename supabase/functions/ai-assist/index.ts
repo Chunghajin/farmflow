@@ -4,10 +4,8 @@
 //   form-fill  : 방역 사진 → 방역일지 자동 채우기 값
 //   transcribe : 음성(base64) → 한국어 받아쓰기
 import { getUserId } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -49,21 +47,12 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 async function callGemini(parts: unknown[], maxOutputTokens: number): Promise<string> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { maxOutputTokens, temperature: 0 },
-      }),
-    },
-  );
-  if (res.status === 429) await assertGeminiOk(res);   // → GeminiRateLimitError → 429 응답
-  if (!res.ok) throw new HttpError(502, `Gemini 오류: ${res.status}`);
-  const j = await res.json();
-  return j.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+  try {
+    return await geminiGenerate('ai-assist', { parts, maxOutputTokens, temperature: 0 });
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;   // → 429 응답
+    throw new HttpError(502, e instanceof Error ? e.message : 'Gemini 오류');
+  }
 }
 
 // ── task: form-fill ─────────────────────────────────────────────

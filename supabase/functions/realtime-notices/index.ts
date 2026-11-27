@@ -1,9 +1,9 @@
 import { requireUser } from '../_shared/auth.ts';
+import { geminiGenerate, isRateLimitError } from '../_shared/gemini.ts';
 
 const MAFRA_KEY  = Deno.env.get('MAFRA_API_KEY');
 const LAW_OC     = Deno.env.get('LAW_OC');
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY');
-const MODEL      = 'gemini-2.5-flash';
 
 // 요약 중 Gemini 429가 있었는지(요청마다 초기화). 공지 목록은 그대로 주고 rateLimited로만 알린다
 let rateLimited = false;
@@ -11,24 +11,16 @@ let rateLimited = false;
 async function summarize(title: string, body: string): Promise<string> {
   if (!GEMINI_KEY || !body) return body.slice(0, 60) + '…';
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text:
-            `다음 방역 법령 안내 내용을 농장주가 읽기 쉽게 한 문장으로 요약하세요. 핵심 결론만, 쉬운 말로. **, ##, 인사말 절대 금지.\n\n제목: ${title}\n내용: ${body}`
-          }] }],
-          generationConfig: { temperature: 0, maxOutputTokens: 80, thinkingConfig: { thinkingBudget: 0 } },
-        }),
-      }
-    );
-    if (res.status === 429) rateLimited = true;
-    if (!res.ok) return body.slice(0, 80) + '…';
-    const json = await res.json();
-    return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? body.slice(0, 80) + '…';
-  } catch {
+    const text = await geminiGenerate('realtime-notices', {
+      parts: [{ text:
+        `다음 방역 법령 안내 내용을 농장주가 읽기 쉽게 한 문장으로 요약하세요. 핵심 결론만, 쉬운 말로. **, ##, 인사말 절대 금지.\n\n제목: ${title}\n내용: ${body}`,
+      }],
+      maxOutputTokens: 80,
+      temperature: 0,
+    });
+    return text || body.slice(0, 80) + '…';
+  } catch (e) {
+    if (isRateLimitError(e)) rateLimited = true;
     return body.slice(0, 80) + '…';
   }
 }

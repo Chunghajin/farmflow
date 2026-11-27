@@ -1,8 +1,5 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+import { geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function fetchMafraOutbreaks(): Promise<string | null> {
@@ -92,24 +89,7 @@ ${subgraph}
 - **, ## 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const bodyPayload: Record<string, unknown> = {
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.1, maxOutputTokens: 400, thinkingConfig: { thinkingBudget: 0 } },
-  };
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(bodyPayload),
-    }
-  );
-
-  await assertGeminiOk(res);
-  const json = await res.json();
-  const parts = json.candidates?.[0]?.content?.parts ?? [];
-  const text = parts.filter((p: any) => typeof p.text === 'string').map((p: any) => p.text).join('').trim();
+  const text = await geminiGenerate('graph-rag', { parts: [{ text: prompt }], maxOutputTokens: 400, temperature: 0.1 });
   return text || '분석 결과를 가져올 수 없습니다.';
 }
 

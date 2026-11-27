@@ -1,8 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { assertGeminiOk, geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // ── 농림축산식품부 법령해석 API ─────────────────────────────────────
 async function fetchLawInterpretation(question: string): Promise<string | null> {
@@ -85,21 +84,13 @@ ${context}
 
 correct, ambiguous, incorrect 중 하나만 출력하세요.`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 20, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (res.status === 429) await assertGeminiOk(res);   // 한도 초과는 중단, 그 밖의 실패는 ambiguous로
-  if (!res.ok) return 'ambiguous';
-  const json = await res.json();
-  const raw = (json.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim().toLowerCase();
+  let raw: string;
+  try {
+    raw = (await geminiGenerate('defense-rag:grade', { parts: [{ text: prompt }], maxOutputTokens: 20, temperature: 0 })).toLowerCase();
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 ambiguous로
+    return 'ambiguous';
+  }
   if (raw.startsWith('incorrect')) return 'incorrect';
   if (raw.startsWith('correct')) return 'correct';
   return 'ambiguous';
@@ -114,21 +105,13 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 
 재작성된 질문만 출력하세요:`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 100, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (res.status === 429) await assertGeminiOk(res);   // 한도 초과는 중단, 그 밖의 실패는 원래 질문으로
-  if (!res.ok) return originalQuery;
-  const json = await res.json();
-  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? originalQuery;
+  try {
+    const text = await geminiGenerate('defense-rag:rewrite', { parts: [{ text: prompt }], maxOutputTokens: 100, temperature: 0.1 });
+    return text || originalQuery;
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 원래 질문으로
+    return originalQuery;
+  }
 }
 
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
@@ -166,20 +149,8 @@ ${gradeNote}${contextBlock}
 "축사 소독을 안 하면 최대 200만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
 
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 600, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  await assertGeminiOk(res);
-  const json = await res.json();
-  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '답변을 생성할 수 없습니다.';
+  const text = await geminiGenerate('defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  return text || '답변을 생성할 수 없습니다.';
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
