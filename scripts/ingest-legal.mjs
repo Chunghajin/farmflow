@@ -3,7 +3,7 @@
 //
 // 사용법
 //   SUPABASE_URL=https://<project-ref>.supabase.co \
-//   SUPABASE_SERVICE_KEY=<service_role 키> \
+//   SUPABASE_SERVICE_KEY=<secret 키(sb_secret_...) 또는 legacy service_role 키> \
 //   GEMINI_KEY=<Gemini API 키> \
 //   node scripts/ingest-legal.mjs [옵션] <파일> [<파일> ...]
 //
@@ -461,7 +461,7 @@ async function main() {
   if (!opts.dryRun) {
     if (!SUPABASE_URL) fail('SUPABASE_URL 환경변수가 없습니다. (예: https://abcd1234.supabase.co)');
     if (!/^https:\/\/.+/.test(SUPABASE_URL)) fail('SUPABASE_URL은 https://로 시작해야 합니다.');
-    if (!SERVICE_KEY) fail('SUPABASE_SERVICE_KEY 환경변수가 없습니다. (대시보드 Project Settings > API의 service_role 키)');
+    if (!SERVICE_KEY) fail('SUPABASE_SERVICE_KEY 환경변수가 없습니다. (대시보드 Project Settings > API Keys의 secret 키 sb_secret_...)');
     if (!GEMINI_KEY) fail('GEMINI_KEY 환경변수가 없습니다.');
   }
   let cfg = null;

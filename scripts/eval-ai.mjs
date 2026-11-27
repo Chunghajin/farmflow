@@ -7,7 +7,7 @@
 //   farmflow : FarmFlow 파이프라인(기록·지침 검색 + 답변 규칙) (eval.useContext = true)
 //
 // 사용법 (consultant-rag는 로그인 사용자만 호출할 수 있으므로 데모 계정 로그인이 필요)
-//   SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호> \
+//   SUPABASE_URL=... SUPABASE_ANON_KEY=<publishable 키 sb_publishable_...> EVAL_KEY=... EVAL_ID=<데모 아이디> EVAL_PASSWORD=<비밀번호> \
 //     node scripts/eval-ai.mjs
 //
 // 결과 파일 3개 (scripts/eval-results/)

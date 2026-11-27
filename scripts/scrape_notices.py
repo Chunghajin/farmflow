@@ -21,7 +21,7 @@ from supabase import create_client, Client
 
 # ── 환경 변수 ─────────────────────────────────────────────────────
 SUPABASE_URL   = os.environ["SUPABASE_URL"]
-SUPABASE_KEY   = os.environ["SUPABASE_SERVICE_KEY"]   # service_role
+SUPABASE_KEY   = os.environ["SUPABASE_SERVICE_KEY"]   # secret 키(sb_secret_...) 또는 legacy service_role
 GEMINI_KEY     = os.environ["GEMINI_KEY"]
 
 HEADERS = {
