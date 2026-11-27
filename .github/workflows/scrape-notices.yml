@@ -29,8 +29,9 @@ jobs:
           SUPABASE_URL:       ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           GEMINI_KEY:         ${{ secrets.GEMINI_KEY }}
-          # 선택: 비어 있으면 스크립트 기본값(gemini-3.6-flash → 대체 gemini-3.8-flash, thinking low, 20초)
-          GEMINI_MODEL:       ${{ secrets.GEMINI_MODEL }}
-          GEMINI_FALLBACK_MODEL: ${{ secrets.GEMINI_FALLBACK_MODEL }}
+          # 교내 LLM 키(사용자가 GitHub에 직접 넣음). 없으면 Gemini부터 쓴다
+          YSAI_API_KEY:       ${{ secrets.YSAI_API_KEY }}
+          # 선택: 비어 있으면 스크립트 기본값(ysai:solar-open2 → gemini-3.6-flash → gemini-3.5-flash-lite, 20초)
+          LLM_TEXT_CHAIN:     ${{ secrets.LLM_TEXT_CHAIN }}
           GEMINI_THINKING_LEVEL: ${{ secrets.GEMINI_THINKING_LEVEL }}
         run: python scripts/scrape_notices.py

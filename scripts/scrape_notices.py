@@ -82,29 +82,39 @@ def save_notice(sb: Client, tag: str, title: str, body: str, source_url: str) ->
 
 # ── Gemini 요약 ───────────────────────────────────────────────────
 
-# 모델·대체·thinking 규칙은 Edge Function(_shared/gemini.ts)과 같다.
-#   GEMINI_MODEL          : 기본 모델 (없으면 gemini-3.6-flash)
-#   GEMINI_FALLBACK_MODEL : 기본 모델이 503·429·시간 초과면 한 번 더 시도 (없으면 gemini-3.8-flash, 'none'이면 안 함)
-#   GEMINI_TIMEOUT_MS     : 한 번 호출의 시간 제한 (기본 20초, 대체도 같은 제한)
-#   GEMINI_THINKING_LEVEL : gemini-2.5-* 는 thinkingBudget 0, 그 밖은 thinkingLevel(비우면 3.6은 minimal·그 밖은 low, 'default'면 보내지 않음)
-# 2026-11-27: 새 Gemini 키는 gemini-2.5-flash에 접근하지 못했고(신규 사용자 제한), 3.8-flash는 과부하(503)가 계속됐다.
-DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
-DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
-THINKING_HEADROOM_TOKENS = 1024   # thinking 토큰도 maxOutputTokens 안에서 쓰이므로 여유를 둔다
+# 공급자 순서·대체·시간 제한은 Edge Function(_shared/llm.ts)과 같다.
+#   LLM_TEXT_CHAIN : "공급자:모델" 쉼표 목록. 기본 ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite
+#                    공급자를 빼면 gemini-로 시작하는 모델은 gemini, 그 밖은 ysai. 키가 없는 공급자는 건너뛴다.
+#   대체 조건      : 429, 500, 502, 503, 504, 시간 초과, 연결 오류
+#   LLM_TIMEOUT_MS : 한 번 호출의 시간 제한 (기본 20초)
+#   ysai           : 교내 LLM(OpenAI 호환). YSAI_API_KEY, YSAI_BASE_URL. solar는 reasoning_effort(YSAI_REASONING_EFFORT, 기본 none)
+#   gemini         : thinking은 모델별 최저 단계(2.5는 budget 0, 3.6-flash는 minimal, 그 밖은 low). GEMINI_THINKING_LEVEL로 덮어쓴다.
+DEFAULT_TEXT_CHAIN = "ysai:solar-open2,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite"
+DEFAULT_YSAI_BASE = "https://ysai.yonsei.ac.kr/api/v1"
+THINKING_HEADROOM_TOKENS = 1024   # 생각 토큰도 출력 한도 안에서 쓰이므로 여유를 둔다
+RETRYABLE = {429, 500, 502, 503, 504, "timeout", "network"}
 
 
 def _env(name: str) -> str:
     return (os.environ.get(name) or "").strip()
 
 
-GEMINI_MODEL = _env("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
-_fb = _env("GEMINI_FALLBACK_MODEL") or DEFAULT_GEMINI_FALLBACK_MODEL
-GEMINI_FALLBACK_MODEL = None if _fb.lower() == "none" or _fb == GEMINI_MODEL else _fb
+def parse_chain(raw: str) -> list:
+    out = []
+    for s in [x.strip() for x in raw.split(",") if x.strip()]:
+        p, sep, m = s.partition(":")
+        if sep and p.lower() in ("ysai", "gemini") and m.strip():
+            out.append((p.lower(), m.strip()))
+        else:
+            out.append(("gemini" if s.startswith("gemini-") else "ysai", s))
+    return out
+
+
+TEXT_CHAIN = parse_chain(_env("LLM_TEXT_CHAIN") or DEFAULT_TEXT_CHAIN)
 try:
-    GEMINI_TIMEOUT_SEC = max(float(_env("GEMINI_TIMEOUT_MS") or 20000), 1) / 1000
+    LLM_TIMEOUT_SEC = max(float(_env("LLM_TIMEOUT_MS") or 20000), 1) / 1000
 except ValueError:
-    GEMINI_TIMEOUT_SEC = 20.0
-RETRYABLE = {503, 429, "timeout"}
+    LLM_TIMEOUT_SEC = 20.0
 
 
 def thinking_config(model: str) -> Optional[dict]:
@@ -113,55 +123,77 @@ def thinking_config(model: str) -> Optional[dict]:
         return None
     if model.startswith("gemini-2.5-"):
         return {"thinkingBudget": 0}
-    # 모델마다 가장 낮은 단계: 3.6-flash는 minimal, 그 밖(3.8 등)은 low(3.8은 minimal 미지원)
     return {"thinkingLevel": level or ("minimal" if model.startswith("gemini-3.6-flash") else "low")}
 
 
-def _gemini_once(model: str, prompt: str, max_tokens: int):
-    """한 번 호출. (텍스트, None) 또는 (None, 상태코드|'timeout'|'error')."""
-    thinking = thinking_config(model)
-    thinking_on = not (thinking and thinking.get("thinkingBudget") == 0)
-    gen_config = {"temperature": 0, "maxOutputTokens": max_tokens + (THINKING_HEADROOM_TOKENS if thinking_on else 0)}
-    if thinking:
-        gen_config["thinkingConfig"] = thinking
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+def _llm_once(provider: str, model: str, prompt: str, max_tokens: int):
+    """한 번 호출. (텍스트, None) 또는 (None, 상태코드|'timeout'|'network'|'no_key')."""
+    if provider == "ysai":
+        key = _env("YSAI_API_KEY")
+        if not key:
+            return None, "no_key"
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0}
+        if model.lower().startswith("solar"):
+            effort = _env("YSAI_REASONING_EFFORT").lower() or "none"
+            if effort != "default":
+                body["reasoning_effort"] = effort
+                if effort != "none":
+                    body["max_tokens"] += THINKING_HEADROOM_TOKENS
+        url = (_env("YSAI_BASE_URL") or DEFAULT_YSAI_BASE).rstrip("/") + "/chat/completions"
+        headers = {"authorization": f"Bearer {key}"}
+    else:
+        key = GEMINI_KEY
+        if not key:
+            return None, "no_key"
+        thinking = thinking_config(model)
+        thinking_on = not (thinking and thinking.get("thinkingBudget") == 0)
+        gen_config = {"temperature": 0, "maxOutputTokens": max_tokens + (THINKING_HEADROOM_TOKENS if thinking_on else 0)}
+        if thinking:
+            gen_config["thinkingConfig"] = thinking
+        body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_config}
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        headers = {"x-goog-api-key": key}
     try:
-        r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_config},
-                          headers={"x-goog-api-key": GEMINI_KEY}, timeout=GEMINI_TIMEOUT_SEC)
+        r = requests.post(url, json=body, headers=headers, timeout=LLM_TIMEOUT_SEC)
     except requests.Timeout:
         return None, "timeout"
-    except requests.RequestException as e:
-        print(f"  ⚠️  Gemini 요청 실패({model}): {type(e).__name__}")
-        return None, "error"
+    except requests.RequestException:
+        return None, "network"
     if r.status_code != 200:
         return None, r.status_code
-    parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [])
-    return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip(), None
+    j = r.json()
+    if provider == "ysai":
+        text = str(((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+        text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.I)
+    else:
+        parts = (j.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    return text.strip(), None
 
 
-def gemini_text(prompt: str, max_tokens: int):
-    """기본 모델 → (503·429·시간 초과면) 대체 모델. (텍스트|None, 답한 모델|None)."""
-    text, err = _gemini_once(GEMINI_MODEL, prompt, max_tokens)
-    if err is None:
-        return text, GEMINI_MODEL
-    print(f"  ⚠️  Gemini {GEMINI_MODEL}: {err}")
-    if GEMINI_FALLBACK_MODEL and err in RETRYABLE:
-        text, err2 = _gemini_once(GEMINI_FALLBACK_MODEL, prompt, max_tokens)
-        if err2 is None:
-            print(f"  ↪️  대체 모델 {GEMINI_FALLBACK_MODEL}로 요약")
-            return text, GEMINI_FALLBACK_MODEL
-        print(f"  ⚠️  Gemini {GEMINI_FALLBACK_MODEL}: {err2}")
+def llm_text(prompt: str, max_tokens: int):
+    """체인 앞에서부터 호출. (텍스트|None, '공급자:모델'|None)."""
+    for i, (provider, model) in enumerate(TEXT_CHAIN):
+        text, err = _llm_once(provider, model, prompt, max_tokens)
+        if err is None:
+            if i > 0:
+                print(f"  ↪️  대체 모델 {provider}:{model}로 요약")
+            return text, f"{provider}:{model}"
+        if err != "no_key":
+            print(f"  ⚠️  {provider}:{model}: {err}")
+        if err != "no_key" and err not in RETRYABLE:
+            break
     return None, None
 
 
 def summarize(title: str, raw: str) -> str:
-    """Gemini로 축산 농가용 2줄 요약 생성."""
+    """교내 LLM(→ Gemini)으로 축산 농가용 2줄 요약 생성."""
     prompt = (
         "다음 공지사항을 축산 농가가 읽기 쉽게 2줄 이내로 요약하세요.\n"
         "핵심 행동 사항이 있으면 포함하세요. **, ##, 인사말 절대 금지.\n\n"
         f"제목: {title}\n내용: {raw[:800]}"
     )
-    text, _model = gemini_text(prompt, 150)
+    text, _model = llm_text(prompt, 150)
     if text:
         return text
     return raw[:200] if raw else title
