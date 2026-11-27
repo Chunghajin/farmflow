@@ -713,3 +713,92 @@ realtime-notices 로그인 필수 (11/27 추가 작업 4)
 - [ ] 첫 적재는 감액기준 txt(3청크)로 `batchEmbedContents`와 DB 저장 경로를 확인한 뒤 나머지를 넣는다
 - [ ] 적재 후 `select source, count(*) from legal_docs group by 1;`이 dry-run 청크 수와 같은지 확인
 - [ ] 같은 명령을 한 번 더 실행해 "새로 0개, 삭제 0개"가 나오는지(이어서 넣기 확인)
+
+### 추가 작업 9 (같은 날): 새 Supabase 프로젝트 구축 1·2단계 (link, migration)
+
+옛 프로젝트(정현욱 계정)가 삭제돼서 사용자 계정에 새 프로젝트를 만들고 SETUP.md 순서대로 진행했다. 이번 작업부터 실제 Supabase에 적용했다.
+
+#### 새 프로젝트
+- 조직 farmflow(Free), 프로젝트 farmflow, ref `sasndarabdxbclkoeoqy`, 서울(`ap-northeast-2`), Postgres 17.12
+- 처음 만든 프로젝트가 도쿄(`ap-northeast-1`)로 잡혀 있었다. `projects list`로 발견했다. 리전은 나중에 바꿀 수 없어서, 아무것도 적용하기 전에 지우고 서울로 다시 만들었다.
+- 대시보드 옵션: Data API, "Grant API access to new tables automatically", "Enable RLS on new tables automatically"를 켰다. Confirm email은 껐다.
+- brew로 설치한 `supabase`는 실행하면 `zsh: killed`로 죽는다. 그래서 `npx supabase@latest`(3.4.0)를 쓴다.
+
+#### 1단계: 로그인과 link
+- 로그인은 사용자가 직접 했다(`npx supabase@latest login`). 그 뒤 `link --project-ref`를 실행했다.
+- **DB 비밀번호가 필요 없었다.** CLI가 Management API로 임시 접속 역할을 만든다("Initialising login role").
+- `supabase/.temp/`는 git에 잡히지 않는다.
+
+#### 2단계: migration 적용
+| 순서 | 내용 | 결과 |
+|---|---|---|
+| 1 | `npm run test:db` (적용 전 로컬 점검) | 49/49 통과 |
+| 2 | 원격 사전 확인(읽기 전용) | `public`이 비어 있음. `ensure_rls` 이벤트 트리거(`rls_auto_enable`)가 있음. 기본 권한이 새 테이블에 anon/authenticated 전체 권한을 줌 |
+| 3 | `db push --remote` | 000~012의 13개를 에러 없이 적용 |
+| 4 | 적용 확인 쿼리 | 아래 |
+
+- `db push`에 `--remote`를 빼면 로컬 Docker DB(127.0.0.1:54322)에 붙으려다 실패한다. 원격에는 아무것도 적용되지 않았다.
+- `db query --read-only`는 `supabase_read_only_user`로 실행된다. 이 역할로는 `information_schema.role_table_grants`에 다른 역할의 권한이 보이지 않아서(0행), `pg_class.relacl`을 `aclexplode`로 직접 읽었다.
+- 확인 결과(012까지 적용한 상태)
+  - 테이블 11개, 모두 RLS 켜짐
+  - 정책은 의도대로다. 사용자 테이블 8개는 `auth.uid()` 본인 기준, `notices`는 로그인 사용자 읽기, `graph_*`·`legal_docs`는 정책 0개.
+  - `quarantine-images`: Public, 10MB, jpeg/png/webp. storage 정책 4개는 본인 폴더 기준.
+  - `search_legal_docs`, `get_subgraph`: service_role만 실행
+  - 가입 트리거 `on_auth_user_created` 켜짐
+  - auto RLS는 최종 상태를 바꾸지 않았다. 원래 설계가 11개 테이블 모두 RLS를 켜는 것이었기 때문이다. `graph_*`는 012가 아니라 001 시점에 이미 RLS가 켜졌다.
+- **발견: 서버 전용 테이블에 API 권한이 열려 있음**
+  - 11개 테이블 모두에 anon/authenticated의 전체 권한(SELECT, INSERT, UPDATE, DELETE, TRUNCATE 등)이 있었다. 서버 전용인 `graph_nodes`, `graph_edges`, `legal_docs`와 그 시퀀스도 마찬가지였다.
+  - RLS(정책 없음) 때문에 API로는 0행·쓰기 거절이어서 실제로 뚫려 있지는 않았다. 다만 막는 장치가 하나뿐이었다.
+  - 세 테이블은 클라이언트(`src/`)가 쓰지 않는다. Edge Function·`ingest-legal`(service_role)과 seed(postgres)만 쓴다.
+- advisors(security) 경고 3종
+  - `handle_new_user`, `rls_auto_enable`: SECURITY DEFINER인데 anon/authenticated가 RPC로 실행할 수 있음(0028, 0029)
+  - `get_subgraph`: `search_path`가 고정돼 있지 않음
+
+#### migration 013 (사용자 승인 후 추가)
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `7d40159` | 서버 전용 테이블·트리거 함수의 anon/authenticated 권한 회수와 테스트 | `supabase/migrations/013_revoke_api_grants.sql`(새 파일), `scripts/test-migrations.mjs` |
+
+- 회수 대상
+  - `graph_nodes`, `graph_edges`, `legal_docs`, `legal_docs_id_seq`: `REVOKE ALL FROM anon, authenticated`
+  - `handle_new_user()`: `REVOKE EXECUTE FROM PUBLIC, anon, authenticated`
+  - `rls_auto_enable()`: 위와 같다. auto RLS를 끈 프로젝트에는 이 함수가 없으므로 있을 때만 회수한다.
+- 다시 실행해도 안전하다.
+- `get_subgraph`의 `search_path`는 함수 정의를 바꿔야 해서 이번에는 하지 않았다. 실행 권한이 service_role뿐이라 위험도는 낮다.
+- 테스트(`npm run test:db`): **55/55 통과.** 49개에서 6개가 늘었다.
+  - 바뀐 기대값 3개: `graph_nodes` anon 읽기, `graph_edges` anon 쓰기, `legal_docs` 로그인 사용자 읽기. 기대 결과가 "0행"이나 "RLS 위반"에서 `permission denied`로 바뀌었다.
+  - 추가 6개
+    - authenticated의 `graph_nodes` 읽기 거절
+    - anon의 `legal_docs` 쓰기 거절
+    - service_role은 그대로 읽음
+    - 카탈로그 기준 권한 0개·EXECUTE 없음
+    - 013 다시 실행
+    - EXECUTE 없는 역할(`supabase_auth_admin` 흉내)이 `auth.users`에 넣어도 가입 트리거가 `profiles`를 만듦. 트리거가 실행될 때는 EXECUTE를 확인하지 않는다는 점을 확인한 것이다.
+  - stub에 `rls_auto_enable()`(SECURITY DEFINER, event_trigger)과 `supabase_auth_admin` 역할을 추가했다.
+- 원격 적용(`db push --remote`) 후 확인
+  - 세 테이블과 시퀀스: anon/authenticated 권한 0개, service_role 읽기 가능
+  - 함수 4개: anon/authenticated 실행 불가, service_role 실행 가능
+  - 앱 테이블 8개: authenticated 권한 8개 그대로
+  - 트리거 켜짐, RLS 테이블 11개, 마지막 migration 013
+  - advisors: `get_subgraph` `function_search_path_mutable` 1건만 남음
+
+#### 문서
+- SETUP.md 2단계
+  - CLI 방식(`link` → `db push --remote` → `migration list --remote`)을 방법 A(추천)로 추가했다. SQL Editor 붙여넣기와 psql은 B, C가 됐다.
+  - 붙여넣기 방식은 적용 이력이 남지 않으니, 한 프로젝트에서는 한 방법만 쓰라고 적었다.
+  - 파일 수를 14개로 고치고 013을 추가했다.
+  - RLS·정책·API 권한 확인 쿼리와 기대값, advisors 명령을 넣었다.
+- CLAUDE.md
+  - `npx supabase@latest`를 쓸 것, `db push --remote`와 `db query --remote --read-only` 명령
+  - "서버 전용 테이블은 RLS와 함께 REVOKE까지" 규칙
+  - migration 범위 000 → 013. README도 같이 고쳤다.
+
+#### 남은 단계 (SETUP.md 순서)
+- [ ] 3: Edge Function 시크릿(대시보드)과 GitHub Actions 시크릿 5개(`gh secret set`)
+  - keep-alive가 `SUPABASE_URL` 시크릿이 없어서 실패하고 있다.
+  - 넣은 뒤 keep-alive를 수동 실행한다. Scrape Notices는 지금 실행할 수 있고, Daily Push는 `send-push` 배포 뒤에 실행한다.
+- [ ] 4: 함수 9개 배포, 비로그인 호출 401 확인
+- [ ] 5: 지침 문서. 농가용 장·절 필터(`sop-sections.json`)를 승인한 뒤에 넣는다.
+- [ ] 6: 데모 계정과 seed 2개
+- [ ] 7: `.env`, Vercel 환경변수와 재배포
+- [ ] 8: 확인 체크리스트
