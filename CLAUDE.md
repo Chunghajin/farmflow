@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트 개요
 
-FarmFlow(앱 이름 "팜플")는 축산 농가용 가축방역 관리 앱입니다. Expo(React Native, 주 타깃은 웹/PWA, Vercel 배포) 클라이언트와 Supabase(Postgres + Auth + Storage + Edge Functions), Gemini(`gemini-2.5-flash`, 임베딩은 `gemini-embedding-001` 768차원)로 구성됩니다. UI 문자열과 코드 주석은 한국어입니다.
+FarmFlow(앱 이름 "팜플")는 축산 농가용 가축방역 관리 앱입니다. Expo(React Native, 주 타깃은 웹/PWA, Vercel 배포) 클라이언트와 Supabase(Postgres + Auth + Storage + Edge Functions), Gemini(생성 모델은 `GEMINI_MODEL` 시크릿, 기본 `gemini-3.8-flash`. 임베딩은 `gemini-embedding-001` 768차원)로 구성됩니다. UI 문자열과 코드 주석은 한국어입니다.
 
 ## 명령어
 
@@ -54,7 +54,7 @@ npx tsc --noEmit                  # 타입 검사
 
 ### AI / RAG
 - Q&A 탭(`src/app/(tabs)/questions.tsx`)에서 `src/app/qa-chat.tsx?id=<category>`로 이동합니다. 카테고리 정의는 `src/lib/rag-categories.ts`에 있습니다. `qa-chat.tsx`의 `callRag`가 카테고리별 Edge Function(`/functions/v1/<name>`)을 로그인 세션의 access_token으로 호출합니다(`src/lib/edge.ts`의 `callEdgeAsUser`): `epidemiology`→`graph-rag`, `legal`·`multimodal`→`legal-rag`, `defense`→`defense-rag`, `consultant`→`consultant-rag`. 응답은 `{ answer }`(consultant-rag는 `sources`도)이고, 대화 기록은 AsyncStorage `ff_chat_<category>_<userId>`에 저장됩니다.
-- Edge Function(`supabase/functions/*`)의 공유 모듈은 `supabase/functions/_shared/`에 있습니다(`auth.ts`: 키 읽기 `secretKey`/`publishableKey`(새 키 우선, 없으면 legacy), 사용자 JWT 확인 `requireUser`/`getUserId`, secret 키 비교 `isSecretKey`, service role 클라이언트 `adminClient`, `checklist.ts`: 위 체크리스트 정의). 함수에서 `Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')`나 `SUPABASE_ANON_KEY`를 직접 읽지 말고 이 함수들을 쓰세요. `embedQuery`, Gemini 호출 코드는 아직 함수마다 복사돼 있습니다. DB는 secret 키(`adminClient()`)로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터는 반드시 검증된 user.id로 필터링하세요.
+- Edge Function(`supabase/functions/*`)의 공유 모듈은 `supabase/functions/_shared/`에 있습니다(`auth.ts`: 키 읽기 `secretKey`/`publishableKey`(새 키 우선, 없으면 legacy), 사용자 JWT 확인 `requireUser`/`getUserId`, secret 키 비교 `isSecretKey`, service role 클라이언트 `adminClient`, `checklist.ts`: 위 체크리스트 정의). 함수에서 `Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')`나 `SUPABASE_ANON_KEY`를 직접 읽지 말고 이 함수들을 쓰세요. `gemini.ts`: 생성 모델 호출 `geminiGenerate`(모델 `GEMINI_MODEL`, thinking `GEMINI_THINKING_LEVEL` 기본 low, 호출마다 `gemini_usage` 로그), 429 처리. 생성 모델 이름을 코드에 직접 쓰지 말고 `geminiGenerate`를 쓰세요. `embedQuery`(임베딩)는 아직 함수마다 복사돼 있습니다. 사용량 확인: `npx supabase@latest logs --remote --search gemini_usage --since 1h` DB는 secret 키(`adminClient()`)로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터는 반드시 검증된 user.id로 필터링하세요.
 - Gemini를 부르는 함수는 모두 로그인 사용자 JWT를 요구합니다(없거나 publishable·anon 키만 보내면 401): `graph-rag`, `legal-rag`, `defense-rag`, `consultant-rag`, `ai-assist`, `realtime-notices`(401이면 클라이언트는 요약 없이 DB `notices` 목록만 표시). `analyze-snapshot`은 수동 모드는 사용자 JWT와 카메라 소유자 확인, 스케줄 모드는 `x-cron-secret` 헤더(`CRON_SECRET` 시크릿)가 필요합니다. publishable 키는 번들에 공개된 값이라 인증 수단이 아닙니다. 함수 게이트웨이(`verify_jwt`)도 새 키를 통과시키므로 인증을 게이트웨이에 맡기지 말고 함수 안에서 확인합니다. `send-push`(daily-push가 호출)는 `isSecretKey`로 secret 키를 직접 비교합니다.
 - `consultant-rag`는 항상 사용자 농장의 축종·두수와 체크리스트 현황(KST 기준)을, 질문에 따라 최근 7일 기록·지침 검색·KAHIS 발생 정보를 context로 넣습니다. `x-eval-key`가 `EVAL_KEY`와 같으면 평가 옵션 `eval { useContext, temperature }`를 받습니다(`scripts/eval-ai.mjs`, 채점 기준은 `scripts/eval-rubric.md`). 데모 계정 데이터는 `supabase/seed/demo.sql`입니다.
 - 법령·지침 RAG(`legal-rag`, `defense-rag`, `consultant-rag`)는 모두 `search_legal_docs(query_embedding, match_count)` RPC를 공유합니다. 반환 행에는 `chunk`와 `source`(원본 파일명)가 있습니다. `graph-rag`는 `graph_nodes`/`graph_edges`(001, 002 마이그레이션, 데모 시드 포함)로 전파 경로를 추론합니다.
