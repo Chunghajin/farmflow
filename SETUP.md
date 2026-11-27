@@ -29,10 +29,15 @@ Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
 |---|---|---|
 | Project URL (`https://<ref>.supabase.co`) | Project Settings → API (또는 Data API) | Vercel, GitHub Actions, 문서 적재 |
 | Project ref (URL의 `<ref>` 부분) | 위 URL에서 | 함수 배포 명령 |
-| **anon** 키 | Project Settings → API Keys → **Legacy API Keys** 탭 | Vercel, GitHub Actions |
-| **service_role** 키 | 같은 탭 | GitHub Actions, 문서 적재 (**절대 공개 금지**) |
+| **publishable** 키 (`sb_publishable_...`) | Project Settings → API Keys → **Publishable and secret API keys** 탭 | `.env`·Vercel의 `EXPO_PUBLIC_SUPABASE_ANON_KEY`, GitHub Actions `SUPABASE_ANON_KEY` |
+| **secret** 키 (`sb_secret_...`) | 같은 탭 (Reveal로 표시) | GitHub Actions, 문서 적재 (**절대 공개 금지**) |
 
-> **JWT 형식(legacy) 키를 쓰세요.** 새 프로젝트에는 `sb_publishable_...`/`sb_secret_...` 형식의 새 키도 보이는데, 이 앱은 JWT 형식(`eyJ...`로 시작) 키를 전제로 합니다. Edge Function 게이트웨이의 JWT 검증과 `send-push`의 service_role 확인이 JWT를 읽기 때문입니다. Legacy 탭이 비활성화돼 있으면 활성화한 뒤 씁니다.
+> **새 형식 키(publishable·secret)를 씁니다.** Supabase는 legacy JWT 키(`anon`·`service_role`, `eyJ...`)를 지원 종료할 예정입니다(문서 기준 2027년 초). 변수·시크릿 이름은 예전 그대로(`..._ANON_KEY`, `..._SERVICE_KEY`, `..._SERVICE_ROLE_KEY`) 두고 **값만** 새 키를 넣습니다.
+>
+> - publishable 키는 anon 키와 권한이 같습니다(RLS 그대로). 번들에 들어가는 공개 값입니다.
+> - secret 키는 service_role 권한(RLS 우회)입니다. 브라우저 User-Agent로 보내면 Supabase가 401로 거절합니다.
+> - 새 키는 JWT가 아니므로 `apikey` 헤더로 보냅니다. `Authorization: Bearer`에는 로그인 사용자의 JWT만 넣습니다.
+> - 코드는 legacy 키도 받으므로, 새 키에 문제가 생기면 값만 legacy 키로 바꿔 되돌릴 수 있습니다(Legacy API Keys 탭이 켜져 있는 동안).
 
 ### 1-1. 이메일 확인 끄기 (필수)
 
@@ -133,7 +138,7 @@ CLI로는 `npx supabase@latest db advisors --remote --type security`로 Supabase
 
 **Edge Functions → Secrets**(또는 Project Settings → Edge Functions)에서 이름과 값을 넣고 저장합니다.
 
-> `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`는 Supabase가 모든 함수에 **자동으로 넣어 줍니다.** 직접 만들지 마세요(`SUPABASE_`로 시작하는 이름은 설정할 수도 없습니다).
+> `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEYS`, `SUPABASE_SECRET_KEYS`(새 키, JSON), `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`(legacy)는 Supabase가 모든 함수에 **자동으로 넣어 줍니다.** 직접 만들지 마세요(`SUPABASE_`로 시작하는 이름은 설정할 수도 없습니다). 함수는 `_shared/auth.ts`의 `secretKey()`·`publishableKey()`로 새 키를 먼저 쓰고, 없을 때만 legacy로 넘어갑니다.
 
 | 이름 | 필수/선택 | 없으면 어떻게 되나 | 발급처 | 걸리는 시간 |
 |---|---|---|---|---|
@@ -153,7 +158,7 @@ npx web-push generate-vapid-keys
 # Private Key → VAPID_PRIVATE_KEY (시크릿에만. 절대 EXPO_PUBLIC_로 두지 말 것)
 ```
 
-> 비밀 키(Gemini, service_role, VAPID private 등)는 **절대 `EXPO_PUBLIC_*` 환경변수로 두지 마세요.** `EXPO_PUBLIC_*` 값은 웹 번들에 그대로 들어가 누구나 볼 수 있습니다.
+> 비밀 키(Gemini, secret 키, VAPID private 등)는 **절대 `EXPO_PUBLIC_*` 환경변수로 두지 마세요.** `EXPO_PUBLIC_*` 값은 웹 번들에 그대로 들어가 누구나 볼 수 있습니다.
 
 ---
 
@@ -177,7 +182,9 @@ done
 ```
 
 - `test-law-api`는 개발용이라 배포하지 않습니다.
-- **`--no-verify-jwt`를 붙이지 마세요.** Supabase 게이트웨이가 JWT 서명을 먼저 확인하는 것을 전제로 한 함수가 있습니다. 특히 `send-push`는 토큰 안의 `role`만 읽으므로, 게이트웨이 검증을 끄면 위조 토큰으로 호출될 수 있습니다.
+- 기본 설정(`verify_jwt` 켜짐)으로 배포합니다. 게이트웨이는 사용자 JWT의 서명을 확인하지만, 새 키(publishable·secret)도 통과시키므로 **인증 수단으로 보지 않습니다.** 그래서 모든 함수가 함수 안에서 직접 인증합니다.
+  - 로그인이 필요한 함수: `_shared/auth.ts`의 `requireUser`/`getUserId`가 `auth.getUser`로 사용자 JWT를 확인합니다. API 키만 보낸 요청은 401입니다.
+  - `send-push`: 요청의 `apikey`(또는 Bearer)가 프로젝트 secret 키와 정확히 같을 때만 동작합니다.
 - Docker 관련 에러가 나면 명령 끝에 `--use-api`를 붙여 다시 실행합니다(서버에서 번들링).
 - `supabase/config.toml`이 없어서 "config not found" 같은 경고가 나올 수 있는데, 배포에는 문제없습니다.
 
@@ -190,11 +197,11 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "https://$REF.supabase.co/funct
 
 ### 4-3. CCTV 스케줄 모드를 쓸 경우
 
-`analyze-snapshot`을 주기적으로 부를 때는 anon 키(게이트웨이 통과용)와 `x-cron-secret`을 같이 보냅니다. 본문은 비워 둡니다.
+`analyze-snapshot`을 주기적으로 부를 때는 publishable 키(게이트웨이 통과용)와 `x-cron-secret`을 같이 보냅니다. 본문은 비워 둡니다.
 
 ```bash
 curl -X POST "https://$REF.supabase.co/functions/v1/analyze-snapshot" \
-  -H "Authorization: Bearer <anon 키>" \
+  -H "apikey: <publishable 키>" \
   -H "x-cron-secret: <CRON_SECRET 값>"
 ```
 
@@ -236,7 +243,7 @@ node scripts/ingest-legal.mjs --dry-run --sections scripts/sop-sections.json ../
 
 ```bash
 export SUPABASE_URL=https://<ref>.supabase.co
-read -s "SUPABASE_SERVICE_KEY?service_role 키: " && export SUPABASE_SERVICE_KEY && echo
+read -s "SUPABASE_SERVICE_KEY?secret 키(sb_secret_): " && export SUPABASE_SERVICE_KEY && echo
 read -s "GEMINI_KEY?Gemini 키: " && export GEMINI_KEY && echo
 
 # 설정 파일로 여러 문서를 한 번에 (제목은 설정의 title)
@@ -314,7 +321,7 @@ Vercel 프로젝트 → **Settings → Environment Variables**에 넣습니다(P
 | 이름 | 값 |
 |---|---|
 | `EXPO_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | anon 키 (legacy JWT) |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | publishable 키 (`sb_publishable_...`). 이름은 예전 그대로 |
 | `EXPO_PUBLIC_VAPID_PUBLIC_KEY` | VAPID Public Key (푸시를 안 쓰면 비워도 됨. 그러면 푸시 구독만 동작하지 않음) |
 
 이 세 개 말고는 넣지 않습니다. 특히 `EXPO_PUBLIC_GEMINI_KEY`는 더 이상 쓰지 않으니 남아 있다면 **삭제**합니다.
@@ -333,9 +340,9 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions**
 | 이름 | 값 | 쓰는 워크플로 |
 |---|---|---|
 | `SUPABASE_URL` | `https://<ref>.supabase.co` | 세 워크플로 모두 |
-| `SUPABASE_ANON_KEY` | anon 키 | keep-alive |
-| `SUPABASE_SERVICE_KEY` | service_role 키 | scrape-notices (공지 수집) |
-| `SUPABASE_SERVICE_ROLE_KEY` | service_role 키 (위와 같은 값) | daily-push (푸시) |
+| `SUPABASE_ANON_KEY` | publishable 키 | keep-alive |
+| `SUPABASE_SERVICE_KEY` | secret 키 | scrape-notices (공지 수집) |
+| `SUPABASE_SERVICE_ROLE_KEY` | secret 키 (위와 같은 값) | daily-push (푸시) |
 | `GEMINI_KEY` | Gemini 키 | scrape-notices (공지 요약) |
 
 넣은 뒤 **Actions** 탭에서 `Scrape Notices`를 **Run workflow**로 한 번 수동 실행하면 `notices` 테이블이 채워집니다.
@@ -362,7 +369,7 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions**
 | 가입은 되는데 로그인이 안 됨 | 1-1의 Confirm email이 켜져 있음 |
 | 농장 설정 저장이 안 됨 | 000 migration이 빠져 가입 트리거가 없음 → 2단계 확인 |
 | 사진 업로드 실패 | `quarantine-images` 버킷이나 정책이 없음 → 000 다시 실행 |
-| Q&A가 "로그인이 만료되었어요" | 함수의 JWT 확인 실패. Vercel의 anon 키와 URL이 같은 프로젝트 것인지 확인 |
+| Q&A가 "로그인이 만료되었어요" | 함수의 JWT 확인 실패. Vercel의 publishable 키(`EXPO_PUBLIC_SUPABASE_ANON_KEY`)와 URL이 같은 프로젝트 것인지 확인 |
 | Q&A가 "지금 연결이 어려워요" | 함수 배포가 안 됐거나 `GEMINI_KEY`가 없음 → Edge Functions → 해당 함수 → Logs 확인 |
 | Q&A가 "지금 요청이 많아요" | Gemini 요청 한도 초과(429). 잠시 후 다시 시도 |
 | 지침 근거가 안 나옴 | `legal_docs`가 비어 있음 → 5단계 |

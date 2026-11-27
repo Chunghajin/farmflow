@@ -117,9 +117,9 @@ supabase secrets set KEY=값                        # 시크릿 등록
 
 | 위치 | 이름 |
 |---|---|
-| 클라이언트 `.env` | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY` |
-| Edge Function 시크릿 | `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`, `LAW_OC`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `EVAL_KEY` |
-| GitHub Actions 시크릿 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_KEY` |
+| 클라이언트 `.env` | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`(값은 publishable 키 `sb_publishable_...`), `EXPO_PUBLIC_VAPID_PUBLIC_KEY` |
+| Edge Function 시크릿 | (자동) `SUPABASE_URL`, `SUPABASE_SECRET_KEYS`, `SUPABASE_PUBLISHABLE_KEYS` / (직접) `GEMINI_KEY`, `MAFRA_API_KEY`, `LAW_OC`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `EVAL_KEY` |
+| GitHub Actions 시크릿 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable), `SUPABASE_SERVICE_KEY`·`SUPABASE_SERVICE_ROLE_KEY`(secret), `GEMINI_KEY` |
 
 `EXPO_PUBLIC_*` 값은 빌드할 때 브라우저 코드에 그대로 들어가므로 공개된 값으로 취급합니다. 유료·비밀 키는 이 이름으로 두지 않습니다.
 

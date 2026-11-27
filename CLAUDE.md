@@ -33,16 +33,17 @@ npx tsc --noEmit                  # 타입 검사
 
 ## 환경변수
 
-- 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다. Gemini 키 같은 유료·비밀 키는 절대 `EXPO_PUBLIC_*`로 두지 말고 Edge Function 시크릿으로만 둡니다.
-- Edge Function 시크릿: `GEMINI_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`(analyze-snapshot 스케줄 모드), `EVAL_KEY`(consultant-rag 평가 옵션).
-- GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`(scrape-notices), `SUPABASE_SERVICE_ROLE_KEY`(daily-push, 위와 같은 값), `GEMINI_KEY`.
+- API 키는 새 형식(publishable `sb_publishable_...`, secret `sb_secret_...`)을 씁니다. 아래 변수·시크릿 이름은 legacy 시절 그대로(`..._ANON_KEY` = publishable, `..._SERVICE_KEY`/`..._SERVICE_ROLE_KEY` = secret)이고 값만 새 키입니다. 코드는 legacy JWT 키도 받습니다. 새 키는 JWT가 아니므로 `apikey` 헤더로 보내고, `Authorization: Bearer`에는 사용자 JWT만 넣습니다. 사용자 JWT는 ES256으로 서명됩니다.
+- 클라이언트(`.env`, gitignore 대상): `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`(publishable 키, `src/lib/supabase.ts`의 `SUPABASE_PUBLISHABLE_KEY`), `EXPO_PUBLIC_VAPID_PUBLIC_KEY`. `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 그대로 들어가므로 공개된 값으로 취급해야 합니다. Gemini 키 같은 유료·비밀 키는 절대 `EXPO_PUBLIC_*`로 두지 말고 Edge Function 시크릿으로만 둡니다.
+- Edge Function 시크릿: 자동 주입되는 `SUPABASE_URL`, `SUPABASE_SECRET_KEYS`·`SUPABASE_PUBLISHABLE_KEYS`(새 키, `{"default": ...}` JSON), `SUPABASE_SERVICE_ROLE_KEY`·`SUPABASE_ANON_KEY`(legacy)와 직접 넣는 `GEMINI_KEY`, `MAFRA_API_KEY`(검역본부 가축질병 발생정보), `LAW_OC`(law.go.kr 법령해석 API), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`(analyze-snapshot 스케줄 모드), `EVAL_KEY`(consultant-rag 평가 옵션).
+- GitHub Actions 시크릿: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable, keep-alive), `SUPABASE_SERVICE_KEY`(secret, scrape-notices), `SUPABASE_SERVICE_ROLE_KEY`(secret, daily-push, 위와 같은 값), `GEMINI_KEY`.
 
 ## 아키텍처
 
 ### 클라이언트 (`src/`)
 - 진입점은 `expo-router/entry`(package.json `main`)입니다. 루트의 `App.tsx`와 `index.ts`는 쓰이지 않는 Expo 템플릿 파일입니다.
 - 라우팅은 `src/app/` 파일 기반입니다. `src/app/_layout.tsx`의 `NavigationGuard`가 AsyncStorage 플래그(`onboarding_done`, `feature_intro_done`)와 `profiles.farm_setup_done`을 보고 onboarding → login → feature-intro → farm-setup → `(tabs)` 순서로 보냅니다. 웹용 PWA 메타태그와 manifest도 이 파일에서 주입합니다.
-- 인증은 `src/lib/auth.tsx`의 `AuthProvider`/`useAuth()`가 맡습니다(Supabase 세션을 AsyncStorage에 저장). DB 접근은 대부분 `src/lib/db.ts`가 anon 키와 RLS로 처리합니다. 테이블 타입은 `src/lib/supabase.ts`와 `db.ts`에 손으로 작성돼 있습니다(자동 생성 타입 없음).
+- 인증은 `src/lib/auth.tsx`의 `AuthProvider`/`useAuth()`가 맡습니다(Supabase 세션을 AsyncStorage에 저장). DB 접근은 대부분 `src/lib/db.ts`가 publishable 키와 RLS로 처리합니다. 테이블 타입은 `src/lib/supabase.ts`와 `db.ts`에 손으로 작성돼 있습니다(자동 생성 타입 없음).
 - 플랫폼별 파일은 `*.web.ts`로 분리합니다. 예를 들어 웹에서는 `src/lib/stt.web.ts`(음성 입력 미지원 스텁)가 `stt.ts` 대신 쓰입니다.
 - `babel.config.js`에는 `import.meta`를 빌드 시점에 치환하는 커스텀 플러그인이 있습니다. 웹 번들에서 SyntaxError가 나지 않게 하려는 것이므로 지우지 마세요.
 - 스타일 토큰은 `src/lib/theme.ts`(`Semantic`, `Typography`, `Spacing`, `Radius`, `Shadow`)에 있습니다.
@@ -53,8 +54,8 @@ npx tsc --noEmit                  # 타입 검사
 
 ### AI / RAG
 - Q&A 탭(`src/app/(tabs)/questions.tsx`)에서 `src/app/qa-chat.tsx?id=<category>`로 이동합니다. 카테고리 정의는 `src/lib/rag-categories.ts`에 있습니다. `qa-chat.tsx`의 `callRag`가 카테고리별 Edge Function(`/functions/v1/<name>`)을 로그인 세션의 access_token으로 호출합니다(`src/lib/edge.ts`의 `callEdgeAsUser`): `epidemiology`→`graph-rag`, `legal`·`multimodal`→`legal-rag`, `defense`→`defense-rag`, `consultant`→`consultant-rag`. 응답은 `{ answer }`(consultant-rag는 `sources`도)이고, 대화 기록은 AsyncStorage `ff_chat_<category>_<userId>`에 저장됩니다.
-- Edge Function(`supabase/functions/*`)의 공유 모듈은 `supabase/functions/_shared/`에 있습니다(`auth.ts`: 사용자 JWT 확인 `requireUser`와 service role 클라이언트, `checklist.ts`: 위 체크리스트 정의). `embedQuery`, Gemini 호출 코드는 아직 함수마다 복사돼 있습니다. DB는 `SUPABASE_SERVICE_ROLE_KEY`로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터는 반드시 검증된 user.id로 필터링하세요.
-- Gemini를 부르는 함수는 모두 로그인 사용자 JWT를 요구합니다(없거나 anon 키면 401): `graph-rag`, `legal-rag`, `defense-rag`, `consultant-rag`, `ai-assist`, `realtime-notices`(401이면 클라이언트는 요약 없이 DB `notices` 목록만 표시). `analyze-snapshot`은 수동 모드는 사용자 JWT와 카메라 소유자 확인, 스케줄 모드는 `x-cron-secret` 헤더(`CRON_SECRET` 시크릿)가 필요합니다. anon 키는 번들에 공개된 값이라 인증 수단이 아닙니다.
+- Edge Function(`supabase/functions/*`)의 공유 모듈은 `supabase/functions/_shared/`에 있습니다(`auth.ts`: 키 읽기 `secretKey`/`publishableKey`(새 키 우선, 없으면 legacy), 사용자 JWT 확인 `requireUser`/`getUserId`, secret 키 비교 `isSecretKey`, service role 클라이언트 `adminClient`, `checklist.ts`: 위 체크리스트 정의). 함수에서 `Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')`나 `SUPABASE_ANON_KEY`를 직접 읽지 말고 이 함수들을 쓰세요. `embedQuery`, Gemini 호출 코드는 아직 함수마다 복사돼 있습니다. DB는 secret 키(`adminClient()`)로 접근하므로 RLS가 적용되지 않습니다. 사용자 데이터는 반드시 검증된 user.id로 필터링하세요.
+- Gemini를 부르는 함수는 모두 로그인 사용자 JWT를 요구합니다(없거나 publishable·anon 키만 보내면 401): `graph-rag`, `legal-rag`, `defense-rag`, `consultant-rag`, `ai-assist`, `realtime-notices`(401이면 클라이언트는 요약 없이 DB `notices` 목록만 표시). `analyze-snapshot`은 수동 모드는 사용자 JWT와 카메라 소유자 확인, 스케줄 모드는 `x-cron-secret` 헤더(`CRON_SECRET` 시크릿)가 필요합니다. publishable 키는 번들에 공개된 값이라 인증 수단이 아닙니다. 함수 게이트웨이(`verify_jwt`)도 새 키를 통과시키므로 인증을 게이트웨이에 맡기지 말고 함수 안에서 확인합니다. `send-push`(daily-push가 호출)는 `isSecretKey`로 secret 키를 직접 비교합니다.
 - `consultant-rag`는 항상 사용자 농장의 축종·두수와 체크리스트 현황(KST 기준)을, 질문에 따라 최근 7일 기록·지침 검색·KAHIS 발생 정보를 context로 넣습니다. `x-eval-key`가 `EVAL_KEY`와 같으면 평가 옵션 `eval { useContext, temperature }`를 받습니다(`scripts/eval-ai.mjs`, 채점 기준은 `scripts/eval-rubric.md`). 데모 계정 데이터는 `supabase/seed/demo.sql`입니다.
 - 법령·지침 RAG(`legal-rag`, `defense-rag`, `consultant-rag`)는 모두 `search_legal_docs(query_embedding, match_count)` RPC를 공유합니다. 반환 행에는 `chunk`와 `source`(원본 파일명)가 있습니다. `graph-rag`는 `graph_nodes`/`graph_edges`(001, 002 마이그레이션, 데모 시드 포함)로 전파 경로를 추론합니다.
 - 프롬프트는 공통으로 마크다운 기호 금지, 법 조항 번호 금지, 인사말 금지를 지시하고, 응답에서 인사말을 정규식으로 한 번 더 잘라냅니다. 화면(`AiText`)은 줄 단위로 번호/불릿/라벨만 해석하는 단순 파서입니다.
