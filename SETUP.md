@@ -143,8 +143,10 @@ CLI로는 `npx supabase@latest db advisors --remote --type security`로 Supabase
 | 이름 | 필수/선택 | 없으면 어떻게 되나 | 발급처 | 걸리는 시간 |
 |---|---|---|---|---|
 | `GEMINI_KEY` | **필수** | 모든 AI 기능이 서버 오류로 실패합니다. Q&A 5개 카테고리 전부, 사진으로 방역일지 자동 채우기, 실시간 공지 요약, CCTV 분석이 안 됩니다. 기록 작성·체크리스트·공지 목록 같은 AI 아닌 기능은 정상입니다. | [Google AI Studio](https://aistudio.google.com) → Get API key | 즉시(몇 분) |
-| `GEMINI_MODEL` | 선택 | 기본값 `gemini-3.8-flash`를 씁니다. 모델에 과부하(503)나 한도 문제가 있을 때 이 값만 바꾸면 **재배포 없이** 모델이 바뀝니다(예: `gemini-3.6-flash`). | 직접 입력(모델 이름) | 즉시 |
-| `GEMINI_THINKING_LEVEL` | 선택 | 기본 `low`(thinking 최소). 3.x 모델은 `low`/`medium`/`high`, 3.6-flash는 `minimal`도 됩니다. `default`면 모델 기본값(3.8·3.6은 medium)을 씁니다. medium은 호출마다 thinking 토큰이 1,000~1,500개 더 들고 2~16배 느렸으며, 답이 잘리기도 했습니다(2026-11-27, 3.6-flash 측정). | 직접 입력 | 즉시 |
+| `GEMINI_MODEL` | 선택 | 기본 모델. 비우면 `gemini-3.6-flash`. 이 값만 바꾸면 **재배포 없이** 모델이 바뀝니다. | 직접 입력(모델 이름) | 즉시 |
+| `GEMINI_FALLBACK_MODEL` | 선택 | 기본 모델이 503(과부하)·429(한도)·시간 초과면 한 번 더 시도할 모델. 비우면 `gemini-3.8-flash`, `none`이면 대체하지 않습니다. 대체로 답하면 Q&A 응답의 `model`·`modelFallback`과 로그 `role: fallback`에 남습니다. | 직접 입력 | 즉시 |
+| `GEMINI_TIMEOUT_MS` | 선택 | 모델 한 번 호출의 시간 제한. 비우면 20000(20초). 대체 모델도 같은 제한이라 최악의 경우 약 40초 뒤 오류로 끝납니다(함수 한도 150초 안). | 직접 입력 | 즉시 |
+| `GEMINI_THINKING_LEVEL` | 선택 | 비우면 모델마다 가장 낮은 단계(3.6-flash는 `minimal`, 3.8-flash는 `low`)를 씁니다. 값을 넣으면 모든 모델에 그 값을 씁니다(`minimal`은 3.8에서 에러가 나니 비워 두는 것을 권장). `default`면 모델 기본값(medium)인데, 호출마다 thinking 토큰이 1,000~1,500개 더 들고 2~16배 느렸으며 답이 잘리기도 했습니다(2026-11-27, 3.6-flash 측정). | 직접 입력 | 즉시 |
 | `MAFRA_API_KEY` | 선택 | 검역본부 가축질병 발생정보를 못 가져옵니다. 감염경로 Q&A(`graph-rag`)는 "전국 가축질병 발생 현황" 없이 이동 기록만으로, 농장 컨설턴트(`consultant-rag`)는 인근 발생 정보 없이 답합니다. 실시간 공지(`realtime-notices`)의 질병 발생 목록이 비어서 홈·공지 화면에는 DB 공지만 보입니다. 에러는 나지 않습니다. | [농림축산식품 공공데이터포털](https://data.mafra.go.kr) 회원가입 → 가축질병 발생정보 API 인증키 신청 | 신청 후 발급. 보통 당일~1일 정도로 알려져 있으나 확인 필요 |
 | `LAW_OC` | 선택 | 국가법령정보센터의 농식품부 법령해석례 검색을 건너뜁니다. 법령 Q&A(`legal-rag`)와 방역 Q&A(`defense-rag`)는 `legal_docs`에 넣은 지침 문서만으로 답하고, 실시간 공지의 법령 목록이 비어 있습니다. 에러는 나지 않습니다. | [국가법령정보 공동활용](https://open.law.go.kr) 회원가입 → OPEN API 사용 신청. 값은 가입한 이메일의 `@` 앞부분(OC) | 신청 후 승인 필요. 보통 1~2일 정도로 알려져 있으나 확인 필요 |
 | `VAPID_PUBLIC_KEY` | 선택 (푸시 알림을 쓸 때 필수) | `send-push`가 알림을 보내지 못하고 응답의 `errors`에 구독마다 오류가 쌓입니다. 앱의 다른 기능에는 영향이 없습니다. | 직접 생성: `npx web-push generate-vapid-keys` (Public Key) | 즉시 |
@@ -346,7 +348,7 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions**
 | `SUPABASE_SERVICE_KEY` | secret 키 | scrape-notices (공지 수집) |
 | `SUPABASE_SERVICE_ROLE_KEY` | secret 키 (위와 같은 값) | daily-push (푸시) |
 | `GEMINI_KEY` | Gemini 키 | scrape-notices (공지 요약) |
-| `GEMINI_MODEL`, `GEMINI_THINKING_LEVEL` | 선택. 함수 시크릿과 같은 의미(비우면 `gemini-3.8-flash`, `low`) | scrape-notices |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `GEMINI_THINKING_LEVEL` | 선택. 함수 시크릿과 같은 의미(비우면 `gemini-3.6-flash` → 대체 `gemini-3.8-flash`, 모델별 최저 thinking) | scrape-notices |
 
 넣은 뒤 **Actions** 탭에서 `Scrape Notices`를 **Run workflow**로 한 번 수동 실행하면 `notices` 테이블이 채워집니다.
 

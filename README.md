@@ -79,7 +79,7 @@
 |---|---|
 | 클라이언트 | Expo 54(React Native 0.81, React 19), expo-router, TypeScript, 웹/PWA 빌드 |
 | 백엔드 | Supabase: Postgres, Auth, Storage, Edge Functions(Deno) |
-| AI | Google Gemini `gemini-3.8-flash`(생성·비전, `GEMINI_MODEL` 시크릿으로 변경 가능), `gemini-embedding-001`(768차원 임베딩) |
+| AI | Google Gemini `gemini-3.6-flash`(생성·비전, 막히면 `gemini-3.8-flash`로 자동 대체. 둘 다 시크릿으로 변경 가능), `gemini-embedding-001`(768차원 임베딩) |
 | 배포·자동화 | Vercel(웹), GitHub Actions(크롤링·푸시·keep-alive), Web Push(VAPID) |
 | 데이터 수집 | Python 크롤러(`scripts/scrape_notices.py`), 문서 적재 스크립트(`scripts/ingest-legal.mjs`) |
 
