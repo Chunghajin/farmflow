@@ -113,6 +113,8 @@ export function isTaskVisible(t: Pick<CheckTaskDef, 'category' | 'species'>, o: 
 
 // ── 기간 계산 ────────────────────────────────────────────────────────────────
 // utcOffsetMinutes: 기준 시간대의 UTC 오프셋(KST = 540). 클라이언트는 기기 시간대를 넘긴다.
+// Edge Function 런타임은 UTC이므로 서버 쪽(consultant-rag, send-push)은 KST_OFFSET_MIN을 넘긴다.
+export const KST_OFFSET_MIN = 540;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type PeriodStarts = { day: number; nextDay: number; week: number; month: number };

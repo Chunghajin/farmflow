@@ -2,14 +2,13 @@ import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
-  periodStarts, resolveFarmKinds, type Freq,
+  periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
 const MODEL = 'gemini-2.5-flash';
 
-// 날짜·기간은 한국 시간 기준 (Edge Function 런타임은 UTC)
-const KST_OFFSET_MIN = 540;
+// 날짜·기간은 한국 시간 기준 (Edge Function 런타임은 UTC → _shared의 KST_OFFSET_MIN 사용)
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const CORS = {

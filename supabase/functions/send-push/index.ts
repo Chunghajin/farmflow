@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { KST_OFFSET_MIN, periodStarts } from '../_shared/checklist.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -190,7 +191,11 @@ Deno.serve(async (req) => {
   }
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-  const today = new Date().toISOString().slice(0, 10);
+  // "오늘"은 한국 날짜 기준 [00:00 KST, 다음 날 00:00 KST). 체크리스트·consultant-rag와 같은 계산.
+  // (예전에는 UTC 날짜를 써서 10:00 KST 실행 시 00:00~08:59 KST 기록이 빠졌다)
+  const { day, nextDay } = periodStarts(new Date(), KST_OFFSET_MIN);
+  const todayStartIso = new Date(day).toISOString();
+  const tomorrowStartIso = new Date(nextDay).toISOString();
 
   // 모든 구독 가져오기
   const { data: subs } = await supabase.from('push_subscriptions').select('*');
@@ -204,13 +209,13 @@ Deno.serve(async (req) => {
   const errors: string[] = [];
 
   for (const sub of subs) {
-    // 오늘 기록 조회
+    // 오늘(KST) 기록 조회
     const { data: records } = await supabase
       .from('records')
       .select('type')
       .eq('user_id', sub.user_id)
-      .gte('created_at', `${today}T00:00:00.000Z`)
-      .lte('created_at', `${today}T23:59:59.999Z`);
+      .gte('created_at', todayStartIso)
+      .lt('created_at', tomorrowStartIso);
 
     const types = new Set((records ?? []).map((r: { type: string }) => r.type));
     const nudges = [];
