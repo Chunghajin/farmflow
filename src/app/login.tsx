@@ -68,6 +68,8 @@ export default function LoginScreen() {
     const { data, error: signupErr } = await supabase.auth.signUp({
       email: toEmail(id),
       password: pw,
+      // DB 트리거(000_base_schema handle_new_user)가 이 이름으로 profiles 행을 만든다
+      options: { data: { name: name.trim() } },
     });
     if (signupErr) { setError(signupErr.message); setLoading(false); return; }
     if (data.user) {
