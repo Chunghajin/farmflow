@@ -82,21 +82,76 @@ def save_notice(sb: Client, tag: str, title: str, body: str, source_url: str) ->
 
 # ── Gemini 요약 ───────────────────────────────────────────────────
 
-# 모델은 GEMINI_MODEL(없으면 기본값), thinking은 GEMINI_THINKING_LEVEL로 정한다. Edge Function(_shared/gemini.ts)과 같은 규칙.
-#   gemini-2.5-* : thinkingBudget 0 / 그 밖: thinkingLevel(기본 low, 'default'면 보내지 않음)
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
-GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "").strip() or DEFAULT_GEMINI_MODEL
+# 모델·대체·thinking 규칙은 Edge Function(_shared/gemini.ts)과 같다.
+#   GEMINI_MODEL          : 기본 모델 (없으면 gemini-3.6-flash)
+#   GEMINI_FALLBACK_MODEL : 기본 모델이 503·429·시간 초과면 한 번 더 시도 (없으면 gemini-3.8-flash, 'none'이면 안 함)
+#   GEMINI_TIMEOUT_MS     : 한 번 호출의 시간 제한 (기본 20초, 대체도 같은 제한)
+#   GEMINI_THINKING_LEVEL : gemini-2.5-* 는 thinkingBudget 0, 그 밖은 thinkingLevel(비우면 3.6은 minimal·그 밖은 low, 'default'면 보내지 않음)
+# 2026-11-27: 새 Gemini 키는 gemini-2.5-flash에 접근하지 못했고(신규 사용자 제한), 3.8-flash는 과부하(503)가 계속됐다.
+DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 THINKING_HEADROOM_TOKENS = 1024   # thinking 토큰도 maxOutputTokens 안에서 쓰이므로 여유를 둔다
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+
+
+def _env(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+GEMINI_MODEL = _env("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+_fb = _env("GEMINI_FALLBACK_MODEL") or DEFAULT_GEMINI_FALLBACK_MODEL
+GEMINI_FALLBACK_MODEL = None if _fb.lower() == "none" or _fb == GEMINI_MODEL else _fb
+try:
+    GEMINI_TIMEOUT_SEC = max(float(_env("GEMINI_TIMEOUT_MS") or 20000), 1) / 1000
+except ValueError:
+    GEMINI_TIMEOUT_SEC = 20.0
+RETRYABLE = {503, 429, "timeout"}
 
 
 def thinking_config(model: str) -> Optional[dict]:
-    level = (os.environ.get("GEMINI_THINKING_LEVEL") or "").strip().lower()
+    level = _env("GEMINI_THINKING_LEVEL").lower()
     if level == "default":
         return None
     if model.startswith("gemini-2.5-"):
         return {"thinkingBudget": 0}
-    return {"thinkingLevel": level or "low"}
+    # 모델마다 가장 낮은 단계: 3.6-flash는 minimal, 그 밖(3.8 등)은 low(3.8은 minimal 미지원)
+    return {"thinkingLevel": level or ("minimal" if model.startswith("gemini-3.6-flash") else "low")}
+
+
+def _gemini_once(model: str, prompt: str, max_tokens: int):
+    """한 번 호출. (텍스트, None) 또는 (None, 상태코드|'timeout'|'error')."""
+    thinking = thinking_config(model)
+    thinking_on = not (thinking and thinking.get("thinkingBudget") == 0)
+    gen_config = {"temperature": 0, "maxOutputTokens": max_tokens + (THINKING_HEADROOM_TOKENS if thinking_on else 0)}
+    if thinking:
+        gen_config["thinkingConfig"] = thinking
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_config},
+                          headers={"x-goog-api-key": GEMINI_KEY}, timeout=GEMINI_TIMEOUT_SEC)
+    except requests.Timeout:
+        return None, "timeout"
+    except requests.RequestException as e:
+        print(f"  ⚠️  Gemini 요청 실패({model}): {type(e).__name__}")
+        return None, "error"
+    if r.status_code != 200:
+        return None, r.status_code
+    parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+    return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip(), None
+
+
+def gemini_text(prompt: str, max_tokens: int):
+    """기본 모델 → (503·429·시간 초과면) 대체 모델. (텍스트|None, 답한 모델|None)."""
+    text, err = _gemini_once(GEMINI_MODEL, prompt, max_tokens)
+    if err is None:
+        return text, GEMINI_MODEL
+    print(f"  ⚠️  Gemini {GEMINI_MODEL}: {err}")
+    if GEMINI_FALLBACK_MODEL and err in RETRYABLE:
+        text, err2 = _gemini_once(GEMINI_FALLBACK_MODEL, prompt, max_tokens)
+        if err2 is None:
+            print(f"  ↪️  대체 모델 {GEMINI_FALLBACK_MODEL}로 요약")
+            return text, GEMINI_FALLBACK_MODEL
+        print(f"  ⚠️  Gemini {GEMINI_FALLBACK_MODEL}: {err2}")
+    return None, None
 
 
 def summarize(title: str, raw: str) -> str:
@@ -106,22 +161,10 @@ def summarize(title: str, raw: str) -> str:
         "핵심 행동 사항이 있으면 포함하세요. **, ##, 인사말 절대 금지.\n\n"
         f"제목: {title}\n내용: {raw[:800]}"
     )
-    thinking = thinking_config(GEMINI_MODEL)
-    thinking_on = not (thinking and thinking.get("thinkingBudget") == 0)
-    gen_config = {"temperature": 0, "maxOutputTokens": 150 + (THINKING_HEADROOM_TOKENS if thinking_on else 0)}
-    if thinking:
-        gen_config["thinkingConfig"] = thinking
-    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_config}
-    try:
-        r = requests.post(GEMINI_URL, json=payload, headers={"x-goog-api-key": GEMINI_KEY}, timeout=40)
-        r.raise_for_status()
-        parts = r.json()["candidates"][0]["content"].get("parts", [])
-        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
-        return text if text else raw[:200]
-    except Exception as e:
-        # 예외 메시지에 요청 URL이 들어갈 수 있지만, 키는 헤더로 보내므로 노출되지 않는다
-        print(f"  ⚠️  Gemini 오류({GEMINI_MODEL}): {e}")
-        return raw[:200] if raw else title
+    text, _model = gemini_text(prompt, 150)
+    if text:
+        return text
+    return raw[:200] if raw else title
 
 
 # ── HTML 유틸 ─────────────────────────────────────────────────────
