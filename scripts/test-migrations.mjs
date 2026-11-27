@@ -1,4 +1,4 @@
-// migration 000~012와 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
+// migration 000~013과 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
 //
 //   node scripts/test-migrations.mjs
 //
@@ -8,7 +8,7 @@
 //   migration 파일에는 들어가지 않는다.
 // - 확인하는 것: 순서대로 적용했을 때 에러 없음, 000·012 재실행 가능, 회원가입 트리거,
 //   테이블별 RLS, 스토리지 본인 폴더 정책, search_legal_docs 반환 형식·권한,
-//   get_subgraph 권한, demo.sql·graph-demo.sql 실행 결과.
+//   get_subgraph 권한, 서버 전용 테이블·트리거 함수 권한 회수(013), demo.sql·graph-demo.sql 실행 결과.
 // - 한계: stub은 Supabase의 실제 auth/storage 스키마와 다르다(컬럼 일부만 있음).
 //   PostgREST·Storage API·GoTrue를 거치는 동작은 확인하지 못한다.
 import { PGlite } from '@electric-sql/pglite';
@@ -70,6 +70,16 @@ GRANT ALL ON ALL TABLES IN SCHEMA storage TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES    TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+
+-- 대시보드 "Enable RLS on new tables automatically"가 만드는 함수 흉내 (013이 EXECUTE를 회수하는지 확인용).
+-- 실제 함수는 이벤트 트리거로 새 테이블에 RLS를 켜지만, 여기서는 이름·반환형·SECURITY DEFINER만 맞춘다.
+CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN END $$;
+
+-- GoTrue가 auth.users에 쓸 때 쓰는 역할 흉내 (트리거 함수 EXECUTE를 회수해도 가입이 되는지 확인용)
+CREATE ROLE supabase_auth_admin NOLOGIN;
+GRANT USAGE ON SCHEMA auth TO supabase_auth_admin;
+GRANT INSERT, SELECT ON auth.users TO supabase_auth_admin;
 `;
 // extensions 스키마 사용 권한은 000이 스키마를 만든 뒤에 준다
 const POST_000_GRANTS = `GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role;`;
@@ -133,8 +143,8 @@ for (const f of files) {
 }
 if (allApplied) record(true, `migration ${files.length}개 순서대로 적용`, files.join(', '));
 
-// 재실행 가능 여부: 000과 012는 다시 실행해도 에러가 없어야 한다
-for (const f of files.filter((f) => /^(000|012)_/.test(f))) {
+// 재실행 가능 여부: 000·012·013은 다시 실행해도 에러가 없어야 한다
+for (const f of files.filter((f) => /^(000|012|013)_/.test(f))) {
   const ok = await execFile(join(MIGRATIONS, f), `${f} 재실행`);
   if (ok) record(true, `${f} 다시 실행해도 에러 없음`);
 }
@@ -153,6 +163,16 @@ await expectOk('회원가입 트리거: profiles 행 자동 생성 (메타데이
   () => db.query(`SELECT id, name FROM profiles ORDER BY name DESC`),
   (r) => (r.rows.length === 2 && r.rows.find((x) => x.id === A)?.name === '농장주A'
     && r.rows.find((x) => x.id === B)?.name === '' ? null : JSON.stringify(r.rows)));
+// 013이 handle_new_user의 EXECUTE를 회수해도, 트리거 실행 때는 권한을 다시 보지 않으므로 가입이 된다
+const C = '44444444-cccc-4ccc-8ccc-000000000004';
+await expectOk('회원가입 트리거(013): EXECUTE 없는 역할(supabase_auth_admin 흉내)이 가입시켜도 profiles 생성',
+  () => db.transaction(async (tx) => {
+    await tx.exec(`SET LOCAL ROLE supabase_auth_admin`);
+    await tx.query(`INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES ($1, 'c@farmflow.local', '{"name":"농장주C"}')`, [C]);
+    await tx.exec(`RESET ROLE`);
+    return tx.query(`SELECT name FROM profiles WHERE id = $1`, [C]);
+  }),
+  (r) => (r.rows[0]?.name === '농장주C' ? null : JSON.stringify(r.rows)));
 
 // ── 3. RLS: profiles ─────────────────────────────────────────────
 await expectOk('profiles: 본인 행만 보임',
@@ -285,9 +305,15 @@ await expectError('search_legal_docs: 로그인 사용자는 실행 권한 없�
 await expectError('search_legal_docs: anon도 실행 권한 없음',
   () => as('anon', null, (tx) => tx.query(`SELECT * FROM search_legal_docs($1::extensions.vector, 1)`, [unit(0)])),
   /permission denied/);
-await expectOk('legal_docs: 로그인 사용자는 테이블을 직접 못 읽음(0행)',
+await expectError('legal_docs(013): 로그인 사용자는 테이블 권한 없음',
   () => as('authenticated', A, (tx) => tx.query(`SELECT id FROM legal_docs`)),
-  (r) => (r.rows.length === 0 ? null : `보인 행 ${r.rows.length}개`));
+  /permission denied/);
+await expectError('legal_docs(013): anon 쓰기도 권한 없음',
+  () => as('anon', null, (tx) => tx.query(`INSERT INTO legal_docs (source, chunk) VALUES ('x', 'x')`)),
+  /permission denied/);
+await expectOk('legal_docs(013): service_role은 그대로 읽음',
+  () => as('service_role', null, (tx) => tx.query(`SELECT count(*)::int AS n FROM legal_docs`)),
+  (r) => (r.rows[0].n === 3 ? null : `${r.rows[0].n}행`));
 await expectOk('legal_docs: HNSW 인덱스 생성됨',
   () => db.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'legal_docs_embedding_idx'`),
   (r) => (/hnsw/.test(r.rows[0]?.indexdef ?? '') ? null : '인덱스 없음'));
@@ -296,15 +322,29 @@ await expectOk('legal_docs: HNSW 인덱스 생성됨',
 await expectOk('get_subgraph: 001 시드만 있으면 0행 (2025-05 날짜라 14일 창 밖)',
   () => as('service_role', null, (tx) => tx.query(`SELECT * FROM get_subgraph(3)`)),
   (r) => (r.rows.length === 0 ? null : `${r.rows.length}행`));
-await expectOk('graph_nodes(012): anon은 0행',
+await expectError('graph_nodes(013): anon은 테이블 권한 없음',
   () => as('anon', null, (tx) => tx.query(`SELECT id FROM graph_nodes`)),
-  (r) => (r.rows.length === 0 ? null : `보인 행 ${r.rows.length}개`));
-await expectError('graph_edges(012): anon 쓰기 거절',
+  /permission denied/);
+await expectError('graph_nodes(013): 로그인 사용자도 테이블 권한 없음',
+  () => as('authenticated', A, (tx) => tx.query(`SELECT id FROM graph_nodes`)),
+  /permission denied/);
+await expectError('graph_edges(013): anon 쓰기 거절',
   () => as('anon', null, (tx) => tx.query(
     // 001 시드의 고정 id를 직접 지정 (SELECT로 고르면 RLS 때문에 0행 insert가 되어 "성공"처럼 보임)
     `INSERT INTO graph_edges (from_node_id, to_node_id, relation_type)
      VALUES ('22222222-0000-0000-0000-000000000001', '11111111-0000-0000-0000-000000000001', 'VISITED')`)),
-  /row-level security|violates/);
+  /permission denied/);
+await expectOk('권한 회수(013): graph_*·legal_docs·시퀀스에 anon/authenticated 권한 0개, 트리거 함수 EXECUTE 없음',
+  () => db.query(`
+    SELECT
+      (SELECT count(*)::int FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.oid IN ('public.graph_nodes'::regclass, 'public.graph_edges'::regclass,
+                        'public.legal_docs'::regclass, 'public.legal_docs_id_seq'::regclass)
+          AND a.grantee IN ('anon'::regrole, 'authenticated'::regrole)) AS table_grants,
+      (SELECT count(*)::int FROM unnest(ARRAY['public.handle_new_user()', 'public.rls_auto_enable()']) f(sig),
+              unnest(ARRAY['anon', 'authenticated']) r(role)
+        WHERE has_function_privilege(r.role, f.sig::regprocedure, 'EXECUTE')) AS fn_exec`),
+  (r) => (r.rows[0].table_grants === 0 && r.rows[0].fn_exec === 0 ? null : JSON.stringify(r.rows[0])));
 await expectError('get_subgraph(012): 로그인 사용자는 실행 권한 없음',
   () => as('authenticated', A, (tx) => tx.query(`SELECT * FROM get_subgraph(3)`)),
   /permission denied/);
