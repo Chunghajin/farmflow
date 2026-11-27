@@ -44,15 +44,30 @@ Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
 
 ## 2. DB 만들기 (migration 적용)
 
-`supabase/migrations/`의 SQL 13개를 **번호 순서대로** 실행합니다.
+`supabase/migrations/`의 SQL 14개를 **번호 순서대로** 실행합니다.
 
 ```
 000_base_schema.sql      ← 기본 테이블, RLS, 벡터 검색, 스토리지 버킷, 가입 트리거
 001_graph_rag.sql ~ 011_push_subscriptions.sql
 012_graph_rls.sql        ← 그래프 테이블 잠금
+013_revoke_api_grants.sql ← 서버 전용 테이블(graph_*, legal_docs)·트리거 함수의 anon/authenticated 권한 회수
 ```
 
-### 방법 A: SQL Editor에 붙여넣기 (추천)
+### 방법 A: Supabase CLI로 한 번에 (추천, DB 비밀번호 불필요)
+
+`npx supabase login`(4-1)을 먼저 해 둡니다. CLI가 임시 접속 역할을 만들어 들어가므로 DB 비밀번호를 묻지 않습니다.
+
+```bash
+npx supabase@latest link --project-ref <ref>
+npx supabase@latest db push --remote        # 적용할 migration 목록을 보여 주고 확인을 받음
+npx supabase@latest migration list --remote # Local·Remote 열이 000~013으로 같으면 완료
+```
+
+- **`--remote`를 꼭 붙입니다.** 빼면 CLI가 로컬 Docker DB(127.0.0.1:54322)에 붙으려다 실패합니다(원격에는 아무것도 적용되지 않음).
+- 적용 이력이 `supabase_migrations.schema_migrations`에 남으므로, 나중에 migration을 추가해도 같은 명령으로 새 것만 적용됩니다.
+- brew로 설치한 `supabase`가 실행 중 죽는 경우가 있어 `npx supabase@latest`로 씁니다.
+
+### 방법 B: SQL Editor에 붙여넣기
 
 1. 대시보드 왼쪽 **SQL Editor** → **New query**
 2. 터미널에서 파일 내용을 클립보드로 복사합니다(macOS).
@@ -60,11 +75,13 @@ Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
    pbcopy < supabase/migrations/000_base_schema.sql
    ```
 3. SQL Editor에 붙여넣고 **Run**을 누릅니다. "Success. No rows returned"가 나오면 다음 파일로 넘어갑니다.
-4. `001` → `002` → … → `012`까지 같은 방법으로 반복합니다.
+4. `001` → `002` → … → `013`까지 같은 방법으로 반복합니다.
 
-> 중간에 에러가 나면 멈추고 에러 메시지를 확인하세요. `000`과 `012`는 다시 실행해도 괜찮지만, `009`와 `011`은 두 번 실행하면 "policy already exists" 에러가 납니다(이미 적용된 것이므로 무시하고 다음으로 넘어가면 됩니다).
+> 이 방법은 적용 이력이 남지 않습니다. 나중에 방법 A로 바꾸면 CLI가 000부터 다시 적용하려고 하니, 한 프로젝트에서는 한 방법만 쓰세요.
+>
+> 중간에 에러가 나면 멈추고 에러 메시지를 확인하세요. `000`, `012`, `013`은 다시 실행해도 괜찮지만, `009`와 `011`은 두 번 실행하면 "policy already exists" 에러가 납니다(이미 적용된 것이므로 무시하고 다음으로 넘어가면 됩니다).
 
-### 방법 B: psql로 한 번에
+### 방법 C: psql로 한 번에
 
 psql이 설치돼 있다면 대시보드 상단 **Connect** 버튼에서 연결 문자열(URI)을 복사해 한 번에 적용할 수 있습니다.
 
@@ -88,8 +105,27 @@ where table_schema = 'public' order by 1;
 
 **Storage** 메뉴에 `quarantine-images` 버킷(Public)도 생겨 있어야 합니다.
 
+RLS와 권한도 확인합니다. 대시보드에서 "Enable RLS on new tables automatically"나 "Grant API access to new tables automatically"를 켰든 껐든 결과는 같아야 합니다.
+
+```sql
+select c.relname,
+       c.relrowsecurity as rls,
+       (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as policies,
+       (select count(*) from aclexplode(c.relacl) a
+         where a.grantee in ('anon'::regrole, 'authenticated'::regrole)) as api_grants
+from pg_class c
+where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+order by 1;
+```
+
+- 11개 모두 `rls`가 `true`
+- `graph_edges`, `graph_nodes`, `legal_docs`는 `policies` 0, `api_grants` 0 (서버 전용, service_role만 접근)
+- 나머지 8개는 `policies` 1 이상(`profiles` 3, `notifications` 2), `api_grants` 16 (접근 제한은 RLS가 담당)
+
+CLI로는 `npx supabase@latest db advisors --remote --type security`로 Supabase 보안 점검을 돌릴 수 있습니다. `get_subgraph`의 `function_search_path_mutable` 경고 하나만 남는 게 현재 정상입니다(실행 권한이 service_role뿐이라 위험도 낮음).
+
 > migration을 실제 프로젝트에 넣기 전에 로컬에서 먼저 돌려 볼 수 있습니다: `npm run test:db`
-> (PGlite라는 메모리 Postgres에 000~012와 seed를 적용하고 RLS를 점검합니다. 네트워크에 아무것도 보내지 않습니다.)
+> (PGlite라는 메모리 Postgres에 000~013과 seed를 적용하고 RLS를 점검합니다. 네트워크에 아무것도 보내지 않습니다.)
 
 ---
 

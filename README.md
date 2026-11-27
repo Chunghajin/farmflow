@@ -109,7 +109,7 @@ supabase secrets set KEY=값                        # 시크릿 등록
 ### 데이터베이스
 새 Supabase 프로젝트를 처음부터 세우는 전체 순서(migration, 시크릿, 함수 배포, 문서 적재, 데모 데이터, Vercel)는 [SETUP.md](SETUP.md)에 있습니다.
 
-- `supabase/migrations/*.sql`을 번호 순서(000 → 012)대로 적용합니다. `npm run test:db`로 메모리 DB(PGlite)에 먼저 적용해 볼 수 있습니다.
+- `supabase/migrations/*.sql`을 번호 순서(000 → 013)대로 적용합니다. `npm run test:db`로 메모리 DB(PGlite)에 먼저 적용해 볼 수 있습니다.
 - 지침 문서 적재: `node scripts/ingest-legal.mjs --title "문서 제목" <파일.pdf|.docx>`(환경변수 `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GEMINI_KEY` 필요)
 - 데모 데이터: `supabase/seed/demo.sql`(데모 계정 UUID 지정 후 실행), `supabase/seed/graph-demo.sql`(감염 전파 그래프)
 
