@@ -9,17 +9,19 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase health endpoint
+      - name: Ping Supabase (실제 DB 쿼리)
+        # publishable 키(시크릿 이름은 예전 그대로 SUPABASE_ANON_KEY)는 apikey 헤더로만 보낸다.
+        # 새 키는 JWT가 아니라서 Authorization: Bearer에 넣지 않는다.
+        # notices는 로그인 사용자만 읽을 수 있어 anon으로는 []가 오지만, PostgREST → Postgres까지 쿼리가 실제로 실행된다.
+        # 200만 성공으로 본다. 키가 틀리거나(401) 프로젝트가 멈췄으면 실패로 드러나게 한다.
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/notices?select=id&limit=1" \
             -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -H "Accept: application/json")
           echo "Status: $STATUS"
-          # 200 또는 404(테이블 없음)도 프로젝트가 살아있다는 의미
-          if [ "$STATUS" = "200" ] || [ "$STATUS" = "404" ] || [ "$STATUS" = "401" ]; then
-            echo "Supabase is alive (status: $STATUS)"
+          if [ "$STATUS" = "200" ]; then
+            echo "Supabase is alive"
           else
             echo "Unexpected status: $STATUS"
             exit 1
