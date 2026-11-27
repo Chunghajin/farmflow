@@ -1,5 +1,7 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
-import { assertGeminiOk, geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { buildConsultantPrompt, clampQuestion, formatDayItems } from './prompt.ts';
+import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
@@ -127,7 +129,7 @@ function toolRecentRecords(rows: RecordRow[], now: Date): string {
     const dayRows = rows
       .filter(r => { const t = new Date(r.created_at).getTime(); return t >= start && t < end; })
       .sort((a, b) => a.created_at.localeCompare(b.created_at));
-    const items = dayRows.map(r => `${r.type}(${r.title})`).join(', ');
+    const items = formatDayItems(dayRows);
     lines.push(`${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}: ${items || '기록 없음'}`);
   }
   return lines.join('\n');
@@ -224,13 +226,13 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 }
 
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
-async function callGeminiText(prompt: string, temperature: number): Promise<GeminiResult> {
-  return await geminiGenerateDetailed('consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
+async function callModelText(prompt: string, temperature: number): Promise<LlmResult> {
+  return await llmGenerateDetailed('text', 'consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
 }
 
 // 평가용 기준선: 자료·규칙 없이 질문만 보낸다 (후처리도 하지 않음)
-async function generateBaselineAnswer(question: string, temperature: number): Promise<GeminiResult> {
-  const r = await callGeminiText(question, temperature);
+async function generateBaselineAnswer(question: string, temperature: number): Promise<LlmResult> {
+  const r = await callModelText(question, temperature);
   return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
 }
 
@@ -239,34 +241,10 @@ async function generateConsultantAnswer(
   toolResults: Record<string, string>,
   temperature: number = DEFAULT_TEMPERATURE,
   todayLabel: string = '',
-): Promise<GeminiResult> {
-  const sections: string[] = [];
-  if (toolResults.farm) sections.push(`=== 우리 농장 정보 ===\n${toolResults.farm}`);
-  if (toolResults.checklist) sections.push(`=== 방역 체크리스트 현황 (${todayLabel} 기준, 우리 농장 축종에 해당하는 항목만) ===\n${toolResults.checklist}`);
-  if (toolResults.records) sections.push(`=== 최근 7일 방역 기록 (날짜별, "기록 없음"은 그날 저장된 기록이 하나도 없다는 뜻) ===\n${toolResults.records}`);
-  if (toolResults.vector) sections.push(`=== 관련 법령·지침 ===\n${toolResults.vector}`);
-  if (toolResults.kahis) sections.push(`=== 지역 발생 현황 (KAHIS) ===\n${toolResults.kahis}`);
+): Promise<LlmResult> {
+  const prompt = buildConsultantPrompt(question, toolResults, todayLabel);
 
-  const context = sections.join('\n\n');
-  const hasFarmData = !!(toolResults.records || toolResults.checklist);
-
-  const prompt = `당신은 농장주를 돕는 가축방역 전문 도우미입니다. 오늘은 ${todayLabel}입니다.
-${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음)\n'}
-질문: ${question}
-
-[답변 규칙 — 절대 준수]
-- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
-- 가축의 증상·폐사·질병 의심에 관한 질문에는 병명을 진단하거나 단정하지 말 것. 즉시 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 첫 부분에서 안내
-- 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로, 보상금 감액 위험이 있는 필수 항목부터 순서대로 제시
-- 특정 기록이 빠진 날을 물으면 최근 7일 방역 기록에서 해당 기록이 없는 날짜만 정확히 말하고, 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것
-- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
-- 근거가 있을 때 ${hasFarmData ? '우리 농장 축종·기록을 바탕으로 ' : ''}해야 할 것 ①②③ 번호로 2~3가지
-- 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
-- 법 조항 번호 절대 금지
-- "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
-- 인사말·마무리 인사 없이 첫 문장부터 바로 답변`;
-
-  const r = await callGeminiText(prompt, temperature);
+  const r = await callModelText(prompt, temperature);
   const text = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
   return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
@@ -286,7 +264,7 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json();
-    const question = body?.question;
+    const question = clampQuestion(body?.question);   // 1,000자 상한 (prompt.ts)
     if (!question) throw new Error('질문이 없습니다.');
     const evalOpts = parseEvalOptions(req, body?.eval);
     const temperature = evalOpts?.temperature ?? DEFAULT_TEMPERATURE;
@@ -294,7 +272,7 @@ Deno.serve(async (req) => {
     // 평가 기준선: 도구·자료·규칙 없이 바로 답변
     if (evalOpts && !evalOpts.useContext) {
       const r = await generateBaselineAnswer(question, temperature);
-      return respond({ answer: r.text, model: r.model, modelFallback: r.fallback, sources: [], toolsUsed: [], eval: evalOpts });
+      return respond({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, sources: [], toolsUsed: [], eval: evalOpts });
     }
 
     // Step 1: Plan
@@ -331,6 +309,7 @@ Deno.serve(async (req) => {
 
     return respond({
       answer: r.text,
+      provider: r.provider,      // 실제로 답한 공급자 (ysai | gemini)
       model: r.model,            // 실제로 답한 생성 모델 (평가 CSV의 model 열)
       modelFallback: r.fallback, // 대체 모델로 답했는지
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
