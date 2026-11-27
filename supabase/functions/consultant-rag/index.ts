@@ -198,6 +198,17 @@ function toolChecklist(rows: RecordRow[], kinds: Set<string> | null, now: Date):
 }
 
 // ── Tool 2: Vector DB — 방역 지침·법령 검색 ───────────────────────
+// 지침 검색은 질문과 상관없이 항상 실행하고, 유사도가 기준값보다 낮은 조각은 버린다. 남은 게 없으면 지침 없이 답한다.
+// 기준값 0.68 (RAG_MIN_SIMILARITY로 변경). 2026-11-28 평가 질문 10개로 정했다:
+//   관련 있음 q05 0.827, q06 0.818, q02 0.780, q07 0.779, q10 0.748, q03 0.717, q04 0.707 (1위 유사도)
+//   관련 없음 q08(사료비) 0.626, q01(체크리스트 질문) 0.671 → 모두 버려짐
+//   예전에는 질문 키워드(법·규정·소독…)가 있을 때만 검색해서 "출입기록부" 같은 질문이 지침을 못 찾았다.
+const DEFAULT_MIN_SIMILARITY = 0.68;
+function minSimilarity(): number {
+  const n = Number(Deno.env.get('RAG_MIN_SIMILARITY'));
+  return Number.isFinite(n) && n > 0 && n < 1 ? n : DEFAULT_MIN_SIMILARITY;
+}
+
 async function toolVectorSearch(query: string): Promise<{ text: string; sources: Source[] }> {
   const embedding = await embedQuery(query);
   const { data, error } = await adminClient().rpc('search_legal_docs', {
@@ -205,7 +216,15 @@ async function toolVectorSearch(query: string): Promise<{ text: string; sources:
     match_count: 3,
   });
   if (error || !data || data.length === 0) return { text: '', sources: [] };
-  const sources: Source[] = (data as any[]).map(row => ({
+  const threshold = minSimilarity();
+  const kept = (data as any[]).filter(row => Number(row.similarity) >= threshold);
+  console.log(JSON.stringify({ rag_vector: {
+    threshold,
+    kept: kept.map(r => Number(Number(r.similarity).toFixed(4))),
+    dropped: (data as any[]).filter(r => Number(r.similarity) < threshold).map(r => Number(Number(r.similarity).toFixed(4))),
+  } }));
+  if (kept.length === 0) return { text: '', sources: [] };
+  const sources: Source[] = kept.map(row => ({
     source: String(row.source ?? ''),
     chunk: String(row.chunk ?? ''),
   }));
@@ -297,11 +316,13 @@ Deno.serve(async (req) => {
     })();
 
     const promises: Promise<void>[] = [farmTask];
-    if (planResult.useVector) {
+    // 지침 검색은 항상 (유사도 기준값으로 거른다). planResult.useVector는 기록 조회 판단에만 쓰인다
+    {
+      // 항상 실행하므로, 임베딩 한도(하루 1,000건) 등으로 실패해도 답변 전체를 막지 않고 지침 없이 답한다
       promises.push(toolVectorSearch(question).then(r => {
         if (r.text) toolResults.vector = r.text;
         sources = r.sources;
-      }));
+      }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
     }
     if (planResult.useKahis) {
       promises.push(toolMafraOutbreakRisk(planResult.region).then(r => { if (r) toolResults.kahis = r; }));
