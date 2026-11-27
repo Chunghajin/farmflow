@@ -1,6 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { groundingRules } from '../_shared/grounding.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -118,36 +119,31 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
 async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<LlmResult> {
   const gradeNote = grade === 'incorrect'
-    ? '(참고: 검색된 법령 문서가 질문과 완전히 일치하지 않아 일반 법령 지식을 보완하여 답변합니다)\n\n'
+    ? '(참고: 검색된 법령 문서가 질문과 맞지 않을 수 있습니다. 질문에 맞는 근거가 없으면 확인하기 어렵다고 답하세요)\n\n'
     : '';
 
   const contextBlock = context
     ? `=== 관련 법령 ===\n${context}\n================\n\n`
-    : '';
+    : '(제공된 법령·지침 자료 없음)\n\n';
 
   const prompt = `아래 참고 내용을 바탕으로 농장주 질문에 답해주세요.
 ${gradeNote}${contextBlock}
-[과태료 기준 — 가축전염병예방법 제60조, 반드시 이 금액 기준으로 답변]
-⚠️ "가축 평가액의 X%"는 보상금 감액 기준이지 과태료가 아닙니다. 과태료는 아래 고정 금액입니다.
-- 소독 의무 위반: 300만원 이하 (위반 횟수별 1차 50만·2차 100만·3차 200만원)
-- 신고 의무 위반·지연: 500만원 이하 (1차 100만·2차 300만·3차 500만원)
-- 이동 제한 위반: 1,000만원 이하
-- 출입자 기록 미작성: 300만원 이하 (1차 50만·2차 100만·3차 200만원)
-- 이의제기 기한: 과태료 통지 후 60일 이내
-
 질문: ${question}
+
+[근거 규칙 — 절대 준수]
+${groundingRules('관련 법령 자료')}
 
 [출력 규칙 — 반드시 지켜주세요]
 ✅ 초등학생도 이해할 수 있는 쉬운 말
-✅ 첫 문장에서 바로 결론 (과태료 금액 또는 이의신청 가능 여부)
-✅ 해야 할 행동 ①② 두 가지만
+✅ 첫 문장에서 바로 결론 (자료에 있으면 과태료 금액·이의신청 가능 여부, 없으면 확인하기 어렵다는 말)
+✅ 근거가 있을 때만 해야 할 행동 ①② 두 가지
 ✅ 3~4문장으로 끝낼 것
 ❌ 법령 조항 번호 절대 금지 (예: 제53조, 질서위반행위규제법 등 쓰지 말 것)
 ❌ 헤더(##, **굵게**) 절대 금지
 ❌ 인사말·마무리 인사 금지
 
-[좋은 답변 예시]
-"축사 소독을 안 하면 최대 200만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
+[좋은 답변 예시 — 자료에 "소독 미실시 과태료 ○○만원 이하"가 있을 때. ○○ 자리에는 자료의 숫자만 쓸 것]
+"축사 소독을 안 하면 최대 ○○만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
 
 
   const r = await llmGenerateDetailed('text', 'defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });

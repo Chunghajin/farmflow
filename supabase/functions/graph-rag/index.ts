@@ -1,6 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { groundingRules, NO_BASIS } from '../_shared/grounding.ts';
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function fetchMafraOutbreaks(): Promise<string | null> {
@@ -70,8 +71,9 @@ async function analyzeWithGemini(question: string, subgraph: string): Promise<Ll
 질문: ${question}
 
 [답변 규칙]
+- 제공된 자료가 없는 일반 지식 질문이다. 널리 확립된 사실만 답하고, 확실하지 않은 수치(일수·비율·거리)는 쓰지 말 것. 모르거나 기관·지침마다 다를 수 있으면 "${NO_BASIS}"라고 말하고 가축방역기관이나 긴급행동지침(SOP)에서 확인하라고 안내
+- 수치를 쓸 때는 "일반적으로 알려진 값"임을 밝히고, 지역·상황별 기준은 가축방역기관에서 확인하라고 덧붙일 것
 - 쉬운 말로 3문장 이내
-- 구체적 수치(일수·비율·거리) 반드시 포함
 - **, ## 쓰지 말 것
 - 특정 차량 번호나 농장 이름은 언급하지 말 것
 - 인사말 없이 바로 답변`
@@ -84,8 +86,10 @@ ${subgraph}
 질문: ${question}
 
 [답변 규칙]
+${groundingRules('이동 기록과 방역 공지')}
+- 이동 기록에 없는 차량·농장·날짜는 지어내지 말 것. 관련 기록이 없으면 "관련 이동 기록이 없습니다"라고 말할 것
 - 쉬운 말로 3문장 이내
-- 위험 차량·농장 이름과 날짜 꼭 언급
+- 기록에 있는 위험 차량·농장 이름과 날짜는 꼭 언급
 - '내 농장 인근 방역 공지' 섹션이 있으면 해당 내용을 반드시 반영해 위험도 평가에 포함
 - **, ## 쓰지 말 것
 - 인사말 없이 바로 답변`;

@@ -1,6 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { groundingRules } from '../_shared/grounding.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -99,7 +100,7 @@ ${hasContext ? `\n=== 법령·지침 자료 ===\n${context}\n================\n`
 농장주 질문: ${question}
 
 [답변 규칙 — 절대 준수]
-- 위에 제공된 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용(기록 항목, 보관 기간, 설치 위치 등)은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 관할 시군 방역부서나 가축방역기관에 확인하라고 안내
+${groundingRules('법령·지침 자료(기록 항목, 보관 기간, 설치 위치 등)')}
 - 보상금·과태료 금액은 질문이 직접 묻지 않으면 다루지 말 것
 - 기록해야 할 항목이 여럿이면 1. 2. 3. 번호로 한 줄씩 나열(최대 6개), 각 항목은 짧게
 - 보관 기간·주기 같은 수치는 자료에 있을 때만 그대로 적을 것
@@ -120,20 +121,13 @@ ${hasContext ? `\n=== 법령·지침 자료 ===\n${context}\n================\n`
 async function generateAnswer(question: string, context: string): Promise<LlmResult> {
   const hasContext = context && context.length > 50;
   const prompt = `당신은 축산 농가를 돕는 가축방역 안내 도우미입니다.
-${hasContext ? `아래 법령 자료와 최신 검색 결과를 참고하여 답변하세요.\n\n=== 법령 자료 ===\n${context}\n================\n\n` : ''}
-[핵심 법령 사실 — 법령 자료에 없더라도 이 내용은 정확하게 답변하세요]
-- 신고 시기: 가축전염병 의심 즉시 신고가 원칙. 법령에 특정 몇 시간 제한 없음. "지체 없이"가 기준.
-- AI(닭·오리) 신고 기준: 하루 폐사율이 평소보다 급격히 높아지면 즉시 신고.
-- 살처분 보상금 기본: 가축 평가액(시가)의 80%. 방역 우수 시 최대 100%, 방역 미흡 시 감액. 최저 보장은 20%.
-- 보상금 신청 기한: 살처분 집행 후 통상 1개월 이내(지자체별 상이). 최대 6개월 이내 신청.
-- "100분의 5" 같은 수치는 보상금 감액 비율이지, 보상금 지급액이 아님.
-- 보상금과 과태료는 별개: 보상금 감액이 곧 과태료가 아님.
-
+${hasContext ? `\n=== 법령 자료 ===\n${context}\n================\n` : '\n(제공된 법령 자료 없음)\n'}
 농장주 질문: ${question}
 
-[답변 규칙]
+[답변 규칙 — 절대 준수]
+${groundingRules('법령 자료')}
 - 쉬운 말로 3문장 이내
-- 구체적 숫자(금액·기한·비율)는 반드시 포함
+- 자료에 있는 구체적 숫자(금액·기한·비율)는 그대로 포함
 - 법 조항 번호 쓰지 말 것
 - **, ##, 목록 기호 쓰지 말 것
 - 인사말 없이 바로 답변`;
