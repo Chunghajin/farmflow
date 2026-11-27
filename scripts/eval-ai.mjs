@@ -12,11 +12,13 @@
 //
 // 결과 파일 3개 (scripts/eval-results/)
 //   eval-<시각>.csv        전체 결과(조건 포함). 채점이 끝나기 전에는 채점자에게 주지 말 것
-//   eval-<시각>-blind.csv  블라인드 채점용: 조건 열·sources·tools_used·latency_ms·status·error를 빼고
+//   eval-<시각>-blind.csv  블라인드 채점용: 조건 열·model·sources·tools_used·latency_ms·status·error를 빼고
 //                          행을 무작위로 섞은 사본. answer_id(A01~)와 빈 채점 칸이 있다
 //   eval-<시각>-key.csv    정답 키: answer_id ↔ 질문·조건. 채점이 끝난 뒤 answer_id로 blind와 맞춰 본다
 // (sources·tools_used는 farmflow 조건에서만 값이 있고, latency_ms는 farmflow가 더 느려 조건이 드러나므로 숨김.
 //  전체 결과는 질문마다 조건 순서대로 저장되므로 행 순서도 섞는다. 기준: scripts/eval-rubric.md)
+// model 열은 실제로 답한 생성 모델이다(GEMINI_MODEL, 과부하·한도·시간 초과면 GEMINI_FALLBACK_MODEL).
+// model_fallback이 true인 행은 대체 모델이 답한 것이므로 조건 비교에서 따로 본다.
 //
 // 옵션
 //   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
@@ -43,12 +45,12 @@ const SCORE_COLUMNS = ['정확성', '근거제시', '환각억제', '농장맞�
 // 정답 키: 블라인드에서 숨긴 정보 전부
 const KEY_COLUMNS = [
   'answer_id', 'question_id', 'condition_id', 'condition', 'use_context', 'temperature',
-  'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'model', 'model_fallback', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 const COLUMNS = [
   'question_id', 'question', 'expected', 'notes', 'condition_id', 'condition', 'use_context', 'temperature',
-  'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'model', 'model_fallback', 'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 // ── 인자·환경변수 ────────────────────────────────────────────────
@@ -155,6 +157,8 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token }, question
       status: applied ? 'ok' : 'eval_ignored',
       error: applied ? '' : '서버가 평가 옵션을 적용하지 않음(EVAL_KEY 확인)',
       answer: json.answer ?? '',
+      model: json.model ?? '',
+      modelFallback: json.modelFallback === true,
       sources: Array.isArray(json.sources) ? json.sources.map(s => s?.source ?? '').filter(Boolean).join(' ; ') : '',
       tools: Array.isArray(json.toolsUsed) ? json.toolsUsed.join(' ; ') : '',
     };
@@ -226,6 +230,8 @@ async function main() {
         condition: cond.condition,
         use_context: cond.useContext,
         temperature: cond.temperature,
+        model: r.model ?? '',
+        model_fallback: r.modelFallback ?? '',
         answer: r.answer ?? '',
         sources: r.sources ?? '',
         tools_used: r.tools ?? '',
@@ -233,7 +239,7 @@ async function main() {
         status: r.status,
         error: r.error ?? '',
       });
-      console.log(`  [${n}/${total}] ${q.id} ${cond.condition} t=${cond.temperature} → ${r.status} (${r.latency}ms)`);
+      console.log(`  [${n}/${total}] ${q.id} ${cond.condition} t=${cond.temperature} → ${r.status} (${r.latency}ms${r.model ? `, ${r.model}${r.modelFallback ? ' 대체' : ''}` : ''})`);
       if (n < total && args.delay > 0) await sleep(args.delay);
     }
   }
