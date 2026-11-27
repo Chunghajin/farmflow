@@ -15,7 +15,9 @@
 //                        source는 앱의 "참고한 지침"과 AI 답변의 출처 표시에 그대로 보인다.
 //   --sections <json>    문서별로 넣을 장·절을 고른다 (예: scripts/sop-sections.json).
 //                        파일명이 설정의 file과 같은 문서만 적용되고, 설정에 없는 파일은 전체를 넣는다.
-//   --batch-size <n>     임베딩 묶음 크기 (기본 50, 최대 100). batchEmbedContents 한 번에 보내는 청크 수.
+//   --batch-size <n>     임베딩 묶음 크기 (기본 20, 최대 100). batchEmbedContents 한 번에 보내는 청크 수.
+//   --tpm <n>            분당 임베딩 토큰 예산 (기본 24000). 최근 60초에 보낸 토큰이 이 값을 넘지 않게 기다린다.
+//   --rpm <n>            분당 임베딩 요청 예산 (기본 90). 청크 하나를 요청 하나로 센다(보수적으로).
 //   --append             새 청크만 추가하고, 이번 결과에 없는 기존 청크(같은 source)를 지우지 않는다.
 //   --dry-run            텍스트 추출·청크 나누기까지만 하고 결과를 보여 준다. 키가 없어도 되고 DB·Gemini를 부르지 않는다.
 //
@@ -24,6 +26,12 @@
 //   2. 이번 청크 중 DB에 없는 것만 묶음으로 임베딩하고, 묶음마다 바로 저장한다.
 //   3. (기본) 이번 결과에 없는 예전 청크와 중복 청크를 지운다. → 다시 실행해도 결과가 같다.
 //   임베딩 한도(429) 등으로 중간에 멈추면, 같은 명령을 다시 실행하면 저장된 청크는 건너뛰고 나머지만 넣는다.
+//
+// 임베딩 한도 (AI Studio 무료 등급, gemini-embedding-001, 2026-11-28): 분당 100건, 분당 토큰 30K, 하루 1,000건
+//   500자 청크는 약 320~390토큰이다(한국어 약 1.3~1.6자당 1토큰). 예전 기본값(50개 묶음, 1초 간격)은 두 번째 묶음에서
+//   분당 30K를 넘었다. 그래서 묶음을 20개(약 7.7K 토큰)로 줄이고, 최근 60초 동안 보낸 토큰·요청을 세어
+//   예산(30K·100의 80~90%)을 넘기 전에 기다린다. 토큰은 글자 수 ÷ 1.3으로 넉넉하게 어림한다.
+//   하루 1,000건은 청크 수로 센다고 보고, 넣을 청크가 900개를 넘으면 미리 알린다(다음 날 같은 명령으로 이어서 넣으면 된다).
 //
 // 예)
 //   node scripts/ingest-legal.mjs --dry-run --sections scripts/sop-sections.json ../sop-docs/*
@@ -41,14 +49,18 @@ const CHUNK_OVERLAP     = 50;    // 앞 청크 끝부분 중복 (문맥 연결�
 const MIN_CHUNK         = 50;    // 이보다 짧은 조각은 버림
 const EMBED_MODEL       = 'gemini-embedding-001';
 const EMBED_DIM         = 768;   // legal_docs.embedding vector(768)
-const DEFAULT_BATCH     = 50;
+const DEFAULT_BATCH     = 20;    // 약 7.7K 토큰 (분당 토큰 30K 안에서 분당 3묶음)
 const MAX_BATCH         = 100;   // batchEmbedContents 한 요청의 최대 개수
-const BATCH_DELAY_MS    = 1000;  // 묶음 사이 대기 (분당 요청·토큰 한도 대비)
+const BATCH_DELAY_MS    = 1000;  // 묶음 사이 최소 간격
+export const EMBED_LIMITS = { tokensPerMinute: 30_000, requestsPerMinute: 100, requestsPerDay: 1_000 };   // 무료 등급
+const DEFAULT_TPM       = 24_000;   // 분당 토큰 예산 (한도의 80%)
+const DEFAULT_RPM       = 90;       // 분당 요청 예산 (한도의 90%)
+const CHARS_PER_TOKEN   = 1.3;      // 토큰 어림 (실측 1.58자/토큰보다 보수적으로)
 const MAX_RETRIES       = 6;
 
 // ── 인자 파싱 ────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const opts = { title: null, sections: null, batchSize: DEFAULT_BATCH, append: false, dryRun: false, files: [] };
+  const opts = { title: null, sections: null, batchSize: DEFAULT_BATCH, tpm: DEFAULT_TPM, rpm: DEFAULT_RPM, append: false, dryRun: false, files: [] };
   const takeValue = (i, name) => {
     const v = argv[i + 1];
     if (!v || v.startsWith('--')) fail(`${name} 뒤에 값을 적어 주세요.`);
@@ -60,6 +72,8 @@ function parseArgs(argv) {
     else if (a.startsWith('--title=')) opts.title = a.slice('--title='.length);
     else if (a === '--sections') opts.sections = takeValue(i++, '--sections');
     else if (a === '--batch-size') opts.batchSize = Number(takeValue(i++, '--batch-size'));
+    else if (a === '--tpm') opts.tpm = Number(takeValue(i++, '--tpm'));
+    else if (a === '--rpm') opts.rpm = Number(takeValue(i++, '--rpm'));
     else if (a === '--append') opts.append = true;
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '-h' || a === '--help') { printUsage(); process.exit(0); }
@@ -70,6 +84,8 @@ function parseArgs(argv) {
   if (opts.title && opts.files.length > 1) {
     fail('--title은 파일을 하나만 넣을 때 쓸 수 있습니다. 여러 파일은 --sections 설정의 title을 쓰세요.');
   }
+  if (!Number.isInteger(opts.tpm) || opts.tpm < 1000) fail('--tpm은 1000 이상 정수여야 합니다.');
+  if (!Number.isInteger(opts.rpm) || opts.rpm < 1) fail('--rpm은 1 이상 정수여야 합니다.');
   if (!Number.isInteger(opts.batchSize) || opts.batchSize < 1 || opts.batchSize > MAX_BATCH) {
     fail(`--batch-size는 1~${MAX_BATCH} 사이 정수여야 합니다.`);
   }
@@ -77,7 +93,7 @@ function parseArgs(argv) {
 }
 
 function printUsage() {
-  console.log(`사용법: node scripts/ingest-legal.mjs [--title "문서 제목"] [--sections 설정.json] [--batch-size 50] [--append] [--dry-run] <파일> ...
+  console.log(`사용법: node scripts/ingest-legal.mjs [--title "문서 제목"] [--sections 설정.json] [--batch-size 20] [--tpm 24000] [--rpm 90] [--append] [--dry-run] <파일> ...
 필요한 환경변수: SUPABASE_URL, SUPABASE_SERVICE_KEY, GEMINI_KEY (--dry-run이면 불필요)
 지원 형식: .pdf .docx .txt .md`);
 }
@@ -333,6 +349,31 @@ export function buildDocumentChunks({ rawPages, text }, doc) {
 // ── 6. 임베딩 (batchEmbedContents, 429·5xx는 기다렸다가 재시도) ──
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const estimateTokens = (texts) => texts.reduce((n, t) => n + Math.ceil(t.length / CHARS_PER_TOKEN), 0);
+
+// 최근 windowMs 동안 보낸 토큰·요청 수를 세어, 다음 묶음을 보내면 예산을 넘을 때 기다린다.
+// 묶음 하나가 예산보다 크면 창이 비었을 때 보낸다(멈추지 않게).
+export function makeRatePacer({ tokensPerMinute = DEFAULT_TPM, requestsPerMinute = DEFAULT_RPM, windowMs = 60_000,
+  now = () => Date.now(), sleepFn = sleep, log = () => {} } = {}) {
+  const sent = [];   // { at, tokens, requests }
+  const prune = (t) => { while (sent.length && t - sent[0].at >= windowMs) sent.shift(); };
+  const sum = (k) => sent.reduce((n, x) => n + x[k], 0);
+  return {
+    async wait(tokens, requests = 1) {
+      for (;;) {
+        const t = now();
+        prune(t);
+        const fits = !sent.length || (sum('tokens') + tokens <= tokensPerMinute && sum('requests') + requests <= requestsPerMinute);
+        if (fits) { sent.push({ at: t, tokens, requests }); return; }
+        const waitMs = Math.max(1, sent[0].at + windowMs - t);
+        log(`\n   ⏸  분당 한도 대비 ${Math.ceil(waitMs / 1000)}초 대기 (최근 1분 ${sum('tokens').toLocaleString()}토큰·${sum('requests')}건, 다음 묶음 약 ${tokens.toLocaleString()}토큰)`);
+        await sleepFn(waitMs);
+      }
+    },
+    get window() { prune(now()); return { tokens: sum('tokens'), requests: sum('requests') }; },
+  };
+}
+
 export function makeGeminiEmbedder(geminiKey, { log = (m) => process.stdout.write(m) } = {}) {
   return async function embedBatch(texts) {
     for (let attempt = 1; ; attempt++) {
@@ -404,7 +445,7 @@ export function makeSupabaseStore(supabase) {
 // 문서 하나를 DB와 맞춘다. 이미 있는 청크는 건너뛰고(이어서 넣기), 없는 것만 묶음으로 임베딩해 바로 저장한다.
 // append가 아니면 이번 결과에 없는 예전 청크와 중복 청크를 마지막에 지운다.
 export async function syncDocument({ source, chunks, store, embedBatch, batchSize = DEFAULT_BATCH, append = false,
-  delayMs = BATCH_DELAY_MS, log = () => {} }) {
+  delayMs = BATCH_DELAY_MS, pacer = null, log = () => {} }) {
   const unique = [...new Set(chunks)];
   const existing = await store.fetchExisting(source);
   const have = new Map();
@@ -420,6 +461,7 @@ export async function syncDocument({ source, chunks, store, embedBatch, batchSiz
   let inserted = 0;
   for (let i = 0; i < todo.length; i += batchSize) {
     const batch = todo.slice(i, i + batchSize);
+    if (pacer) await pacer.wait(estimateTokens(batch), batch.length);   // 분당 토큰·요청 예산
     const vectors = await embedBatch(batch);
     await store.insert(batch.map((chunk, j) => ({ source, chunk, embedding: vectors[j] })));
     inserted += batch.length;
@@ -471,8 +513,12 @@ async function main() {
   const store = opts.dryRun ? null
     : makeSupabaseStore(createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } }));
   const embedBatch = opts.dryRun ? null : makeGeminiEmbedder(GEMINI_KEY);
+  // 파일이 여러 개여도 분당 예산은 하나로 센다
+  const pacer = opts.dryRun ? null
+    : makeRatePacer({ tokensPerMinute: opts.tpm, requestsPerMinute: opts.rpm, log: (m) => process.stdout.write(m) });
 
   let totalChunks = 0;
+  let totalTokens = 0;
   const failed = [];
 
   for (const file of opts.files) {
@@ -512,11 +558,12 @@ async function main() {
         const samples = unique.length > 4 ? [unique[Math.floor(unique.length * 0.3)], unique[Math.floor(unique.length * 0.7)]] : unique.slice(0, 2);
         samples.forEach((c, i) => console.log(`   ── 샘플 ${i + 1} ──\n   ${c.replace(/\n/g, '\n   ')}`));
         totalChunks += unique.length;
+        totalTokens += estimateTokens(unique);
         continue;
       }
 
       const r = await syncDocument({
-        source, chunks: unique, store, embedBatch, batchSize: opts.batchSize, append: opts.append,
+        source, chunks: unique, store, embedBatch, batchSize: opts.batchSize, append: opts.append, pacer,
         log: (m) => process.stdout.write(m),
       });
       console.log(`   ✅ 완료: 새로 ${r.inserted}개, 그대로 ${r.kept}개, 삭제 ${r.deleted}개 → source 청크 ${r.total}개`);
@@ -529,6 +576,13 @@ async function main() {
   }
 
   console.log(`\n${opts.dryRun ? '🔍 미리보기' : '🎉 완료'}: 파일 ${opts.files.length - failed.length}/${opts.files.length}개, 청크 ${totalChunks}개`);
+  if (opts.dryRun && totalChunks) {
+    const minutes = Math.max(totalTokens / opts.tpm, totalChunks / opts.rpm);
+    console.log(`   임베딩 예상: 약 ${totalTokens.toLocaleString()}토큰(글자 ÷ ${CHARS_PER_TOKEN}), 묶음 ${opts.batchSize}개씩, 분당 ${opts.tpm.toLocaleString()}토큰·${opts.rpm}건 예산이면 약 ${Math.ceil(minutes)}분`);
+    if (totalChunks > EMBED_LIMITS.requestsPerDay * 0.9) {
+      console.log(`   ⚠️  청크 ${totalChunks}개는 무료 등급 하루 한도(${EMBED_LIMITS.requestsPerDay.toLocaleString()}건)에 가깝거나 넘습니다. 하루에 다 못 넣으면 다음 날 같은 명령으로 이어서 넣습니다.`);
+    }
+  }
   if (failed.length) {
     console.log(`실패한 파일: ${failed.join(', ')}`);
     process.exit(1);

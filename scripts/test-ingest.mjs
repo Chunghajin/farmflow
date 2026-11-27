@@ -8,8 +8,9 @@
 // - 정리: 이번 결과에 없는 예전 청크·중복 청크 삭제, --append면 삭제 안 함
 // - PDF 쪽 정리: 반복 머리말, 쪽 번호, 목차 점선, 세로 글자 제거
 // - --sections 쪽 범위 계산: pageOffset, 경계 쪽 포함 규칙, 같은 쪽에서 시작하는 절
+// - 분당 한도 조절(pacer): 최근 60초 토큰·요청이 예산을 넘으면 기다림 (가짜 시계)
 import {
-  syncDocument, cleanPdfPages, sectionPageRanges, chunkText, detectPrintedPage, findDocConfig, loadSectionsConfig,
+  syncDocument, makeRatePacer, estimateTokens, EMBED_LIMITS, cleanPdfPages, sectionPageRanges, chunkText, detectPrintedPage, findDocConfig, loadSectionsConfig,
 } from './ingest-legal.mjs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -148,6 +149,38 @@ const sync = (o) => syncDocument({ delayMs: 0, ...o });
   // macOS 파일명은 NFD로 올 수 있다
   const nfd = '/x/' + '럼피스킨 긴급행동지침(SOP) 전문 240719 개정.pdf'.normalize('NFD');
   check('설정: NFD 파일명도 같은 문서로 찾음', findDocConfig(cfg, nfd)?.pageOffset === 5);
+}
+
+// ── 9. 분당 한도 조절 (가짜 시계) ─────────────────────────────────
+{
+  check('한도 상수: 임베딩 분당 30K 토큰·100건, 하루 1,000건', EMBED_LIMITS.tokensPerMinute === 30000 && EMBED_LIMITS.requestsPerMinute === 100 && EMBED_LIMITS.requestsPerDay === 1000);
+  const chunk500 = '가'.repeat(500);
+  check('토큰 어림: 500자 청크 ≈ 385토큰(÷1.3), 20개 묶음 ≈ 7.7K', estimateTokens([chunk500]) === 385 && estimateTokens(Array(20).fill(chunk500)) === 7700);
+  let t = 0; const sleeps = [];
+  const pacer = makeRatePacer({ tokensPerMinute: 24000, requestsPerMinute: 90, now: () => t, sleepFn: async (ms) => { sleeps.push(ms); t += ms; } });
+  for (let i = 0; i < 3; i++) { await pacer.wait(7700, 20); t += 1000; }
+  check('pacer: 7.7K 묶음 3개(23.1K)는 기다리지 않음', sleeps.length === 0, JSON.stringify(sleeps));
+  await pacer.wait(7700, 20);
+  check('pacer: 4번째 묶음은 첫 묶음이 60초 창을 벗어날 때까지 기다림', sleeps.length === 1 && sleeps[0] === 57000, JSON.stringify(sleeps));
+  const w = pacer.window;
+  check('pacer: 대기 후 최근 1분 합계가 예산 이하', w.tokens <= 24000 && w.requests <= 90, JSON.stringify(w));
+  // 분당 요청 예산: 토큰이 작아도 90건을 넘기면 기다림
+  let t2 = 0; const s2 = [];
+  const p2 = makeRatePacer({ tokensPerMinute: 24000, requestsPerMinute: 90, now: () => t2, sleepFn: async (ms) => { s2.push(ms); t2 += ms; } });
+  await p2.wait(100, 50); await p2.wait(100, 40); await p2.wait(100, 1);
+  check('pacer: 분당 요청 90건을 넘기면 기다림', s2.length === 1 && s2[0] === 60000, JSON.stringify(s2));
+  // 묶음 하나가 예산보다 커도 창이 비었으면 보냄(멈추지 않음)
+  let t3 = 0; const s3 = [];
+  const p3 = makeRatePacer({ tokensPerMinute: 24000, now: () => t3, sleepFn: async (ms) => { s3.push(ms); t3 += ms; } });
+  await p3.wait(30000, 1);
+  check('pacer: 예산보다 큰 묶음도 창이 비었으면 바로 보냄', s3.length === 0);
+  // syncDocument가 묶음마다 pacer를 거침: 120청크(500자) → 20개씩 6묶음, 3묶음마다 1번 대기
+  let t4 = 0; const s4 = [];
+  const p4 = makeRatePacer({ tokensPerMinute: 24000, requestsPerMinute: 90, now: () => t4, sleepFn: async (ms) => { s4.push(ms); t4 += ms; } });
+  const emb = fakeEmbedder();
+  const chunks = Array.from({ length: 120 }, (_, i) => `${i}`.padEnd(500, '가'));
+  const r = await sync({ source: 'P', chunks, store: fakeStore(), embedBatch: emb.embedBatch, batchSize: 20, pacer: p4 });
+  check('sync + pacer: 20개씩 6번 요청, 분당 예산 때문에 1번 대기', emb.calls === 6 && r.inserted === 120 && s4.length === 1, JSON.stringify({ calls: emb.calls, sleeps: s4 }));
 }
 
 const failed = results.filter((x) => !x).length;
