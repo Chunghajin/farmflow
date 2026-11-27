@@ -1,5 +1,6 @@
 import { adminClient, getUserId, timingSafeEqual } from '../_shared/auth.ts';
-import { geminiGenerate, isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
+import { isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
+import { llmGenerate } from '../_shared/llm.ts';
 
 // ── 호출자 확인 ──────────────────────────────────────────────
 // 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
@@ -31,7 +32,7 @@ async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: 
 async function classifyImage(imageUrl: string): Promise<string | null> {
   const { data, mimeType } = await urlToBase64(imageUrl);
 
-  const raw = await geminiGenerate('analyze-snapshot', {
+  const raw = await llmGenerate('vision', 'analyze-snapshot', {
     parts: [
       { inlineData: { mimeType, data } },
       {

@@ -4,7 +4,8 @@
 //   form-fill  : 방역 사진 → 방역일지 자동 채우기 값
 //   transcribe : 음성(base64) → 한국어 받아쓰기
 import { getUserId } from '../_shared/auth.ts';
-import { geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { llmGenerate, type LlmPart } from '../_shared/llm.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 
@@ -46,9 +47,10 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function callGemini(parts: unknown[], maxOutputTokens: number): Promise<string> {
+// form-fill(사진)은 이미지 체인(gemma4-31b → Gemini), transcribe(음성)는 음성 체인(Gemini만)
+async function callModel(kind: 'vision' | 'audio', parts: LlmPart[], maxOutputTokens: number): Promise<string> {
   try {
-    return await geminiGenerate('ai-assist', { parts, maxOutputTokens, temperature: 0 });
+    return await llmGenerate(kind, `ai-assist:${kind === 'vision' ? 'form-fill' : 'transcribe'}`, { parts, maxOutputTokens, temperature: 0 });
   } catch (e) {
     if (isRateLimitError(e)) throw e;   // → 429 응답
     throw new HttpError(502, e instanceof Error ? e.message : 'Gemini 오류');
@@ -98,7 +100,8 @@ async function formFill(userId: string, body: Record<string, unknown>) {
   "notes": "기타 관찰사항 한 줄 — 축종이나 두수에 맞는 방역 특이사항 포함 (없으면 빈 문자열)"
 }`;
 
-  const text = await callGemini(
+  const text = await callModel(
+    'vision',
     [{ inlineData: { mimeType, data: bytesToBase64(buf) } }, { text: prompt }],
     200,
   );
@@ -125,7 +128,8 @@ async function transcribe(body: Record<string, unknown>) {
     throw new HttpError(413, '음성 길이가 너무 깁니다.');
   }
 
-  const text = await callGemini(
+  const text = await callModel(
+    'audio',
     [
       { inlineData: { mimeType, data: audioBase64 } },
       { text: '이 음성을 한국어로 정확히 받아쓰기해 주세요. 받아쓰기한 텍스트만 출력하고 다른 설명은 하지 마세요.' },

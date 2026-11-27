@@ -1,5 +1,6 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
+import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function fetchMafraOutbreaks(): Promise<string | null> {
@@ -60,7 +61,7 @@ function isDiseaseKnowledgeQ(q: string): boolean {
 }
 
 // ── 2단계: Gemini로 위험도 분석 ─────────────────────────────────
-async function analyzeWithGemini(question: string, subgraph: string): Promise<GeminiResult> {
+async function analyzeWithGemini(question: string, subgraph: string): Promise<LlmResult> {
   const diseaseQ = isDiseaseKnowledgeQ(question);
 
   const prompt = diseaseQ
@@ -89,7 +90,7 @@ ${subgraph}
 - **, ## 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const r = await geminiGenerateDetailed('graph-rag', { parts: [{ text: prompt }], maxOutputTokens: 400, temperature: 0.1 });
+  const r = await llmGenerateDetailed('text', 'graph-rag', { parts: [{ text: prompt }], maxOutputTokens: 400, temperature: 0.1 });
   return { ...r, text: r.text || '분석 결과를 가져올 수 없습니다.' };
 }
 
@@ -124,8 +125,8 @@ Deno.serve(async (req) => {
     }
     const r = await analyzeWithGemini(question, enrichedSubgraph);
 
-    // model: 실제로 답한 생성 모델, modelFallback: 대체 모델로 답했는지
-    return new Response(JSON.stringify({ answer: r.text, model: r.model, modelFallback: r.fallback, subgraph }), {
+    // provider·model: 실제로 답한 공급자·모델, modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, subgraph }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {

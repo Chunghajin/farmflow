@@ -1,5 +1,6 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, geminiGenerate, geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -86,7 +87,7 @@ correct, ambiguous, incorrect 중 하나만 출력하세요.`;
 
   let raw: string;
   try {
-    raw = (await geminiGenerate('defense-rag:grade', { parts: [{ text: prompt }], maxOutputTokens: 20, temperature: 0 })).toLowerCase();
+    raw = (await llmGenerate('text', 'defense-rag:grade', { parts: [{ text: prompt }], maxOutputTokens: 20, temperature: 0 })).toLowerCase();
   } catch (e) {
     if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 ambiguous로
     return 'ambiguous';
@@ -106,7 +107,7 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 재작성된 질문만 출력하세요:`;
 
   try {
-    const text = await geminiGenerate('defense-rag:rewrite', { parts: [{ text: prompt }], maxOutputTokens: 100, temperature: 0.1 });
+    const text = await llmGenerate('text', 'defense-rag:rewrite', { parts: [{ text: prompt }], maxOutputTokens: 100, temperature: 0.1 });
     return text || originalQuery;
   } catch (e) {
     if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 원래 질문으로
@@ -115,7 +116,7 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 }
 
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
-async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<GeminiResult> {
+async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<LlmResult> {
   const gradeNote = grade === 'incorrect'
     ? '(참고: 검색된 법령 문서가 질문과 완전히 일치하지 않아 일반 법령 지식을 보완하여 답변합니다)\n\n'
     : '';
@@ -149,7 +150,7 @@ ${gradeNote}${contextBlock}
 "축사 소독을 안 하면 최대 200만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
 
 
-  const r = await geminiGenerateDetailed('defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  const r = await llmGenerateDetailed('text', 'defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
   return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
 }
 
@@ -200,8 +201,8 @@ Deno.serve(async (req) => {
     // Step 4: Generate
     const r = await generateDefenseAnswer(question, finalContext, grade);
 
-    // model: 실제로 답한 생성 모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
-    return new Response(JSON.stringify({ answer: r.text, model: r.model, modelFallback: r.fallback, grade }), {
+    // provider·model: 실제로 답한 공급자·모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {
