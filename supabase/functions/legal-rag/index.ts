@@ -1,5 +1,5 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { assertGeminiOk, geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -91,7 +91,7 @@ async function searchDocs(question: string): Promise<string> {
 // ── 3단계-B: CCTV·방역일지 답변 생성 (multimodal) ──────────────────
 // 보상금이 아니라 기록·시설 의무에 초점. 근거 없으면 모른다고 답하는 규칙은 consultant-rag와 같다.
 // 법령 수치를 프롬프트에 박아 두지 않는다(자료에 있는 내용만 답하게 하려는 것).
-async function generateRecordkeepingAnswer(question: string, context: string): Promise<string> {
+async function generateRecordkeepingAnswer(question: string, context: string): Promise<GeminiResult> {
   const hasContext = context && context.length > 50;
   const prompt = `당신은 축산 농가의 방역 기록 의무를 안내하는 도우미입니다. 다루는 주제는 방역일지(소독 기록) 작성 항목, CCTV 설치·영상 보관 기준, 농장 출입자·출입 차량 기록 의무입니다.
 ${hasContext ? `\n=== 법령·지침 자료 ===\n${context}\n================\n` : '\n(제공된 법령·지침 자료 없음)\n'}
@@ -107,16 +107,16 @@ ${hasContext ? `\n=== 법령·지침 자료 ===\n${context}\n================\n`
 - 별표(*), 샵(#), 대시(-) 등 마크다운 기호 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const raw = await geminiGenerate('legal-rag:multimodal', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
-  const text = raw
+  const r = await geminiGenerateDetailed('legal-rag:multimodal', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  const text = r.text
     .replace(/\*\*/g, '').replace(/##/g, '')
     .replace(/^(어르신[,!\s]*|농장주님[,!\s]*|안녕하세요[,!\s]*)+/g, '')
     .trim();
-  return text || '답변을 생성할 수 없습니다.';
+  return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
 
 // ── 3단계-A: Gemini로 법령 답변 생성 (legal, 기존 동작) ─────────────
-async function generateAnswer(question: string, context: string): Promise<string> {
+async function generateAnswer(question: string, context: string): Promise<GeminiResult> {
   const hasContext = context && context.length > 50;
   const prompt = `당신은 축산 농가를 돕는 가축방역 안내 도우미입니다.
 ${hasContext ? `아래 법령 자료와 최신 검색 결과를 참고하여 답변하세요.\n\n=== 법령 자료 ===\n${context}\n================\n\n` : ''}
@@ -139,12 +139,12 @@ ${hasContext ? `아래 법령 자료와 최신 검색 결과를 참고하여 답
 
 
 
-  const raw = await geminiGenerate('legal-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature: 0.1 });
-  const text = raw
+  const r = await geminiGenerateDetailed('legal-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature: 0.1 });
+  const text = r.text
     .replace(/\*\*/g, '').replace(/##/g, '')
     .replace(/^(어르신[,!\s]*|농장주님[,!\s]*|안녕하세요[,!\s]*)+/g, '')
     .trim();
-  return text || '답변을 생성할 수 없습니다.';
+  return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -175,11 +175,12 @@ Deno.serve(async (req) => {
     const enrichedContext = lawInterp
       ? `${context}\n\n=== 농식품부 법령해석 ===\n${lawInterp}`
       : context;
-    const answer = category === 'multimodal'
+    const r = category === 'multimodal'
       ? await generateRecordkeepingAnswer(question, enrichedContext)
       : await generateAnswer(question, enrichedContext);
 
-    return new Response(JSON.stringify({ answer, context: enrichedContext, category }), {
+    // model: 실제로 답한 생성 모델, modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, model: r.model, modelFallback: r.fallback, context: enrichedContext, category }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {

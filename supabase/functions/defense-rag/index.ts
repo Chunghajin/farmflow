@@ -1,5 +1,5 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { assertGeminiOk, geminiGenerate, geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -115,7 +115,7 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 }
 
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
-async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<string> {
+async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<GeminiResult> {
   const gradeNote = grade === 'incorrect'
     ? '(참고: 검색된 법령 문서가 질문과 완전히 일치하지 않아 일반 법령 지식을 보완하여 답변합니다)\n\n'
     : '';
@@ -149,8 +149,8 @@ ${gradeNote}${contextBlock}
 "축사 소독을 안 하면 최대 200만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
 
 
-  const text = await geminiGenerate('defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
-  return text || '답변을 생성할 수 없습니다.';
+  const r = await geminiGenerateDetailed('defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -198,9 +198,10 @@ Deno.serve(async (req) => {
       : context;
 
     // Step 4: Generate
-    const answer = await generateDefenseAnswer(question, finalContext, grade);
+    const r = await generateDefenseAnswer(question, finalContext, grade);
 
-    return new Response(JSON.stringify({ answer, grade }), {
+    // model: 실제로 답한 생성 모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, model: r.model, modelFallback: r.fallback, grade }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {

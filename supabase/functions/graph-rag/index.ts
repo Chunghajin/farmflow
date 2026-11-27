@@ -1,5 +1,5 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function fetchMafraOutbreaks(): Promise<string | null> {
@@ -60,7 +60,7 @@ function isDiseaseKnowledgeQ(q: string): boolean {
 }
 
 // ── 2단계: Gemini로 위험도 분석 ─────────────────────────────────
-async function analyzeWithGemini(question: string, subgraph: string): Promise<string> {
+async function analyzeWithGemini(question: string, subgraph: string): Promise<GeminiResult> {
   const diseaseQ = isDiseaseKnowledgeQ(question);
 
   const prompt = diseaseQ
@@ -89,8 +89,8 @@ ${subgraph}
 - **, ## 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const text = await geminiGenerate('graph-rag', { parts: [{ text: prompt }], maxOutputTokens: 400, temperature: 0.1 });
-  return text || '분석 결과를 가져올 수 없습니다.';
+  const r = await geminiGenerateDetailed('graph-rag', { parts: [{ text: prompt }], maxOutputTokens: 400, temperature: 0.1 });
+  return { ...r, text: r.text || '분석 결과를 가져올 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -122,9 +122,10 @@ Deno.serve(async (req) => {
     if (Array.isArray(nearbyAlerts) && nearbyAlerts.length > 0) {
       enrichedSubgraph += `\n\n=== 내 농장 인근 방역 공지 (최근 7일) ===\n${nearbyAlerts.join('\n')}`;
     }
-    const answer = await analyzeWithGemini(question, enrichedSubgraph);
+    const r = await analyzeWithGemini(question, enrichedSubgraph);
 
-    return new Response(JSON.stringify({ answer, subgraph }), {
+    // model: 실제로 답한 생성 모델, modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, model: r.model, modelFallback: r.fallback, subgraph }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {

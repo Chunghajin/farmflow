@@ -1,5 +1,5 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
-import { assertGeminiOk, geminiGenerate, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { assertGeminiOk, geminiGenerateDetailed, isRateLimitError, rateLimitResponse, type GeminiResult } from '../_shared/gemini.ts';
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
@@ -224,14 +224,14 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 }
 
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
-async function callGeminiText(prompt: string, temperature: number): Promise<string> {
-  return await geminiGenerate('consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
+async function callGeminiText(prompt: string, temperature: number): Promise<GeminiResult> {
+  return await geminiGenerateDetailed('consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
 }
 
 // 평가용 기준선: 자료·규칙 없이 질문만 보낸다 (후처리도 하지 않음)
-async function generateBaselineAnswer(question: string, temperature: number): Promise<string> {
-  const text = await callGeminiText(question, temperature);
-  return text || '답변을 생성할 수 없습니다.';
+async function generateBaselineAnswer(question: string, temperature: number): Promise<GeminiResult> {
+  const r = await callGeminiText(question, temperature);
+  return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
 }
 
 async function generateConsultantAnswer(
@@ -239,7 +239,7 @@ async function generateConsultantAnswer(
   toolResults: Record<string, string>,
   temperature: number = DEFAULT_TEMPERATURE,
   todayLabel: string = '',
-): Promise<string> {
+): Promise<GeminiResult> {
   const sections: string[] = [];
   if (toolResults.farm) sections.push(`=== 우리 농장 정보 ===\n${toolResults.farm}`);
   if (toolResults.checklist) sections.push(`=== 방역 체크리스트 현황 (${todayLabel} 기준, 우리 농장 축종에 해당하는 항목만) ===\n${toolResults.checklist}`);
@@ -266,9 +266,9 @@ ${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음
 - "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
 - 인사말·마무리 인사 없이 첫 문장부터 바로 답변`;
 
-  const raw = await callGeminiText(prompt, temperature);
-  const text = raw.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
-  return text || '답변을 생성할 수 없습니다.';
+  const r = await callGeminiText(prompt, temperature);
+  const text = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
+  return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -293,8 +293,8 @@ Deno.serve(async (req) => {
 
     // 평가 기준선: 도구·자료·규칙 없이 바로 답변
     if (evalOpts && !evalOpts.useContext) {
-      const answer = await generateBaselineAnswer(question, temperature);
-      return respond({ answer, sources: [], toolsUsed: [], eval: evalOpts });
+      const r = await generateBaselineAnswer(question, temperature);
+      return respond({ answer: r.text, model: r.model, modelFallback: r.fallback, sources: [], toolsUsed: [], eval: evalOpts });
     }
 
     // Step 1: Plan
@@ -327,10 +327,12 @@ Deno.serve(async (req) => {
     await Promise.all(promises);
 
     // Step 3: Reason & generate
-    const answer = await generateConsultantAnswer(question, toolResults, temperature, kstDateLabel(now.getTime()));
+    const r = await generateConsultantAnswer(question, toolResults, temperature, kstDateLabel(now.getTime()));
 
     return respond({
-      answer,
+      answer: r.text,
+      model: r.model,            // 실제로 답한 생성 모델 (평가 CSV의 model 열)
+      modelFallback: r.fallback, // 대체 모델로 답했는지
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
       toolsUsed: Object.keys(toolResults),
       ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
