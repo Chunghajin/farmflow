@@ -1,8 +1,6 @@
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { adminClient, isSecretKey } from '../_shared/auth.ts';
 import { KST_OFFSET_MIN, periodStarts } from '../_shared/checklist.ts';
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY')!;
 const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY')!;
 const VAPID_SUBJECT = 'mailto:ook1119@yonsei.ac.kr';
@@ -178,19 +176,17 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*' } });
   }
 
-  // 인증: JWT role 확인 (service_role만 허용)
-  const auth = req.headers.get('Authorization') ?? '';
-  const token = auth.replace(/^Bearer /, '');
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    if (payload.role !== 'service_role') {
-      return new Response('Unauthorized', { status: 401 });
-    }
-  } catch {
+  // 인증: 이 프로젝트의 secret 키(sb_secret_..., 또는 legacy service_role)와 정확히 같을 때만 허용.
+  // apikey 헤더(새 키 권장 방식)나 Authorization: Bearer 어느 쪽으로 와도 된다.
+  // 함수 안에서 키를 직접 비교하므로 게이트웨이의 verify_jwt 설정과 상관없이 안전하다.
+  // (예전에는 JWT payload의 role만 읽고 서명 검증은 게이트웨이에 맡겼다. secret 키는 JWT가 아니라서 통과하지 못했다)
+  const apikey = req.headers.get('apikey') ?? '';
+  const bearer = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  if (!isSecretKey(apikey) && !isSecretKey(bearer)) {
     return new Response('Unauthorized', { status: 401 });
   }
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const supabase = adminClient();
   // "오늘"은 한국 날짜 기준 [00:00 KST, 다음 날 00:00 KST). 체크리스트·consultant-rag와 같은 계산.
   // (예전에는 UTC 날짜를 써서 10:00 KST 실행 시 00:00~08:59 KST 기록이 빠졌다)
   const { day, nextDay } = periodStarts(new Date(), KST_OFFSET_MIN);
