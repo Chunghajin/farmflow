@@ -45,12 +45,12 @@ const SCORE_COLUMNS = ['정확성', '근거제시', '환각억제', '농장맞�
 // 정답 키: 블라인드에서 숨긴 정보 전부
 const KEY_COLUMNS = [
   'answer_id', 'question_id', 'condition_id', 'condition', 'use_context', 'temperature',
-  'provider', 'model', 'model_fallback', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'provider', 'model', 'model_fallback', 'prompt_version', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 const COLUMNS = [
   'question_id', 'question', 'expected', 'notes', 'condition_id', 'condition', 'use_context', 'temperature',
-  'provider', 'model', 'model_fallback', 'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'provider', 'model', 'model_fallback', 'prompt_version', 'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 // ── 인자·환경변수 ────────────────────────────────────────────────
@@ -160,6 +160,7 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token }, question
       provider: json.provider ?? '',
       model: json.model ?? '',
       modelFallback: json.modelFallback === true,
+      promptVersion: json.promptVersion ?? '',
       sources: Array.isArray(json.sources) ? json.sources.map(s => s?.source ?? '').filter(Boolean).join(' ; ') : '',
       tools: Array.isArray(json.toolsUsed) ? json.toolsUsed.join(' ; ') : '',
     };
@@ -234,6 +235,7 @@ async function main() {
         provider: r.provider ?? '',
         model: r.model ?? '',
         model_fallback: r.modelFallback ?? '',
+        prompt_version: r.promptVersion ?? '',
         answer: r.answer ?? '',
         sources: r.sources ?? '',
         tools_used: r.tools ?? '',
