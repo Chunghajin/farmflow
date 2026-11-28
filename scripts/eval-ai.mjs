@@ -24,6 +24,7 @@
 //   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
 //   --out <dir>         결과 폴더 (기본: scripts/eval-results)
 //   --delay <ms>        호출 사이 대기 (기본: 1500)
+//   --conditions <ids>  돌릴 조건만 쉼표로 (예: farmflow-0.1,farmflow-0.7). 기본은 4조건 모두
 
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -59,12 +60,14 @@ function parseArgs(argv) {
     questions: path.join(__dirname, 'eval-questions.json'),
     out: path.join(__dirname, 'eval-results'),
     delay: 1500,
+    conditions: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--questions') args.questions = path.resolve(argv[++i]);
     else if (a === '--out') args.out = path.resolve(argv[++i]);
     else if (a === '--delay') args.delay = Number(argv[++i]);
+    else if (a === '--conditions') args.conditions = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
     else { console.error(`알 수 없는 옵션: ${a}`); process.exit(1); }
   }
   if (!Number.isFinite(args.delay) || args.delay < 0) {
@@ -214,13 +217,20 @@ async function main() {
   const token = await signIn(supabaseUrl, anonKey, evalId, evalPassword);
   console.log('🔑 로그인 완료: 데모 계정의 농장 기록·체크리스트가 반영된 조건으로 평가합니다.');
 
-  const total = questions.length * CONDITIONS.length;
-  console.log(`▶ 질문 ${questions.length}개 × 조건 ${CONDITIONS.length}개 = ${total}회 호출`);
+  const conditions = args.conditions
+    ? CONDITIONS.filter((c) => args.conditions.includes(`${c.condition}-${c.temperature}`))
+    : CONDITIONS;
+  if (args.conditions && conditions.length !== args.conditions.length) {
+    console.error(`--conditions에 모르는 조건이 있습니다. 가능한 값: ${CONDITIONS.map((c) => `${c.condition}-${c.temperature}`).join(', ')}`);
+    process.exit(1);
+  }
+  const total = questions.length * conditions.length;
+  console.log(`▶ 질문 ${questions.length}개 × 조건 ${conditions.length}개 = ${total}회 호출`);
 
   const rows = [];
   let n = 0;
   for (const q of questions) {
-    for (const cond of CONDITIONS) {
+    for (const cond of conditions) {
       n++;
       const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token }, q.question, cond);
       rows.push({
