@@ -1588,3 +1588,44 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - 4건 모두 ysai:solar-open2가 답했고 대체는 0건이다.
 - 모델이 표를 직접 세게 두지 않고 코드에서 답에 필요한 값을 계산해 넣으니, 두 온도 모두 정답이 됐다. 체크리스트 정렬(11/28)과 같은 접근이다.
 - 다음 개선 후보: 내부 섹션 이름을 그대로 말하지 않게 하기, 지난 날짜에 "작성해야" 같은 표현 막기
+
+### 7단계: Vercel 새 프로젝트, main 머지, Actions 확인
+
+#### Vercel
+- 사용자 계정(mike, Hobby)에 새 프로젝트 `farmflow`를 만들고(`vercel project add`, `vercel link`) GitHub 저장소 `Chunghajin/farmflow`와 연결했다(`vercel git connect`).
+  - 옛 배포는 현욱 계정의 프로젝트라 쓰지 않는다.
+  - `vercel link`가 `.env.local`(VERCEL_OIDC_TOKEN만 있음)을 만들고 `.gitignore`에 `.env*`를 추가했다. 기존 `.gitignore`가 이미 `.env*.local`과 `.env`를 무시하고 있어서, 추가된 줄은 되돌렸다.
+- 환경변수(Production·Preview)
+  - `EXPO_PUBLIC_SUPABASE_URL=https://sasndarabdxbclkoeoqy.supabase.co`
+  - `EXPO_PUBLIC_SUPABASE_ANON_KEY`: publishable 키를 CLI에서 파이프로 넘겼다(화면 출력 없음).
+  - `vercel env pull`로 임시 파일에 받아 URL과 키 종류(publishable, 46자)를 확인한 뒤 지웠다.
+  - 첫 시도는 셸 명령 실수로 입력이 비어 실패했고, 두 번째 시도에서 정상값이 들어갔다.
+  - `EXPO_PUBLIC_VAPID_PUBLIC_KEY`는 아직 넣지 않았다. 사용자가 `.env`에 새 VAPID 공개 키를 넣으면 그 값으로 넣고 재배포한다.
+- **발견: PR Preview 배포 실패**. 메시지는 "GitHub couldn't verify an account for the commit"이었다.
+  - 원인: 이 저장소에 `git config user.email`이 없어서, 102개 커밋의 작성자 이메일이 `…@jeonghajin-ui-MacBookAir.local`(컴퓨터 이름)이었다. Vercel Hobby는 커밋 작성자를 GitHub 계정으로 확인할 수 있어야 Git 연동 배포를 한다.
+  - main Production은 GitHub에서 만든 merge commit(작성자 Chunghajin, noreply 주소)이라 통과했다.
+  - 앞으로 Preview까지 되려면 `git config user.email`을 GitHub에 등록된 주소(또는 GitHub noreply 주소)로 설정해야 한다(사용자 결정 필요).
+
+#### main 머지
+- PR #1(`hajin/upgrade` → `main`, 102커밋)을 만들고 merge commit으로 합쳤다(2026-11-28 11:56 KST). main에만 있던 커밋은 없었다.
+- Production 배포: 성공. 운영 주소는 https://farmflow-seven.vercel.app 이다. `farmflow.vercel.app`은 다른 사람의 프로젝트다. `farmflow-mikechung0918.vercel.app`은 배포 보호(302)가 걸려 있다.
+- 운영 번들 확인 (entry 번들 2.3MB)
+  - 새 Supabase 주소 3곳, 옛 주소(ykgsnvlxtpujcxpvafdp) 0곳
+  - publishable 키 1개(공개 값)
+  - secret 키, Gemini(AIza…), 교내 LLM(sk-…), legacy JWT 모두 0개
+  - 데모 비밀번호는 들어 있다(로그인 화면 공개용).
+
+#### GitHub Actions (main, 수동 실행)
+| 워크플로 | 결과 |
+|---|---|
+| Supabase Keep-Alive | 성공 (notices 조회 200) |
+| Scrape Notices | 성공. 새 공지 1건 저장, `notices` 축산원 8·농식품부 8·질병 발생 3. 요약은 교내 LLM 체인(대체 표시 없음) |
+| Daily Push Notifications | 성공. `{"sent":0,"message":"no subscriptions"}`, secret 키 `apikey` 인증 통과 |
+
+- 이제 예약 실행(cron)도 main의 새 워크플로로 돈다.
+
+#### 남은 일
+- [ ] 사용자: `.env`를 새 URL, publishable 키, 새 VAPID 공개 키로 바꾸기 → 로컬 `npm run web` 확인
+- [ ] `EXPO_PUBLIC_VAPID_PUBLIC_KEY`를 Vercel에 넣고 재배포 → 푸시 구독 확인
+- [ ] `git config user.email` 설정(Preview 배포용)
+- [ ] 8단계 확인 체크리스트(운영 사이트에서 회원가입·로그인·Q&A·사진 업로드)
