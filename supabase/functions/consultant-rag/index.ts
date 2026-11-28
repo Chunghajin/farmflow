@@ -1,6 +1,6 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { buildConsultantPrompt, clampQuestion, formatDayItems } from './prompt.ts';
+import { buildConsultantPrompt, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
@@ -296,7 +296,7 @@ Deno.serve(async (req) => {
     // 평가 기준선: 도구·자료·규칙 없이 바로 답변
     if (evalOpts && !evalOpts.useContext) {
       const r = await generateBaselineAnswer(question, temperature);
-      return respond({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, sources: [], toolsUsed: [], eval: evalOpts });
+      return respond({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, promptVersion: 'baseline', sources: [], toolsUsed: [], eval: evalOpts });
     }
 
     // Step 1: Plan
@@ -338,6 +338,7 @@ Deno.serve(async (req) => {
       provider: r.provider,      // 실제로 답한 공급자 (ysai | gemini)
       model: r.model,            // 실제로 답한 생성 모델 (평가 CSV의 model 열)
       modelFallback: r.fallback, // 대체 모델로 답했는지
+      promptVersion: CONSULTANT_PROMPT_VERSION,   // 평가용 고정 버전 (prompt.ts)
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
       toolsUsed: Object.keys(toolResults),
       ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
