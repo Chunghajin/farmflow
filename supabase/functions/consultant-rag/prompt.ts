@@ -21,11 +21,17 @@
 //   8. 답은 ①②③ 최대 3가지와 앞뒤 한두 문장. 자료 항목을 전부 나열하지 않는다(q05가 감액 기준 전체를 나열했다)
 //   ※ 평가(scripts/eval-ai.mjs) 결과는 이 버전 기준이다. 평가가 끝날 때까지 규칙을 바꾸지 말고,
 //     바꾸면 CONSULTANT_PROMPT_VERSION도 바꿀 것(응답 promptVersion, 평가 CSV prompt_version 열에 남는다).
+// 2026-11-28 v2 (CONSULTANT_PROMPT_VERSION = 'v2-2026-11-28'). 평가용 고정 버전 결과(eval-20261128-112144)는 그대로 보존한다.
+//   9. q03 오답 대응: 유형별로 최근 7일 중 기록이 빠진 날을 코드로 계산해(buildRecordGaps) "유형별 기록이 빠진 날" 섹션으로 넣고,
+//      빠진 날을 물으면 그 섹션의 날짜를 그대로 말하게 했다(직접 세지 않게).
+//      평가용 고정 버전에서 solar가 7일 표를 읽으며 "11/22·23 없음", "빠진 날 없음"으로 틀렸다(정답 11/25).
+//      각 유형이 채우는 체크리스트 항목도 적는다(차량 기록 = '사료 차량 출입 기록'·'차량 하부 소독 실시').
 // 길이 상한 (교내 LLM 32,768토큰, 한국어 약 2자당 1토큰)
 //   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 24,000자(약 12k 토큰).
 //   전체가 넘으면 7일 기록 → 지침 순으로 줄인다. 보통은 2~4천 자다.
 
-export const CONSULTANT_PROMPT_VERSION = 'eval-fixed-2026-11-28';
+// 이력: 'eval-fixed-2026-11-28'(평가용 고정, 3차 보정) → 'v2-2026-11-28'(유형별 빠진 날)
+export const CONSULTANT_PROMPT_VERSION = 'v2-2026-11-28';
 
 export const PROMPT_LIMITS = {
   questionChars: 1000,
@@ -54,10 +60,39 @@ export function mentionsSymptom(question: string): boolean {
   return SYMPTOM_RE.test(question);
 }
 
+// ── 유형별 기록이 빠진 날 (최근 7일) ─────────────────────────────
+// days: 오래된 날부터 7개 { label: '11월 25일 (수)', start, end(ms) }, rows: 기록
+// types: 유형별 설명. daily=true면 매일 해야 하는 기록이라 "빠진 날"을, 아니면 "기록한 날"을 적는다
+export type RecordTypeInfo = { type: string; fills: string[]; daily: boolean };
+export function buildRecordGaps(
+  days: { label: string; start: number; end: number }[],
+  rows: { type: string; created_at: string }[],
+  types: RecordTypeInfo[],
+  noVehicleType = '차량없음',
+): string {
+  const on = (type: string, d: { start: number; end: number }) =>
+    rows.some((r) => { const t = new Date(r.created_at).getTime(); return r.type === type && t >= d.start && t < d.end; });
+  const lines: string[] = [];
+  for (const info of types) {
+    const desc = `${info.type} 기록${info.fills.length ? `(체크리스트 ${info.fills.map((f) => `'${f}'`).join('·')} 항목을 채움)` : ''}`;
+    if (info.daily) {
+      const noVehicleDays = info.type === '차량' ? days.filter((d) => on(noVehicleType, d) && !on('차량', d)) : [];
+      const missing = days.filter((d) => !on(info.type, d) && !noVehicleDays.includes(d));
+      const note = noVehicleDays.length ? ` (${noVehicleDays.map((d) => d.label).join(', ')}은 '차량 출입 없음'으로 기록해 빠진 날이 아님)` : '';
+      lines.push(`${desc}, 매일 하는 기록: 빠진 날 ${missing.length ? missing.map((d) => d.label).join(', ') : '없음'}${note}`);
+    } else {
+      const recorded = days.filter((d) => on(info.type, d));
+      if (recorded.length) lines.push(`${desc}, 매일 하는 기록은 아님: 기록한 날 ${recorded.map((d) => d.label).join(', ')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
 export type ConsultantContext = {
   farm?: string;
   checklist?: string;
   records?: string;
+  recordGaps?: string;
   vector?: string;
   kahis?: string;
 };
@@ -67,6 +102,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
   if (tr.farm) sections.push(`=== 우리 농장 정보 ===\n${tr.farm}`);
   if (tr.checklist) sections.push(`=== 방역 체크리스트 현황 (${todayLabel} 기준, 우리 농장 축종에 해당하는 항목만) ===\n${tr.checklist}`);
   if (tr.records) sections.push(`=== 최근 7일 방역 기록 (날짜별, "기록 없음"은 그날 저장된 기록이 하나도 없다는 뜻) ===\n${tr.records}`);
+  if (tr.recordGaps) sections.push(`=== 유형별 기록이 빠진 날 (최근 7일, 앱이 기록에서 계산한 값) ===\n${tr.recordGaps}`);
   if (tr.vector) sections.push(`=== 관련 법령·지침 ===\n${tr.vector}`);
   if (tr.kahis) sections.push(`=== 지역 발생 현황 (KAHIS) ===\n${tr.kahis}`);
   const context = sections.join('\n\n');
@@ -88,7 +124,7 @@ ${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음
 - 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 먼저 근거로 답하고, 체크리스트는 우리 농장에서 아직 안 한 항목을 연결할 때만 쓸 것
 ${symptomRule}
 - 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로 최대 3가지를 제시. 순서는 보상금 감액 위험 %가 큰 항목부터(예: 20% 항목 → 10% 항목 → 감액 위험 표시가 없는 필수 항목 → 그 밖의 항목). 나머지 미완료 항목은 "그 밖에 미완료: 항목, 항목"처럼 한 줄로만 덧붙일 것
-- 특정 기록이 빠진 날을 물었을 때만 최근 7일 방역 기록에서 해당 기록이 없는 날짜를 정확히 말하고, 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것
+- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것
 - 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
 - 근거가 있을 때 ${hasFarmData ? '우리 농장 축종·기록을 바탕으로 ' : ''}해야 할 것을 ①②③ 기호로 최대 3가지 제시. "1." "2." 같은 숫자 번호는 쓰지 말 것
 - 답은 짧게: ①②③ 최대 3가지와 앞뒤 한두 문장. 자료의 항목을 전부 나열하지 말고 질문에 필요한 것만 고르고, 더 있으면 "그 밖에 …"처럼 한 줄로만 덧붙일 것
@@ -102,6 +138,7 @@ ${symptomRule}
 export function buildConsultantPrompt(question: string, tr: ConsultantContext, todayLabel: string): string {
   let prompt = assemble(question, tr, todayLabel);
   if (prompt.length <= PROMPT_LIMITS.promptChars) return prompt;
+  // 날짜별 기록을 줄여도 유형별 빠진 날(짧음)은 남긴다
   const trimmed: ConsultantContext = { ...tr, records: tr.records ? '(기록이 많아 생략)' : undefined };
   prompt = assemble(question, trimmed, todayLabel);
   if (prompt.length <= PROMPT_LIMITS.promptChars || !trimmed.vector) return prompt;

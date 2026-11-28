@@ -1,9 +1,9 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { buildConsultantPrompt, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { buildConsultantPrompt, buildRecordGaps, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
-  CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
+  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
@@ -133,6 +133,25 @@ function toolRecentRecords(rows: RecordRow[], now: Date): string {
     lines.push(`${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}: ${items || '기록 없음'}`);
   }
   return lines.join('\n');
+}
+
+// ── Tool 1-1: 유형별 기록이 빠진 날 (최근 7일) — 모델이 날짜 표를 직접 세다 틀리지 않게 코드로 계산 ──
+// 매일 하는 기록: 그 유형이 채우는 체크리스트 항목 중 일간 필수 항목이 있는 유형(소독·차량·건강)
+const RECORD_TYPES: RecordTypeInfo[] = Object.entries(AUTO_CHECK_MAP).map(([type, ids]) => {
+  const tasks = CHECK_TASKS.filter(t => ids.includes(t.id));
+  return {
+    type,
+    fills: tasks.filter(t => t.freq === 'daily').map(t => t.title).slice(0, 3),
+    daily: tasks.some(t => t.freq === 'daily' && t.mandatory),
+  };
+});
+function toolRecordGaps(rows: RecordRow[], now: Date): string {
+  const p = periodStarts(now, KST_OFFSET_MIN);
+  const days = Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
+    const start = p.day - i * DAY_MS;
+    return { label: `${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}`, start, end: start + DAY_MS };
+  });
+  return buildRecordGaps(days, rows, RECORD_TYPES);
 }
 
 // ── Tool 1-2: 농장 정보 — 축종·두수 (축사명·주소는 넣지 않음) ─────────
@@ -312,7 +331,10 @@ Deno.serve(async (req) => {
       const [rows, farm] = await Promise.all([loadUserRecords(userId, now), toolFarmProfile(userId)]);
       toolResults.farm = farm.text;
       toolResults.checklist = toolChecklist(rows, farm.kinds, now);
-      if (planResult.useRecords) toolResults.records = toolRecentRecords(rows, now);
+      if (planResult.useRecords) {
+        toolResults.records = toolRecentRecords(rows, now);
+        toolResults.recordGaps = toolRecordGaps(rows, now);
+      }
     })();
 
     const promises: Promise<void>[] = [farmTask];
