@@ -1629,3 +1629,12 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - [ ] `EXPO_PUBLIC_VAPID_PUBLIC_KEY`를 Vercel에 넣고 재배포 → 푸시 구독 확인
 - [ ] `git config user.email` 설정(Preview 배포용)
 - [ ] 8단계 확인 체크리스트(운영 사이트에서 회원가입·로그인·Q&A·사진 업로드)
+
+#### 7단계 후속 (같은 날)
+- `.env`
+  - `EXPO_PUBLIC_SUPABASE_URL`을 새 주소로 바꿨다.
+  - `EXPO_PUBLIC_SUPABASE_ANON_KEY`에 publishable 키를 CLI에서 받아 바로 써 넣었다(화면 출력 없음).
+  - `EXPO_PUBLIC_VAPID_PUBLIC_KEY`는 아직 옛 값이다. 사용자 메시지에 키 대신 안내 문구가 와서, 키를 받으면 넣는다.
+  - `.env.local`(Vercel CLI가 만든 파일, VERCEL_OIDC_TOKEN만 있음)에는 `EXPO_PUBLIC_` 값이 없어 `.env`를 덮어쓰지 않는다.
+- git: 이 저장소에만 `user.email`을 GitHub noreply 주소(`<id>+Chunghajin@users.noreply.github.com`)로 설정했다. Vercel Hobby가 커밋 작성자를 확인할 수 있게 하려는 것이다. `user.name`은 설정돼 있지 않다.
+- Vercel CLI 계정: 사용자 `chunghajin`이고 팀은 1개(이름 "mike", 주소용 ID `mikechung0918`, Hobby)다. 개인 계정의 기본 팀으로 보인다. `farmflow` 프로젝트는 이 팀에 있다.
