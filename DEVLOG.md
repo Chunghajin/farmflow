@@ -1638,3 +1638,9 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
   - `.env.local`(Vercel CLI가 만든 파일, VERCEL_OIDC_TOKEN만 있음)에는 `EXPO_PUBLIC_` 값이 없어 `.env`를 덮어쓰지 않는다.
 - git: 이 저장소에만 `user.email`을 GitHub noreply 주소(`<id>+Chunghajin@users.noreply.github.com`)로 설정했다. Vercel Hobby가 커밋 작성자를 확인할 수 있게 하려는 것이다. `user.name`은 설정돼 있지 않다.
 - Vercel CLI 계정: 사용자 `chunghajin`이고 팀은 1개(이름 "mike", 주소용 ID `mikechung0918`, Hobby)다. 개인 계정의 기본 팀으로 보인다. `farmflow` 프로젝트는 이 팀에 있다.
+- VAPID 공개 키
+  - 사용자가 준 키를 확인했다: base64url 87자, 65바이트, 0x04로 시작해 P-256 공개 키 형식이 맞다. SHA-256이 Supabase 시크릿 `VAPID_PUBLIC_KEY`의 digest와 같다(`f97af867…`).
+  - `.env`와 Vercel(Production·Preview)에 넣었다.
+  - Production을 재배포했다(`vercel redeploy`, 새 배포가 farmflow-seven.vercel.app에 연결됨).
+  - 운영 번들에 새 VAPID 키 1곳, 새 Supabase 주소가 들어갔고, 옛 주소와 비밀 키 형식은 0개다.
+- git: 이 저장소에만 `user.name`을 `Chunghajin`으로 설정했다.
