@@ -66,7 +66,7 @@ export default function RegisterCameraScreen() {
     setError('');
     setLoading(true);
 
-    const row = method === 'p2p'
+    const row: Record<string, unknown> = method === 'p2p'
       ? {
           user_id: userId,
           name: name.trim(),

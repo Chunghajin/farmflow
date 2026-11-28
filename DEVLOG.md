@@ -1,0 +1,1590 @@
+# DEVLOG
+
+작업한 날마다 아래에 이어서 기록한다. 최신 날짜가 아래로 간다.
+
+---
+
+## 2026-11-26 (`hajin/upgrade`)
+
+Supabase 접속 정보가 없어서 실행 확인 없이 코드만 고친 날이다. 배포와 실제 동작 확인은 11/27로 미뤘다.
+
+### 목적
+- Gemini에 보내는 농장 정보를 줄인다(주소 제외).
+- 비어 있던 "CCTV·방역일지 찾기" 카테고리가 실제로 답하게 한다.
+- AI 답변이 진단처럼 읽히지 않도록 화면과 프롬프트 양쪽에 안전장치를 둔다.
+- consultant-rag가 요청 body의 `userId`를 그대로 믿는 문제를 고친다.
+- 답변 근거(참고한 지침)를 사용자에게 보여 준다.
+
+### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `9d8b83b` | tsconfig에서 `supabase/functions` 제외, 기존 타입 에러 2개 수정 | `tsconfig.json`, `src/app/captured.tsx`, `src/app/register-camera.tsx` |
+| `d900042` | Gemini 이미지 분석 프롬프트에서 주소·축사명 제거. 축종·두수만 보냄 | `src/lib/ai.ts`, `src/app/form-fill.tsx` |
+| `b12ee60` | `multimodal` 카테고리를 `legal-rag`에 연결 | `src/app/qa-chat.tsx` |
+| `d4207e0` | Q&A 화면 상단에 "AI 답변은 참고용" 배너 추가. 1588-4060, 1588-9060을 각각 `tel:` 링크로 연결 | `src/app/qa-chat.tsx` |
+| `e00d392` | consultant-rag: JWT로 사용자 확인, 근거 기반 답변 규칙 추가, `sources`·`authenticated` 반환 | `supabase/functions/consultant-rag/index.ts` |
+| `df67ce3` | consultant-rag 호출 때 세션 `access_token` 사용, "참고한 지침"과 비로그인 안내 표시, `nearbyAlerts` 의존성 수정 | `src/app/qa-chat.tsx` |
+
+consultant-rag 응답 형식(변경 후):
+
+```json
+{ "answer": "...", "sources": [{ "source": "파일명.docx", "chunk": "..." }], "authenticated": true, "toolsUsed": ["records", "vector"] }
+```
+
+### 발견한 문제와 해결
+
+**1. `npx tsc --noEmit` 에러 69개**
+- 원인: 67개는 `tsconfig.json`의 `include: **/*.ts`에 `supabase/functions/`(Deno 코드)가 들어가서 났다. `Deno` 전역과 `esm.sh` import를 tsc가 알지 못한다. 나머지 2개는 클라이언트 코드에 원래 있던 에러다.
+  - `captured.tsx`: 웹 전용 스타일 `whiteSpace`가 RN 스타일 타입에 없음
+  - `register-camera.tsx`: p2p/rtsp 두 형태의 insert row가 유니온으로 추론되어 `insert()` 타입과 맞지 않음
+- 해결: `tsconfig.json`에 `"exclude": ["node_modules", "supabase/functions"]`를 추가했다. Edge Function은 `deno check supabase/functions/<name>/index.ts`로 따로 검사한다. 클라이언트 2건은 `...({ whiteSpace: 'nowrap' } as any)`와 `const row: Record<string, unknown>`로 타입만 고쳤고 동작은 같다.
+- 결과: tsc 에러 0개. `deno check`(consultant-rag)와 `npx expo export --platform web`도 통과했다.
+
+**2. `nearbyAlerts` stale closure 버그**
+- 원인: `qa-chat.tsx`의 `handleSend` `useCallback` 의존성 배열이 `[loading, category.id, addMessage]`였다. 인근 방역 공지(`nearbyAlerts`)는 화면이 뜬 뒤 비동기로 채워지는데, 콜백은 처음 만들어질 때의 빈 배열을 계속 쥐고 있었다. 그래서 화면에는 "인근 방역 공지 N건이 AI에 전달됨" 배너가 떠도 graph-rag에는 빈 배열이 갈 수 있었다.
+- 해결: 의존성 배열에 `nearbyAlerts`를 추가했다.
+
+**3. consultant-rag가 body의 `userId`를 그대로 신뢰**
+- 원인: 클라이언트가 `{ question, userId }`를 anon 키로 보내면, 함수는 service role 키(RLS 우회)로 `records.user_id = userId`를 조회했다. 다른 사람의 UUID를 넣으면 그 사람의 방역 기록이 프롬프트에 들어가 답변으로 새어 나갈 수 있었다.
+- 해결:
+  - 서버: body의 `userId`를 무시한다. `Authorization: Bearer <token>`의 토큰을 `supabaseAdmin.auth.getUser(token)`으로 확인한 `user.id`로만 기록을 조회한다. 토큰이 없거나 anon 키이거나 검증에 실패하면 401을 주지 않고 기록 조회만 건너뛴다. 이때 지침 검색은 반드시 하고, 응답에 `authenticated: false`를 넣는다.
+  - 클라이언트: consultant-rag를 호출할 때 `supabase.auth.getSession()`의 `access_token`을 Authorization에 넣는다. 세션이 없으면 anon 키를 쓴다. body에서는 `userId`를 뺐다. `authenticated: false`면 답변 아래에 "로그인하면 우리 농장 기록을 반영해 답변합니다"를 표시한다.
+
+**4. 배포 사이트 JS 번들에 Gemini 키 노출**
+- 확인: 기존 배포 사이트(farmflow-eight-rho.vercel.app)의 JS 번들에 `EXPO_PUBLIC_GEMINI_KEY` 값이 그대로 들어 있다.
+- 원인: `EXPO_PUBLIC_*` 값은 빌드할 때 번들에 문자열로 박힌다. 클라이언트에서 Gemini를 직접 호출하는 `src/lib/ai.ts`(사진 분석)와 `src/lib/stt.ts`(음성 인식)가 이 키를 쓴다.
+- 영향: 유료 키라 누구든 번들에서 꺼내 호출하면 키 소유자에게 과금된다.
+- 조치: 키 소유자(정현욱)에게 재발급과 사용 제한을 요청했다. 이미 배포된 번들에 남은 키는 재발급해야 무효가 된다.
+- 대응 계획: 새 Vercel 배포 전에 두 Gemini 호출을 Edge Function으로 옮기고, 클라이언트에서 `EXPO_PUBLIC_GEMINI_KEY`를 없앤다. 키는 Edge Function 시크릿 `GEMINI_KEY`로만 둔다.
+
+### 그 밖에 확인한 것
+- `hajin/upgrade` 브랜치가 없어서 `main`(`0651381`)에서 새로 만들었다.
+- `node_modules`가 없어서 `npm install`을 먼저 했다.
+- `legal-rag`는 아직 `sources`를 반환하지 않는다. "참고한 지침"은 consultant 카테고리에서만 보인다.
+
+### 배포 순서 주의
+새 Vercel 배포는 Gemini 키를 서버로 옮긴 뒤에 한다(문제 4).
+
+클라이언트는 이제 consultant-rag에 `userId`를 보내지 않는다. 함수보다 클라이언트(Vercel)가 먼저 배포되면, 지금 배포된 구버전 함수가 기록 없이 답한다. **Edge Function을 먼저 배포한 뒤 `main`에 머지한다.**
+
+### 2차 작업 (같은 날 저녁)
+
+Supabase 접속 정보는 여전히 없어서 코드만 고쳤다. 배포와 실행 확인은 11/27에 한다.
+
+#### 목적
+- Gemini 키를 클라이언트에서 완전히 없앤다(문제 4의 대응).
+- 인증 없이 Gemini를 부르고 남의 계정에 기록을 넣을 수 있던 analyze-snapshot을 막는다.
+- 체크리스트에서 우리 농장 축종과 상관없는 항목(예: 양계 농가의 LSD 방제)이 보이지 않게 한다.
+- 평가자가 바로 써 볼 수 있는 데모 계정과, AI 답변을 비교 평가할 스크립트를 준비한다.
+
+#### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `ff7f4e7` | `ai-assist` Edge Function 추가. 로그인 사용자 JWT일 때만 Gemini 호출(그 외 401). task는 `form-fill`, `transcribe` 두 가지로 고정하고 프롬프트는 서버에 둠. 사진은 본인 폴더(`quarantine-images/{userId}/`) URL만 받음 | `supabase/functions/ai-assist/index.ts` |
+| `33ca2dc` | 클라이언트 Gemini 직접 호출 제거. `ai.ts`, `stt.ts`가 `callEdgeAsUser`로 `ai-assist`를 호출. CLAUDE.md 갱신 | `src/lib/edge.ts`(새 파일), `src/lib/ai.ts`, `src/lib/stt.ts`, `CLAUDE.md` |
+| `857919b` | analyze-snapshot 인증. 수동 모드는 사용자 JWT와 카메라 소유자 일치를 확인하고, 스케줄 모드는 `x-cron-secret` 헤더가 `CRON_SECRET`과 같을 때만 실행 | `supabase/functions/analyze-snapshot/index.ts` |
+| `ead7a8c` | 체크리스트 축종 필터. p1·p2(LSD 방제)는 소 전용으로 지정하고, p3(쥐약)는 시설 점검 카테고리로 이동. 탭 배지도 보이는 항목만 셈 | `src/app/checklist.tsx` |
+| `9513d2b` | 로그인 화면에 평가용 데모 계정 안내 카드 추가. 계정 값은 상수로 분리(현재 빈 값, "준비 중"으로 표시) | `src/lib/demo-account.ts`(새 파일), `src/app/login.tsx` |
+| `bb5c678` | 데모 계정 샘플 데이터 SQL. 축사 2개(소·돼지)와 실행 시점 기준 최근 7일 기록. 다시 실행해도 됨 | `supabase/seed/demo.sql`(새 파일) |
+| `865c91a` | consultant-rag 평가 옵션. `x-eval-key`가 `EVAL_KEY`와 같을 때만 `eval { useContext, temperature }`를 받음. `useContext: false`는 자료·규칙 없는 순수 LLM 기준선(baseline) | `supabase/functions/consultant-rag/index.ts` |
+| `0e86672` | 평가 스크립트와 질문 틀. 질문 × [baseline/farmflow] × [t=0.1/0.7] 결과를 CSV로 저장 | `scripts/eval-ai.mjs`, `scripts/eval-questions.json`(빈 틀 10개) |
+
+#### 발견한 문제와 해결
+
+**5. analyze-snapshot에 인증이 없음**
+- 원인: 이 함수는 service role 키로 동작하는데 호출자를 확인하지 않았다. anon 키는 번들에 공개돼 있으므로 누구나 호출할 수 있었다.
+  - 수동 모드: 아무 `camera_id`와 임의의 `snapshot_url`을 보내면 Gemini 호출(과금)이 일어나고, 그 카메라 주인 계정에 `records`가 생겼다.
+  - 스케줄 모드: body 없이 호출만 해도 모든 카메라를 돌았다.
+- 해결:
+  - 수동 모드: JWT로 사용자를 확인하고, 카메라 주인이 본인이 아니면 404를 돌려준다(없는 카메라와 같은 응답). 값이 하나만 오면 400이고, `snapshot_url`은 http(s)만 받는다.
+  - 스케줄 모드: `x-cron-secret` 헤더가 `CRON_SECRET` 시크릿과 같을 때만 돈다. 시크릿이 설정돼 있지 않으면 항상 거절한다.
+  - 이미지를 가져올 때 리다이렉트를 막았다.
+- 미확인: 스케줄 모드를 누가 호출하는지 저장소에는 나오지 않는다(GitHub Actions에도 없음). Supabase 대시보드 크론일 가능성이 있다. 크론이 `x-cron-secret`을 보내지 않으면 배포 직후 스케줄 실행이 401로 멈춘다.
+
+**6. 체크리스트가 축종을 구분하지 않음**
+- 원인: `INITIAL_TASKS`에 축종 정보가 없어서, LSD(럼피스킨) 방제 항목이 양계·양돈 농가에도 보였다. p3(쥐약·포획 장치)는 모든 축종에 해당하는데 "LSD 방제" 카테고리에 들어 있었다.
+- 축종 값 확인: `add-barn.tsx`, `edit-barn.tsx`, `farm-setup.tsx` 모두 `'소' | '돼지' | '닭' | '오리' | '염소·양' | '기타'`를 그대로 저장한다. `barns.kind`의 기본값은 `'소'`이고, `profiles.farm_types`(text[])도 같은 값을 쓴다.
+- 해결:
+  - `CheckTask.species`를 추가했다. 값이 없으면 공통 항목이다.
+  - 축종은 사용자 축사들의 `kind`를 합쳐서 정한다. 축사가 없으면 `profiles.farm_types`를 쓰고, 둘 다 없으면 전체를 보여 준다.
+  - 돼지·가금 전용 항목은 새로 추가하지 않았다(내용을 따로 정해야 함).
+
+#### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check`: ai-assist, consultant-rag, analyze-snapshot 모두 통과
+- 웹 번들: `EXPO_PUBLIC_GEMINI_KEY=FAKE_GEMINI_CANARY_123`을 넣고 `npx expo export --platform web`을 돌렸다. 번들에서 가짜 키는 0건, `generativelanguage`도 0건이었다.
+- `eval-ai.mjs`: 로컬 모의 서버로 확인했다. 빈 질문 틀이면 실행을 거부하고, 정상 호출은 CSV(UTF-8 BOM, 따옴표·줄바꿈 이스케이프)로 저장되고, `EVAL_KEY`가 틀리면 `eval_ignored`로 표시된다.
+- `demo.sql`: **실행해 보지 못했다.** 로컬에 Postgres가 없고 Docker 데몬도 꺼져 있었다. 첫 실행은 11/27에 한다.
+
+#### 남은 문제
+- legal-rag, defense-rag, graph-rag, consultant-rag는 비로그인 Q&A를 위해 anon 키로도 호출할 수 있다. 그래서 공개된 anon 키만으로 Gemini 과금을 일으킬 수 있는 상태는 그대로다. 필요하면 사용량 제한(IP나 사용자별)을 따로 검토한다.
+- 데모 계정 비밀번호는 로그인 화면(번들)에 공개된다. 이 계정에 실제 농가 정보를 넣지 않는다. 평가자가 데이터를 망가뜨려도 `demo.sql`을 다시 실행하면 복구된다.
+- `scripts/eval-results/`를 git에 올릴지는 정하지 않았다(지금은 gitignore 대상이 아님).
+
+### 11/27 배포·테스트 체크리스트
+
+최우선(새 Vercel 배포 전에 끝낼 것)
+- [x] Gemini 키 서버 이전: 코드 작업 완료(`ff7f4e7`, `33ca2dc`). 클라이언트 코드에서 `EXPO_PUBLIC_GEMINI_KEY` 제거
+- [ ] 어떤 Gemini 키를 쓸지 정한 뒤 `supabase secrets set GEMINI_KEY=...`(ai-assist도 이 시크릿을 그대로 읽음)
+- [ ] Vercel 환경변수에서 `EXPO_PUBLIC_GEMINI_KEY` 삭제
+- [ ] `supabase functions deploy ai-assist`
+- [ ] **배포 전 정현욱에게 확인**: analyze-snapshot 스케줄 모드를 누가 호출하는지(저장소에는 없음, Supabase 대시보드 크론일 가능성). 크론이면 요청에 `x-cron-secret: <CRON_SECRET>` 헤더를 넣도록 먼저 바꾼다
+- [ ] `supabase secrets set CRON_SECRET=...` 후 `supabase functions deploy analyze-snapshot`(크론 설정을 바꾼 다음에)
+- [ ] 새 Vercel 배포 후 배포 사이트 JS 번들에서 Gemini 키와 `generativelanguage` 문자열이 없는지 grep
+
+배포
+- [ ] `supabase link` 후 함수 배포. **순서는 아래 2026-11-27 섹션의 "배포 순서"를 따른다**(클라이언트 먼저)
+- [ ] `verify_jwt` 기본값(on)에서 사용자 JWT와 anon 키가 둘 다 게이트웨이를 통과하는지 확인
+- [ ] `SUPABASE_ANON_KEY` 시크릿 확인. 새 `sb_publishable_...` 키를 쓰는 프로젝트라면 클라이언트 `.env` 값과 같은 키인지 확인
+
+consultant-rag
+- [ ] 로그인 상태에서 "우리 농장 소독 기록 어때?"를 물었을 때 본인 기록이 반영되는지
+- [ ] curl로 body에 다른 사람의 `userId`를 넣어도 그 사람 기록이 섞이지 않는지
+- [ ] ~~JWT 없이 호출하면 기록 없이 답하고 `authenticated: false`가 오는지~~ → 11/27 변경으로 401이 맞음(아래 "Q&A 로그인 필수"에서 확인)
+- [ ] ~~비로그인 화면에서 답변 아래에 로그인 안내가 뜨는지~~ → 안내 제거됨(11/27)
+- [ ] `search_legal_docs`가 `source` 컬럼을 반환하는지(마이그레이션에 없으므로 대시보드에서 확인). "참고한 지침"의 파일명과 내용이 제대로 보이는지
+- [ ] 자료에 없는 질문에 "제공된 자료로는 확인하기 어렵습니다"로 답하는지
+- [ ] "돼지가 열이 나요" 같은 질문에 진단하지 않고 신고·수의사 상담을 안내하는지
+
+클라이언트
+- [ ] CCTV·방역일지 카테고리 추천 질문 4개의 답변 품질. 11/27부터 전용 프롬프트(`category: 'multimodal'`)를 쓰므로 보상금 얘기 없이 기록 의무에 답하는지, 자료에 없으면 "확인하기 어렵습니다"로 답하는지
+- [ ] 법령·보상금 카테고리 답변이 이전과 같은지(`category` 없음/`legal` → 기존 프롬프트)
+- [ ] 안내 배너가 보이는지, 전화 링크 두 개가 모바일 웹에서 동작하는지
+- [ ] 감염 전파 카테고리에서 인근 공지 배너가 뜬 뒤 질문하면 graph-rag 요청에 `nearbyAlerts`가 들어가는지(네트워크 탭)
+- [ ] 방역일지 자동 채우기에서 사진 분석이 동작하는지, Gemini 요청에 주소가 빠졌는지
+
+ai-assist
+- [ ] 로그인 상태에서 사진이 있는 기록의 방역일지 자동 채우기(방법·약품·면적·비고)가 동작하는지
+- [ ] anon 키나 토큰 없이 호출하면 401, 다른 사용자 폴더의 사진 URL은 403, Supabase가 아닌 URL은 403인지
+- [ ] (모바일) `stt.ts` 받아쓰기는 지금 부르는 화면이 없으므로, 연결할 때 함께 확인
+
+analyze-snapshot
+- [ ] JWT 없이 수동 모드를 호출하면 401, 남의 `camera_id`는 404인지
+- [ ] `x-cron-secret` 없이 스케줄 모드를 호출하면 401, 맞는 헤더면 실행되는지
+
+체크리스트
+- [ ] 소 축사만 있는 계정: p1·p2(LSD 방제)가 보이는지 / 닭·오리만 있는 계정: 보이지 않는지
+- [ ] p3(쥐약·포획 장치)가 "시설 점검" 아래에 보이는지, 탭 배지 개수가 화면의 항목 수와 맞는지
+- [ ] 축사가 없고 `farm_types`만 있는 계정에서 필터가 적용되는지
+
+데모 계정
+- [ ] 데모 계정 생성(아이디 형식 → `<아이디>@farmflow.local`), UUID를 `supabase/seed/demo.sql`의 `demo_user`에 넣고 실행. **처음 실행하는 SQL**이므로 에러가 나는지 확인(특히 `records`에 마이그레이션 밖에서 추가된 NOT NULL 컬럼이 있는지)
+- [ ] `src/lib/demo-account.ts`에 아이디와 비밀번호 채우기 → 로그인 화면 카드와 "데모 계정으로 입력" 확인
+- [ ] 데모 계정으로 로그인해서 홈·축사·체크리스트 자동 체크·방역일지·감사 보기(✓ 인증 표시)가 자연스러운지
+
+AI 평가
+- [ ] `supabase secrets set EVAL_KEY=...` 후 consultant-rag 재배포
+- [x] `scripts/eval-questions.json`에 질문 10개 채우기(11/27, `4b25ab8`)
+- [ ] 평가 직전에 `demo.sql`을 다시 실행해 NOTICE로 나오는 q01 정답(오늘 미완료 필수 항목)과 q03 정답 날짜를 기록
+- [ ] `SUPABASE_URL=... SUPABASE_ANON_KEY=... EVAL_KEY=... EVAL_ID=... EVAL_PASSWORD=... node scripts/eval-ai.mjs` 실행(로그인 정보 필수) → 40행 모두 status `ok`인지
+- [x] ~~블라인드 채점용 사본 만들기~~ → `eval-ai.mjs`가 자동 생성(`5fa1ceb`)
+- [ ] 채점자에게는 `eval-<시각>-blind.csv`만 전달하고, 채점이 끝난 뒤 `-key.csv`로 맞춰 보기
+- [ ] `x-eval-key` 없이 `eval` 옵션을 보내면 무시되는지(응답에 `eval` 필드 없음)
+- [ ] `scripts/eval-results/`를 git에 올릴지 결정
+
+Q&A 로그인 필수 (11/27 추가)
+- [ ] graph-rag·legal-rag·defense-rag·consultant-rag를 anon 키로 curl 호출하면 모두 401인지(Gemini 호출 전에 끊기는지: 함수 로그에서 Gemini 요청이 없어야 함)
+- [ ] 로그인 상태에서 Q&A 5개 카테고리(감염 전파, 법령·보상금, 방역 도우미, 과태료, CCTV·방역일지)가 모두 답하는지
+- [ ] 세션이 만료된 상태에서 질문하면 "로그인이 만료되었어요…" 안내가 뜨는지
+
+consultant-rag 농장 context (11/27 추가)
+- [ ] 데모 계정으로 q01("오늘 아직 못 한 방역 항목…")을 물었을 때, 앱 체크리스트 화면의 오늘 미완료 항목·seed NOTICE의 q01 정답과 같은 항목을 말하고, 소독조 농도·전실 소독(감액 20%)을 먼저 말하는지
+- [ ] q03("이번 주에 출입 차량 소독 기록이 빠진 날…")에 seed의 누락일(실행일 기준 3일 전) 하나만 답하는지
+- [ ] 닭·오리만 있는 계정에서 LSD 방제 항목이 context에 들어가지 않는지(함수 로그나 답변으로 확인)
+- [ ] 답변에 축사명·주소가 나오지 않는지(context에 축종·두수만 넣음)
+
+## 2026-11-27 (`hajin/upgrade`)
+
+이번에도 Supabase 접속 정보 없이 코드만 고쳤다. 11/26 저녁 작업에 이어 자정을 넘겨 진행했다.
+
+### 목적
+- 방역 도우미가 "오늘 뭘 먼저 해야 하나"에 우리 농장 기준으로 답하게 한다(평가 문항 q01, q10).
+- 평가 문항 q03의 정답이 하나로 정해지도록 데모 seed를 고친다.
+- 공개된 anon 키로 Gemini 비용을 일으킬 수 있는 남은 경로(RAG 함수 3개)를 막는다(11/26 2차 "남은 문제" 첫 항목).
+
+### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `267b742` | 체크리스트 정의·완료 판정을 공유 모듈로 분리. 앱과 consultant-rag가 같은 기준을 씀 | `supabase/functions/_shared/checklist.ts`(새 파일), `src/app/checklist.tsx` |
+| `b455dba` | 공용 인증 모듈 추가. legal-rag·defense-rag·graph-rag를 로그인 필수로(없으면 401) | `supabase/functions/_shared/auth.ts`(새 파일), `legal-rag`, `defense-rag`, `graph-rag` |
+| `55da358` | consultant-rag를 로그인 필수로 통일. 축종·두수, 체크리스트 현황, 최근 7일 날짜별 기록을 context로 추가 | `supabase/functions/consultant-rag/index.ts` |
+| `3012f97` | Q&A 모든 카테고리 호출에 세션 access_token 사용. 비로그인 안내 제거 | `src/app/qa-chat.tsx` |
+| `4569764` | 데모 seed: 실행일 기준 3일 전 차량 소독 기록만 뺌(q03 정답). 시각을 KST 날짜 기준으로 고정 | `supabase/seed/demo.sql` |
+| `4b25ab8` | 평가 질문 10개·채점 기준표 추가. 평가 스크립트를 로그인 필수로, CSV에 `condition_id`·`notes` 열 추가 | `scripts/eval-questions.json`, `scripts/eval-rubric.md`(새 파일), `scripts/eval-ai.mjs` |
+| `7255378` | CLAUDE.md에 공유 모듈·인증 방식·평가 구성 반영 | `CLAUDE.md` |
+
+### q03 정답 기준 (데모 seed)
+- 차량(사료 차량 출입·차량 소독) 기록은 최근 7일 중 매일 있고, **seed 실행일 기준 3일 전(KST) 하루만 없다.**
+- 예: 2026-11-27(금)에 실행하면 **2026-11-24(화)**만 차량 기록이 없다.
+- 날짜가 실행일에 따라 바뀌므로, 평가 직전에 `demo.sql`을 다시 실행하고 끝에 출력되는 NOTICE("q03 정답: 차량 기록이 없는 날 = …")를 채점표에 적는다.
+- 3일 전에도 소독·건강 점검·교육 기록은 있다. 그래서 "그날 아무 기록도 없다"가 아니라 "차량 기록만 없다"고 답해야 정답이다.
+
+### 발견한 문제와 해결
+
+**7. 체크리스트 정의가 클라이언트에만 있음**
+- 원인: 항목 정의(`INITIAL_TASKS`)와 완료 판정이 `checklist.tsx` 안에만 있었다. consultant-rag에 같은 내용을 복사하면 앱 화면과 AI 답변의 기준이 어긋날 수 있다.
+- 해결: `supabase/functions/_shared/checklist.ts`로 옮겼다(Supabase CLI가 지원하는 `_shared` 폴더). 클라이언트는 `../../supabase/functions/_shared/checklist`, Edge Function은 `../_shared/checklist.ts`로 import한다. 이 파일에는 외부 import와 플랫폼 전역을 쓰지 않는다.
+- 검증: 옛 정의와 기계적으로 비교해 30개 항목과 `AUTO_CHECK_MAP`이 일치했다. 옛 화면 로직과 새 `computeAutoCheckedIds`를 무작위 기록 2만 건으로 비교해 KST와 UTC에서 결과가 완전히 일치했다. 미국 동부 시간에서는 서머타임이 바뀌는 날 주변에서만 7건이 달랐는데, 한국은 서머타임이 없어 영향이 없다. 웹 빌드 번들에도 공유 모듈이 들어간 것을 확인했다.
+
+**8. consultant-rag의 날짜가 UTC 기준**
+- 원인: Edge Function 런타임은 UTC다. 기록 날짜를 `toLocaleDateString('ko-KR')`로 만들어서, 한국 시간 00~09시 기록은 하루 전 날짜로 표시될 수 있었다. 최근 기록도 15건으로 잘려서 데모 seed(7일 24건)에서는 4일 전 이전이 보이지 않았다. 이대로면 q03에 정확히 답할 수 없다.
+- 해결: 날짜와 기간(오늘, 이번 주 월요일부터, 이번 달)을 KST로 계산한다. 기록은 최근 7일을 날짜별로 모두 보여 주고, 기록이 없는 날은 "기록 없음"으로 적는다.
+
+**9. 데모 seed의 차량 기록이 격일**
+- 원인: 11/26 seed는 차량 기록을 격일로 넣어서 1·3·5일 전이 모두 비어 있었다. 그러면 q03 정답이 하루로 정해지지 않는다. 기록 시각도 "현재 − N일 − M시간"이라, 새벽에 실행하면 한국 날짜가 하루 밀렸다.
+- 해결: 차량 기록을 매일 넣고 3일 전만 뺐다. 시각은 "N일 전 00:00(KST) + 하루 중 시각"으로 고정했다.
+
+**10. RAG 함수가 anon 키로 호출 가능 (11/26 2차 "남은 문제" 해결)**
+- 해결: `_shared/auth.ts`의 `requireUser`로 graph-rag·legal-rag·defense-rag·consultant-rag 모두 Gemini를 부르기 전에 사용자 JWT를 확인한다. 없으면 401이다. 앱은 로그인해야 Q&A 화면에 들어갈 수 있어 사용자 쪽 불편은 없다.
+- consultant-rag의 "비로그인이면 기록만 건너뛰고 답하기"(11/26)와 응답의 `authenticated` 필드, 앱의 "로그인하면 우리 농장 기록을 반영해 답변합니다" 안내는 모두 없앴다.
+
+### consultant-rag context 구성 (변경 후)
+- 항상 넣음: 우리 농장 정보(축종별 두수 합계, 축사가 없으면 `profiles.farm_types`), 체크리스트 현황(일간·주간·월간별 완료/미완료, 필수·감액 위험 표시)
+- 질문에 따라 넣음: 최근 7일 날짜별 기록, 지침 검색(`sources`로도 반환), KAHIS 발생 정보
+- 넣지 않음: 축사명·주소
+- 체크리스트 기준은 앱과 같다. 다만 앱 기기에만 저장되는 두 값은 서버가 알 수 없다. 외국인 근로자 고용 여부는 앱 기본값처럼 "없음"으로 보고 근로자 항목을 빼고, f1(CCTV 육안 확인) 수동 체크는 반영하지 않는다. "오늘 차량 출입 없음"은 앱이 `차량없음` 기록을 남기므로 서버도 반영한다.
+
+### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check`: consultant-rag, legal-rag, defense-rag, graph-rag, ai-assist, analyze-snapshot 모두 통과
+- 웹 빌드(`npx expo export --platform web`): 성공. 가짜 Gemini 키 0건, `generativelanguage` 0건
+- consultant-rag의 context 생성 함수: seed와 같은 모양의 데이터로 Deno에서 실행했다. 3일 전만 차량 기록이 비고, 닭 농가에서는 LSD 항목이 빠지고, `checklist_item` 기록은 그 항목만 완료로 잡혔다.
+- `eval-ai.mjs`: 실제 질문 파일로 모의 서버에 40회 호출해 모두 `ok`가 나왔고, `condition_id` 4가지가 기준표의 조건 이름과 일치했다. 로그인 정보가 없으면 실행을 거부한다.
+- `demo.sql`: 여전히 **실행해 보지 못했다**(로컬 DB 없음).
+
+### 배포 순서 (11/26의 "함수 먼저"를 대체)
+지금 배포된 클라이언트는 RAG 함수를 anon 키로 부른다. 새 함수부터 배포하면 그 순간부터 Q&A가 모두 401로 멈춘다. 반대로 새 클라이언트는 사용자 JWT를 보내고, 지금 배포된 함수들은 JWT를 확인하지 않을 뿐 받아들이므로 클라이언트를 먼저 올려도 문제가 없다.
+1. 시크릿: `GEMINI_KEY`(어떤 키를 쓸지 결정), `CRON_SECRET`, `EVAL_KEY`
+2. `supabase functions deploy ai-assist`(새 함수라 기존 동작에 영향 없음)
+3. Vercel에 새 클라이언트 배포(`main` 머지). 배포 사이트 번들에서 Gemini 키 grep
+4. `graph-rag`, `legal-rag`, `defense-rag`, `consultant-rag` 배포(`_shared`가 함께 묶임)
+5. 정현욱에게 analyze-snapshot 스케줄 호출 주체를 확인하고 크론 헤더를 바꾼 뒤 `analyze-snapshot` 배포
+
+### 남은 문제
+- ~~`scripts/eval-questions copy.json`이 커밋되지 않은 채 남아 있다~~ → 삭제함(아래 추가 작업)
+- 돼지·가금 전용 체크리스트 항목(ASF 울타리, 가금 방조망 등)은 아직 없다. 내용을 정하면 `_shared/checklist.ts`에 `species`를 달아 추가한다.
+
+### 추가 작업 (같은 날)
+
+#### 바꾼 내용과 커밋
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `9a10d76` | 데모 seed에서 오늘 소독 기록만 뺌(q01 정답 기준). 실행 끝에 q01 정답(오늘 미완료 필수 항목)을 q03 정답과 함께 출력 | `supabase/seed/demo.sql` |
+| `b1f5abf` | 기준표의 블라인드 채점 안내 보강, seed 기준 정답 표(q01·q03) 추가. q01 expected를 seed 기준으로 수정 | `scripts/eval-rubric.md`, `scripts/eval-questions.json`, `scripts/eval-ai.mjs`(주석) |
+| 커밋 없음 | `scripts/eval-questions copy.json` 삭제(커밋된 적 없는 파일) | — |
+
+#### q01 정답 기준 (데모 seed)
+- 오늘(seed 실행일) **소독 기록만** 일부러 넣지 않는다. 오늘 가축 건강 점검과 차량 기록은 있으므로 q03 정답(3일 전 하루만 차량 기록 없음)은 그대로다.
+- 그래서 오늘 미완료 필수 항목은 감액 위험이 큰 순으로 다음과 같다.
+  1. 소독조 소독액 농도 확인(감액 위험 20%)
+  2. 전실(前室) 소독 현황 점검(감액 위험 20%)
+  3. 출입구 소독시설 가동 기록
+  4. CCTV 정상 작동 확인
+  5. 소독 일지 작성
+- CCTV 정상 작동 확인(f1)은 기록 type으로 자동 체크되지 않는 항목이다. 앱에서 수동으로 체크해도 서버에는 저장되지 않아서 항상 미완료로 나온다.
+- 축사 내부 분무 소독 같은 필수가 아닌 미완료 항목은 정답 목록에 넣지 않았다.
+- seed는 실행 끝에 이 목록을 실제로 넣은 기록에서 계산해 NOTICE로 출력한다. 판정용 항목 표는 `_shared/checklist.ts`의 일간 필수 항목과 `AUTO_CHECK_MAP`을 옮긴 것이다. 10개 항목을 기계적으로 대조해 제목·감액률·매핑이 일치하는 것을 확인했다. 체크리스트 항목을 바꾸면 seed의 표도 같이 고쳐야 한다.
+
+#### 블라인드 채점 보강
+- 숨길 열: 조건 열(`condition_id`, `condition`, `use_context`, `temperature`), `sources`, `tools_used`, `latency_ms`
+  - `sources`와 `tools_used`는 farmflow 조건에서만 값이 있어서 보이면 조건이 드러난다.
+  - `latency_ms`는 farmflow가 검색을 거쳐 더 느려서 조건을 짐작할 수 있다.
+- CSV는 질문마다 조건 순서대로 저장되므로 행을 섞은 사본으로 채점한다.
+
+#### 확인 결과
+- `demo.sql`: 여전히 **실행해 보지 못했다**(로컬 DB 없음). 첫 실행 때 NOTICE 두 줄(q01, q03 정답)이 나오는지 확인한다.
+- `eval-ai.mjs`: `node --check` 통과(주석만 바뀜)
+- tsc·deno check: 이번 변경은 SQL·JSON·Markdown·주석뿐이라 대상 코드가 없다. 앞선 11/27 작업의 확인 결과가 그대로 유효하다.
+
+### 추가 작업 2 (같은 날)
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `5fa1ceb` | 평가 스크립트가 블라인드 채점 사본과 정답 키 파일을 함께 생성. 기준표 안내 수정 | `scripts/eval-ai.mjs`, `scripts/eval-rubric.md` |
+| `2dbcf31` | CLAUDE.md에 작업 규칙 추가: 응답은 한국어로, 작업마다 DEVLOG 기록 | `CLAUDE.md` |
+
+#### 평가 결과 파일 (`scripts/eval-results/`)
+- `eval-<시각>.csv`: 조건이 모두 들어 있는 전체 결과. 채점이 끝날 때까지 채점자에게 주지 않는다.
+- `eval-<시각>-blind.csv`: 블라인드 채점용
+  - 빠진 열: 조건 열(`condition_id`, `condition`, `use_context`, `temperature`), `sources`, `tools_used`, `latency_ms`, `status`, `error`
+  - 행 순서: 무작위로 섞었다(crypto.randomInt 기반 Fisher–Yates).
+  - `answer_id`(A01~A40): 섞은 순서대로 매겨서 id로도 조건을 짐작할 수 없다.
+  - 채점 칸: 기준별 빈 칸(정확성, 근거제시, 환각억제, 농장맞춤성, 안전(q04), 채점메모)
+- `eval-<시각>-key.csv`: 정답 키. `answer_id`별 질문·조건과 숨긴 열 전부. 채점 후 `answer_id`로 blind 파일과 맞춰 본다.
+
+#### 확인 결과
+- 모의 서버로 실제 질문 파일 40회 호출: 세 파일 모두 40행
+- 블라인드 파일에 조건을 드러내는 열이 없음
+- 행 순서가 원래 순서와 다름
+- 정답 키로 맞추면 질문·조건별 답변이 원래 결과와 정확히 일치
+
+#### 남은 문제
+- 답변 문체로 조건을 짐작할 수 있다. 예를 들어 baseline은 마크다운 기호를 쓰고 farmflow는 금지돼 있다. 답변 내용을 고치면 평가가 왜곡되므로 손대지 않았고, 기준표에 "짐작이 되더라도 기준표대로만 채점"을 적었다.
+
+Gemini 429 처리 (11/27 추가 작업 3)
+- [ ] Gemini 한도를 넘겼을 때(또는 잘못된 키로 429를 재현할 수 없으면, 짧은 시간에 연속 호출) 각 함수가 HTTP 429와 `{ code: 'rate_limited' }`를 돌려주는지
+- [ ] Q&A 화면에 "지금 요청이 많아요. 잠시 후 다시 시도해 주세요."가 뜨고, 다른 오류("지금 연결이 어려워요…")와 구분되는지
+- [ ] 평가 스크립트 실행 중 429가 나면 해당 행 status가 `http_429`로 남는지(이 경우 `--delay`를 늘려 다시 실행)
+- [ ] `realtime-notices` 배포 후 홈 공지가 그대로 보이는지(429면 요약 대신 본문 앞부분, 응답에 `rateLimited: true`)
+
+제출
+- [ ] README.md의 배포 URL·데모 계정 칸 채우기
+
+### 추가 작업 3 (같은 날)
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `afeb7fd` | Gemini 429를 다른 오류와 구분해 처리. 모든 Gemini 호출 함수가 HTTP 429 + `code: 'rate_limited'`로 응답하고, Q&A 화면은 "지금 요청이 많아요…"로 안내 | `supabase/functions/_shared/gemini.ts`(새 파일), Gemini를 부르는 함수 7개, `src/lib/edge.ts`, `src/app/qa-chat.tsx` |
+| `81958ed` | legal-rag에 CCTV·방역일지(multimodal) 전용 프롬프트 추가. `body.category`로 분기하고 legal은 기존 그대로 | `supabase/functions/legal-rag/index.ts`, `src/app/qa-chat.tsx` |
+| `45b885c` | 제출용 README 작성(교수님·다른 조 평가자 대상). 배포 URL·데모 계정 칸은 비워 둠 | `README.md`(새 파일) |
+
+#### 429 처리 방식
+- `_shared/gemini.ts`의 `assertGeminiOk`는 Gemini 응답이 429면 `GeminiRateLimitError`를 던진다. 그 밖의 실패는 기존처럼 일반 오류다.
+- 각 핸들러는 이 오류를 잡아 `rateLimitResponse`로 응답한다: HTTP 429, `{ error: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.", code: "rate_limited" }`. Gemini가 `Retry-After`를 주면 그대로 전달한다.
+- 함수별 처리
+  - legal-rag, graph-rag, consultant-rag, ai-assist: 생성·임베딩 호출 모두 대상
+  - defense-rag: 관련성 평가·질의 재작성 같은 보조 단계도 429면 바로 멈춘다(다음 호출도 실패할 것이므로). 그 밖의 실패는 기존처럼 대체값으로 넘어간다.
+  - analyze-snapshot: 429면 남은 카메라 처리를 멈추고, 지금까지의 결과와 함께 429를 돌려준다.
+  - realtime-notices: 홈 화면 공지 목록이 비면 안 되므로 실패로 돌려주지 않는다. 요약만 본문 앞부분으로 대체하고 응답에 `rateLimited: true`를 붙인다.
+- 클라이언트: `edge.ts`의 `callEdgeAsUser`가 429를 `EdgeRateLimitError`로 던진다. qa-chat은 이 오류, 로그인 만료(401), 그 밖의 오류를 서로 다른 문구로 안내한다. 사진 자동 채우기(`ai.ts`)는 기존처럼 조용히 건너뛴다.
+- 확인: Deno에서 429(`Retry-After` 있음/없음), 500, 200 응답으로 공용 모듈을 직접 실행했다. 429만 HTTP 429 응답이 되고 500은 일반 오류로 남았다.
+
+#### multimodal 전용 프롬프트
+- `legal-rag`가 `body.category`를 받는다. `multimodal`이면 새 프롬프트를 쓰고, 값이 없거나 다른 값이면 기존 legal 프롬프트를 그대로 쓴다. 기존 프롬프트 본문은 한 글자도 바꾸지 않았다.
+- 초점은 방역일지(소독 기록) 작성 항목, CCTV 설치·영상 보관 기준, 출입자·출입 차량 기록 의무다. 보상금·과태료는 질문이 직접 묻지 않으면 다루지 않는다.
+- 근거가 없으면 "제공된 자료로는 확인하기 어렵습니다"로 답하는 규칙은 consultant-rag와 같다. 기존 legal 프롬프트처럼 법령 수치를 박아 두지 않았다. 자료에 있을 때만 수치를 말하게 하려는 것이다.
+- 지침 검색이 기록 의무 문서를 찾도록, multimodal 질문은 주제어("방역일지·출입기록·CCTV 기록 의무")를 붙여 임베딩한다.
+
+#### README
+- 대상: 교수님과 다른 조 평가자
+- 내용: 소개, 주요 기능, AI 상담 5개 분야, 시스템 구조 흐름도, 기술 스택, 로컬 실행 방법과 환경변수(이름만), 프로토타입 기반 문구, 이번 개선 내역, 알려진 한계, 저장소 구성
+- 법령 수치(감액률 등)는 코드에서 확인할 수 없어 README에 넣지 않았다.
+- Node 요구 버전은 React Native 0.81 기준 20.19.4 이상으로 적었다.
+
+#### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check`: consultant-rag, legal-rag, defense-rag, graph-rag, ai-assist, analyze-snapshot, realtime-notices 모두 통과
+- 웹 빌드: 성공, 가짜 Gemini 키 0건
+
+#### 남은 문제
+- ~~`realtime-notices`가 로그인 확인 없이 anon 키로 호출되고, 최대 5건의 Gemini 요약을 부른다~~ → **해결**(아래 추가 작업 4)
+
+realtime-notices 로그인 필수 (11/27 추가 작업 4)
+- [ ] `realtime-notices` 배포는 새 클라이언트(Vercel)를 올린 **다음에** 한다. 지금 배포된 클라이언트는 이 함수를 anon 키로 부르므로, 함수를 먼저 올리면 홈·공지 화면의 실시간 공지가 빠진다(DB 공지는 그대로 보임)
+- [ ] anon 키로 curl 호출하면 401이고, 함수 로그에 Gemini 요청이 없는지
+- [ ] 로그인 상태에서 홈 공지 바와 공지 화면에 질병 발생·방역 법령 공지(요약 포함)가 보이는지
+- [ ] 세션을 만료시킨 상태(또는 함수가 401을 돌려줄 때) 홈 공지 바에 DB 공지 제목이 보이고, 공지 화면에 DB 공지 목록이 보이는지
+
+### 추가 작업 4 (같은 날)
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `ccdac6a` | `realtime-notices` 로그인 필수. 클라이언트는 세션 access_token으로 호출하고, 401이면 요약 없이 DB 공지 목록만 표시 | `supabase/functions/realtime-notices/index.ts`, `src/lib/realtime-notices.ts`, `src/app/(tabs)/index.tsx` (README·CLAUDE.md는 문서 커밋) |
+
+#### 문제 11: 공지 요약 함수가 로그인 없이 Gemini 호출 (해결)
+- 원인: `realtime-notices`는 홈 공지 바와 공지 화면에 쓰는 실시간 공지를 만든다. 질병 발생은 검역본부 API, 방역 법령은 법령해석 API에서 가져오고, 법령해석은 최대 5건을 Gemini로 요약한다. 클라이언트가 이 함수를 anon 키로 불렀고 함수도 인증을 확인하지 않았다. 그래서 공개된 anon 키만으로 Gemini 비용을 일으킬 수 있는 마지막 경로였다.
+- 해결
+  - 함수: 다른 AI 함수처럼 `_shared/auth.ts`의 `requireUser`로, Gemini를 부르기 전에 사용자 JWT를 확인한다. 없거나 anon 키면 401이다.
+  - 클라이언트(`src/lib/realtime-notices.ts`): anon 키 대신 `callEdgeAsUser`로 세션 access_token을 보낸다. 401이면 빈 목록과 `unauthorized: true`를 돌려주고 캐시하지 않는다. 그 밖의 실패도 지금처럼 빈 목록이다.
+  - 401일 때 화면 처리. 함수가 401을 주면 실시간 공지 자체를 받을 수 없으므로, 크롤러가 미리 모아 둔 `notices` DB 공지를 보여 준다. 이 공지는 GitHub Actions가 미리 요약해 두므로 화면을 볼 때 Gemini를 부르지 않는다.
+    - 공지 화면(`notices.tsx`): 원래 실시간 공지와 DB 공지를 합쳐 보여 주므로 고칠 것이 없다. DB 공지 목록만 보인다.
+    - 홈(`(tabs)/index.tsx`): 실시간 공지가 비면 하드코딩된 고정 공지를 보여 주던 것을, 401일 때는 최근 DB 공지 제목 5개로 바꿨다. DB도 비어 있으면 기존 고정 공지를 보여 준다. 401이 아닌 경우(7일 내 발생 없음 등)는 기존 동작 그대로다.
+- 호출하는 곳: 저장소 전체를 검색해 `src/app/(tabs)/index.tsx`와 `src/app/notices.tsx` 두 곳뿐임을 확인했다. 둘 다 로그인 후 화면이다.
+- 결과
+  - `src`에서 Edge Function을 anon 키로 부르는 코드가 없어졌다.
+  - Gemini를 부르는 함수 7개(ai-assist, analyze-snapshot, consultant-rag, defense-rag, graph-rag, legal-rag, realtime-notices)가 모두 사용자 JWT나 CRON_SECRET을 확인한다.
+
+#### 확인 결과
+- `npx tsc --noEmit`: 통과
+- `deno check supabase/functions/realtime-notices/index.ts`: 통과
+
+#### 배포 순서에 추가
+- 11/27의 "클라이언트 먼저" 순서를 따른다. 4단계(RAG 함수 배포) 때 `realtime-notices`도 함께 배포한다.
+
+
+### 추가 작업 5 (같은 날): 새 Supabase 프로젝트로 처음부터 세우기
+
+정현욱의 Supabase 프로젝트가 응답하지 않는다. 그래서 새 프로젝트에서도 저장소만으로 DB·함수·데이터를 처음부터 세울 수 있게 준비했다. 실제 프로젝트에는 아무것도 적용하지 않았다. 대신 PGlite(WASM Postgres + pgvector)로 migration과 seed를 적용해 확인했다.
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `d7d02b8` | 기본 스키마 000: profiles, cameras, records, notices, notifications, legal_docs(+barns) 테이블과 RLS, `search_legal_docs`, `quarantine-images` 버킷·정책, 가입 트리거. 가입할 때 이름을 메타데이터로 전달 | `supabase/migrations/000_base_schema.sql`, `src/app/login.tsx` |
+| `4f29fb9` | 그래프 테이블 RLS, `get_subgraph`는 service_role 전용 | `supabase/migrations/012_graph_rls.sql` |
+| `be66c06` | 감염 전파 그래프 데모 seed (상대 날짜, ASF 시나리오) | `supabase/seed/graph-demo.sql` |
+| `0c753a5` | PGlite migration 테스트 (`npm run test:db`) | `scripts/test-migrations.mjs`, `package.json` |
+| `f28f9d7` | ingest-legal: 환경변수·인자, PDF 지원, source = 문서 제목 | `scripts/ingest-legal.mjs`, `package.json` |
+| `a71f1cc` | keep-alive의 하드코딩된 프로젝트 URL을 시크릿으로 | `.github/workflows/keep-alive.yml` |
+| `2ab6517` | SETUP.md, README·CLAUDE.md 갱신 | `SETUP.md`, `README.md`, `CLAUDE.md` |
+
+#### 000 migration 설계
+- 001~011이 나중에 `ADD COLUMN IF NOT EXISTS`로 붙이는 컬럼은 000에 넣지 않았다. 대상은 profiles 확장(003), notices `source_url`(005), records `video_url`·`form_data`·`lat/lon`(006·008·010)이다. 그래서 000 → 012를 순서대로 적용해도 충돌하지 않는다.
+- barns는 records.barn_id FK 때문에 000에서 004와 같은 정의로 먼저 만든다. 004의 `CREATE TABLE IF NOT EXISTS`는 건너뛰고, 정책은 004가 만든다.
+- 컬럼 근거
+  - 타입: `src/lib/supabase.ts`, `db.ts`
+  - insert 코드: `register-camera.tsx`, `analyze-snapshot`
+  - 크롤러: `scrape_notices.py`
+- 추측한 부분은 `[추측]` 주석으로 표시했다.
+  - profiles의 `farm_name`·`region`·`livestock_type`: 타입에만 있다.
+  - cameras의 `hls_url`: 읽기만 하고 쓰는 곳이 없다.
+  - records의 `source` 기본값 `'app'`
+  - notifications 테이블 전체: insert하는 코드가 없다.
+  - 버킷 용량·형식 제한
+- RLS
+  - profiles, cameras, records: 본인만 접근한다.
+  - notices: 로그인 사용자만 읽고, 쓰기는 service_role만 한다.
+  - notifications: 본인만 읽고 읽음 처리한다.
+  - legal_docs: 정책 없이 RLS만 켜서 service_role만 접근한다.
+- `search_legal_docs(query_embedding vector(768), match_count)`: 코사인 유사도 순으로 `id, source, chunk, similarity`를 돌려준다. 실행 권한은 service_role에만 있다.
+- 스토리지: 공개 버킷이고, 업로드·수정·삭제는 `{userId}/` 폴더만 허용한다. 앱의 `uploadImage` 경로와 `ai-assist`의 허용 경로에 맞췄다.
+- 회원가입 트리거 `handle_new_user`: `raw_user_meta_data.name`으로 profiles 행을 만든다.
+
+#### 발견한 문제와 해결
+- **문제 12: 기본 테이블이 migration에 없음 (해결)**
+  - 원인: profiles·records·notices·notifications·cameras·legal_docs, `search_legal_docs`, 스토리지 버킷은 대시보드에서 손으로 만들어졌다. 그래서 저장소만으로는 새 프로젝트를 세울 수 없었다.
+  - 해결: `000_base_schema.sql`
+- **문제 13: 가입 직후 profiles 저장이 조용히 실패할 수 있음 (해결)**
+  - 원인: `login.tsx`는 `signUp` 직후 클라이언트에서 profiles를 upsert하고 에러를 확인하지 않는다. 새 프로젝트는 이메일 확인이 기본으로 켜져 있어 가입 직후 세션이 없고, 그러면 upsert가 RLS에 막힌다. 앱은 `@farmflow.local` 가짜 이메일을 쓰므로 확인 메일도 받을 수 없다.
+  - 해결: 가입 트리거로 profiles를 서버에서 만든다. 이름은 `signUp`의 `options.data.name`으로 넘긴다. SETUP.md에 "Confirm email 끄기"를 필수 단계로 적었다.
+- **문제 14: 감염 전파 그래프 테이블이 공개 (해결)**
+  - 원인: 001의 `graph_nodes`·`graph_edges`에 RLS가 없어서 anon 키로 PostgREST를 통해 누구나 읽고 쓸 수 있었다.
+  - 해결: 012에서 RLS를 켰다. `get_subgraph` 실행 권한은 service_role에만 준다. graph-rag는 service_role로 읽으므로 영향이 없다.
+- **문제 15: 그래프 시드가 늘 빈 결과 (해결)**
+  - 원인: `get_subgraph`는 최근 14일 이벤트만 보는데, 001의 시드는 2025-05로 날짜가 고정돼 있다. 새 프로젝트에서는 감염경로 Q&A가 늘 "관련 이동 기록이 없습니다"가 된다.
+  - 해결: `graph-demo.sql`은 실행 시점 기준 상대 날짜를 쓴다. 다시 실행해도 되도록 `metadata.seed='graph-demo'` 행만 교체한다.
+  - 시나리오: 여주 ASF 확진 농장 → 확진 전날 들른 사료차 → 같은 날 데모 농장(경기 이천)·이천 한우농장 방문. 컨설턴트 경로도 있다. 연결 없는 분뇨수거차와 20일 전 기록은 결과에서 빠지는지 확인하는 비교용이다.
+- **문제 16: 옛 프로젝트 주소·로컬 경로 하드코딩 (해결)**
+  - `ingest-legal.mjs`: 프로젝트 URL과 Windows 경로가 하드코딩돼 있었다. 이제 `SUPABASE_URL` 환경변수와 파일 인자를 받는다.
+  - `keep-alive.yml`: 옛 프로젝트 URL을 `secrets.SUPABASE_URL`로 바꿨다.
+  - 저장소 전체를 검색해 남은 곳이 없음을 확인했다.
+
+#### ingest-legal.mjs
+- 지원 형식은 `.pdf`(unpdf), `.docx`, `.txt`, `.md`이고 파일을 여러 개 넣을 수 있다. HWP는 PDF로 바꾸라고 안내한다. 글자가 거의 없는 PDF는 스캔본으로 보고 건너뛴다.
+- source: `--title`을 쓰고, 없으면 PDF 메타데이터 제목, 그것도 없으면 파일명을 쓴다. "Microsoft Word - …", "제목 없음", `.hwp` 파일명 같은 메타데이터 제목은 버린다.
+- 같은 source로 다시 넣으면 기존 청크를 지우고 새로 넣는다(`--append`이면 추가). 임베딩을 모두 만든 뒤에 DB를 바꾸므로, 중간에 실패해도 기존 데이터는 남는다.
+- 임베딩 429·5xx는 Retry-After 값만큼, 또는 지수 백오프로 기다렸다가 최대 5번 다시 시도한다.
+- 청크(500자/겹침 50)와 임베딩(`gemini-embedding-001`, 768차원)은 함수 쪽 질의 임베딩과 같게 유지했다.
+- 확인: puppeteer로 만든 한국어 PDF(2쪽, 쪽 번호 포함)를 `--dry-run`으로 돌렸다.
+  - 한글 추출, 메타데이터 제목, 쪽 번호 줄 제거, `--title`이 정상이었다.
+  - 환경변수 누락, `--title`에 파일 여러 개, 없는 파일도 의도한 에러로 끝났다.
+  - **DB 저장과 Gemini 임베딩 경로는 실제 프로젝트가 없어서 돌리지 못했다.**
+
+#### PGlite 테스트 (`npm run test:db`)
+- 구성
+  - PGlite 0.6.0(Postgres 19 WASM)과 `@electric-sql/pglite-pgvector`를 쓴다.
+  - Supabase에만 있는 것은 스크립트 안의 stub으로 흉내 낸다. 대상은 `anon`·`authenticated`·`service_role` 역할, `auth.users`, `auth.uid()`(request.jwt.claim.sub), `storage.buckets/objects`, `storage.foldername()`이다. stub은 migration 파일에 넣지 않았다.
+  - 역할을 바꿔 실행할 때는 트랜잭션 안에서 `set_config('request.jwt.claim.sub')`와 `SET LOCAL ROLE`을 쓴다.
+- 결과: **49/49 통과**
+  - migration 13개(000~012)를 순서대로 적용했을 때 에러가 없다. 000과 012는 다시 실행해도 에러가 없다.
+  - 가입 트리거가 profiles를 만들고 메타데이터 이름을 반영한다.
+  - profiles, records, barns, cameras, attachments: 본인 것만 보이고 고칠 수 있다. 남의 user_id로 insert하면 거절된다. 축사를 지우면 기록의 barn_id는 NULL로 남는다.
+  - notices: 로그인 사용자는 읽기만 되고 anon은 0행이다. service_role insert와 source_url UNIQUE가 동작한다.
+  - notifications: 본인 것만 보이고 읽음 처리가 된다.
+  - storage: 본인 폴더 업로드는 되고, 남의 폴더·루트·anon 업로드는 거절된다.
+  - search_legal_docs
+    - service_role로 source·chunk가 반환되고, 유사도 순 정렬과 match_count가 맞다.
+    - PostgREST처럼 JSON 배열 문자열을 vector로 캐스팅해도 동작한다.
+    - authenticated·anon은 permission denied다.
+    - HNSW 인덱스가 생성된다.
+  - 그래프
+    - 001 시드만 있으면 `get_subgraph`가 0행이다(문제 15를 재현).
+    - anon은 graph_nodes가 0행이고 graph_edges 쓰기가 거절된다.
+    - authenticated는 `get_subgraph` 실행 권한이 없다.
+  - graph-demo.sql: 두 번 실행해도 노드는 8개다. `get_subgraph`는 중복을 빼고 5개 연결을 돌려주고, 비교용과 20일 전 기록은 빠진다.
+  - demo.sql
+    - UUID가 기본값이면 중단된다. 두 번 실행해도 되고, 데모 계정으로 기록과 축사 2개가 보인다.
+    - 오늘 소독 0건, 3일 전 차량 0건, 2일 전 차량 1건이고 tx_hash는 모두 64자다.
+    - NOTICE: 기록 23건, q03 정답 2026-11-24, q01 정답 5개 항목(앞의 목록과 같음).
+- 테스트를 만들면서 테스트 쪽 버그 1건을 고쳤다. anon 쓰기 테스트를 `INSERT … SELECT FROM graph_nodes`로 짰더니, RLS 때문에 0행이 insert되어 "성공"으로 보였다. 노드 id를 직접 지정하게 바꿨다.
+- 이 테스트로 확인하지 못하는 것
+  - Supabase 실제 auth·storage 스키마와의 차이(stub은 컬럼 일부만 있다)
+  - Postgres 버전 차이: PGlite는 19, Supabase는 15/17
+  - PostgREST·Storage API·GoTrue를 거치는 동작: 공개 URL 읽기, signUp 메타데이터 전달 등
+
+#### SETUP.md
+- 순서: 프로젝트 생성(서울 리전, legacy JWT 키 사용) → Confirm email 끄기 → migration 000~012(SQL Editor 붙여넣기 또는 psql)와 확인 쿼리 → 시크릿 → 함수 9개 배포 → 지침 문서 적재 → 데모 계정·seed 2개 → Vercel 환경변수와 재배포 → GitHub Actions 시크릿 → 확인 체크리스트와 자주 나는 문제
+- 시크릿 표에는 필수/선택, 없을 때 동작, 발급처, 걸리는 시간을 적었다. 필수는 `GEMINI_KEY` 하나다. 나머지는 없어도 에러 없이 기능이 빠지는 방식이고, 그 내용은 코드에서 확인했다.
+  - `MAFRA_API_KEY`: 발생 정보 없이 답한다.
+  - `LAW_OC`: 법령해석례 없이 답한다.
+  - `VAPID_*`: 푸시만 실패한다.
+  - `CRON_SECRET`: 스케줄 모드만 401이다.
+  - `EVAL_KEY`: eval 옵션을 무시한다.
+- MAFRA·LAW_OC 발급 소요 시간은 확실하지 않아 "확인 필요"로 적었다.
+- GitHub Actions 시크릿 누락을 바로잡았다. `daily-push.yml`은 `SUPABASE_SERVICE_ROLE_KEY`, `scrape-notices.yml`은 `SUPABASE_SERVICE_KEY`를 쓰는데, CLAUDE.md·README에는 뒤의 것만 있었다. 둘 다 적었다.
+
+#### 남은 문제 (이번에 고치지 않음)
+- `send-push`는 Authorization 토큰의 payload만 디코드해 `role === 'service_role'`을 확인하고, 서명은 검증하지 않는다. 지금은 Supabase 게이트웨이의 JWT 검증이 앞에서 막아 주므로 안전하다. 그래서 SETUP.md에 "`--no-verify-jwt`로 배포하지 말 것"을 적었다.
+- ~~`send-push`의 "오늘"이 UTC 날짜다. 10:00 KST에 실행되면 "오늘"이 09:00 KST부터라서, 그 전 새벽 기록은 빠진다. 새벽에 소독한 농가에도 "오늘 소독기록 미작성" 푸시가 갈 수 있다.~~ → **해결**(아래 추가 작업 6)
+- `send-push`의 VAPID subject에 팀원 개인 이메일이 하드코딩돼 있다. 시크릿으로 옮기는 것을 검토한다.
+- cameras의 `p2p_password`와 `rtsp_url`(계정 포함)이 평문으로 저장된다. RLS로 본인만 읽지만 암호화는 아니다.
+
+#### 새 프로젝트 구축 체크리스트 (SETUP.md 순서)
+- [ ] 새 프로젝트 생성, legacy anon·service_role 키 확인, Confirm email 끄기
+- [ ] migration 000~012 적용 후 테이블 11개와 `quarantine-images` 버킷 확인
+- [ ] 시크릿: `GEMINI_KEY`(필수), `MAFRA_API_KEY`·`LAW_OC`(신청 필요, 오늘 신청), `VAPID_*`, `CRON_SECRET`, `EVAL_KEY`
+- [ ] 함수 9개 배포, 비로그인 호출 401 확인
+- [ ] 농식품부 SOP PDF `--dry-run`으로 한글 추출 확인 → 적재 → `legal_docs` source별 개수 확인
+- [ ] 데모 계정 생성 → demo.sql → graph-demo.sql → `demo-account.ts` 채우기
+- [ ] Vercel 환경변수 3개 교체 후 재배포, GitHub Actions 시크릿 5개 교체 후 Scrape Notices 수동 실행
+- [ ] 실제 프로젝트에서 처음 확인할 것: 앱 회원가입 시 트리거가 이름을 넣는지(PGlite로는 GoTrue 메타데이터 전달을 확인 못 함), 사진 업로드와 공개 URL 읽기, ingest-legal 실제 저장
+
+### 추가 작업 6 (같은 날): send-push "오늘"을 한국 시간 기준으로
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `a6b003a` | send-push의 오늘 기록 조회를 KST 기준으로 바꿨다. `_shared`의 `periodStarts`를 재사용하고, `KST_OFFSET_MIN`을 공유 모듈로 옮겼다 | `supabase/functions/send-push/index.ts`, `supabase/functions/_shared/checklist.ts`, `supabase/functions/consultant-rag/index.ts` |
+
+#### 문제 17: 푸시 알림의 "오늘"이 UTC 날짜 (해결)
+- 원인: `send-push`가 `new Date().toISOString().slice(0, 10)`(UTC 날짜)로 `T00:00Z~T23:59Z` 범위를 조회했다. daily-push는 01:00 UTC(10:00 KST)에 실행되므로 "오늘"이 09:00 KST부터였다. 그 전 새벽(00:00~08:59 KST)에 남긴 소독·차량 기록이 빠져서, 이미 기록한 농가에도 "오늘 소독기록 미작성" 푸시가 갈 수 있었다.
+- 해결
+  - 체크리스트와 consultant-rag가 쓰는 `periodStarts(now, KST_OFFSET_MIN)`로 `[오늘 00:00 KST, 내일 00:00 KST)`를 구해 `gte`/`lt`로 조회한다.
+  - consultant-rag에만 있던 `KST_OFFSET_MIN = 540`을 `_shared/checklist.ts`로 옮겨 두 함수가 같은 값을 쓴다.
+  - `checklist.ts`에는 상수만 추가했으므로 Deno·Metro 양쪽 import 조건(외부 import·플랫폼 전역 없음)을 그대로 지킨다.
+- 경계값 확인: `deno run`으로 `periodStarts`를 돌렸다.
+  - 01:00 UTC(10:00 KST, 실제 실행 시각): 11/26 15:00Z~11/27 15:00Z, 곧 11/27 하루 전체(KST)
+  - 15:00:00Z(00:00 KST): 그날부터 시작
+  - 14:59:59Z(23:59:59 KST): 전날로 계산
+
+#### 확인 결과
+- `deno check supabase/functions/consultant-rag/index.ts`: 통과
+- `npx tsc --noEmit`: 통과. 클라이언트도 `checklist.ts`를 import한다.
+- `deno check supabase/functions/send-push/index.ts`: **에러 11개, 변경 전과 같다.** 모두 Web Push 암호화 코드(VAPID 서명, aes128gcm 암호화)의 `Uint8Array<ArrayBufferLike>` → `ArrayBuffer`/`BufferSource` 타입 불일치(TS2345, TS2769)다. Deno의 최신 TypeScript 타입에서 생기는 기존 에러이고, 이번에 바꾼 줄에서 난 에러는 없다. 범위 밖이라 고치지 않았다. 고칠 때는 런타임을 바꾸지 않는 타입 단언으로 정리하고 실제 푸시 발송으로 확인해야 한다.
+
+#### 배포 후 확인
+- [ ] `send-push` 재배포 후 GitHub Actions `Daily Push Notifications`를 수동 실행했을 때, 그날 새벽(KST)에 소독 기록을 남긴 계정에는 "오늘 소독기록 미작성" 푸시가 가지 않는지
+
+### 추가 작업 7 (같은 날): 지침 문서 5개 적재 전 점검 (`--dry-run`)
+
+`../sop-docs/`(저장소 밖)에 있는 SOP PDF 4개와 `살처분보상금_감액기준.txt`를 `scripts/ingest-legal.mjs --dry-run`으로 점검했다. DB 저장과 Gemini 임베딩은 하지 않았다. 환경변수 `SUPABASE_URL`·`SUPABASE_SERVICE_KEY`·`GEMINI_KEY`를 비운 상태로 실행했다. 문서 파일은 저장소에 넣지 않았다.
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `4f25d81` | 점검 중 발견한 문제 2건 수정: HWP PDF의 16진수 메타데이터 제목 디코딩, PUA 기호 문자 제거 | `scripts/ingest-legal.mjs` |
+
+#### 파일별 결과 (수정 후 재실행 기준)
+
+| 파일 | 쪽 | 추출 글자 수 | 청크 | 지금 잡히는 source | 스캔본 여부 |
+|---|---|---|---|---|---|
+| `2026년 구제역 긴급행동지침(SOP) 개정안 전문.pdf` | 381 | 310,711 | 691 | `2026년 구제역 긴급행동지침(SOP) 개정안 전문` (파일명) | 아님. 글자 없는 쪽 18개(간지·그림으로 보임) |
+| `251118 조류인플루엔자 긴급행동지침(SOP)_인쇄.pdf` | 368 | 293,174 | 652 | `251118 조류인플루엔자 긴급행동지침(SOP) 인쇄` (파일명) | 아님. 글자 없는 쪽 10개 |
+| `[24.12.16] 아프리카돼지열병 긴급행동지침(SOP).pdf` | 311 | 266,150 | 592 | `[24.12.16] 아프리카돼지열병 긴급행동지침(SOP)` (파일명) | 아님. 표지 포함 앞쪽 5개와 본문 일부, 모두 15쪽에 글자 없음 |
+| `럼피스킨 긴급행동지침(SOP) 전문 240719 개정.pdf` | 319 | 276,511 | 615 | `럼피스킨 긴급행동지침(SOP) 전문 240719 개정` (파일명) | 아님. 글자 없는 쪽 3개 |
+| `살처분보상금_감액기준.txt` | - | 1,060 | 3 | `살처분보상금 감액기준` (파일명) | 해당 없음 |
+| **합계** | | | **2,553** | | |
+
+- 스캔본은 없다. 공백을 뺀 글자 중 한글 비율은 73~85%다(ASF는 영문 병명·수치가 많아 73%).
+- 글자가 거의 없는 쪽(40자 미만)은 PDF마다 3~18쪽이다. 간지, 표지, 그림으로 된 흐름도로 보인다. 그림 속 글자(예: 발생 단계별 행동체계 흐름도)는 추출되지 않는다.
+- 한글 깨짐 점검
+  - 대체 문자(U+FFFD) 0개.
+  - 낱자모 문자 30~532개는 모두 가운뎃점으로 쓰인 `ㆍ`(U+318D)였다. 예: "가축ㆍ축산물의 밀반입 단속ㆍ감시". 깨진 것이 아니다.
+  - 한자는 `糞`, `尿` 등 원문에 있는 것이다.
+
+#### 청크 샘플 (본문 35%·70% 위치, 앞부분 발췌)
+- 구제역 242/691: "한육우에서 발생한 경우에는 해당 우방 전체 표면의 분뇨를 제거하고 청소 및 소독을 실시하여야 한다. … 132 ⚫ 구제역 긴급행동지침(SOP) 3.2.2 시장·군수·구청장은 발생농장에서 생산되는 가축분뇨·고형분(糞)·액상뇨(尿)…"
+- 구제역 484/691: "… 열처리 후 식용으로 제공하고자 하는 부산물(머리, 족, 내장 등)은 … 내부온도 70℃이상에서 30분간 가열하여 유통시킬 수 있다."
+- AI 229/652: "1.1.1 시･도 가축방역기관은 역학조사 내용을 해당 시･군･구와 시･도, 검역본부장에게 신속히 전달하여 빠른 방역조치가 이루어지도록 한다."
+- AI 457/652: "[매몰 장소로 적합한 장소] ㉮ 하천･수원지, 도로 등과 30m 이상 떨어진 곳 ㉯ 매몰지 굴착과정에서 지하수가 나타나지 않는 곳 …"
+- ASF 208/592: "5.2.2 침출수는 유공관을 통해 수시로 뽑아내어 pH 3.9 이하 또는 pH 11.5 이상으로 처리하고, pH-paper를 이용하여 …"
+- ASF 415/592: "… 의심축을 신고한 수의사, 인공수정사, 기타 축산 관련 종사자에 대해 아프리카돼지열병 확진 판정을 받은 날로부터 10일간 양돈농장 방문을 금지(진료 포함)하고 …"
+- 럼피스킨 216/615: "❍ 모기나 파리 유충이 서식할 수 있는 물웅덩이 등에 주기적으로 유충 구제제를 살포한다. … ※ 침집파리는 맑은 낮에는 날아다니면서 활동하지만 …"
+- 럼피스킨 431/615: "3.6.1 시․군 가축방역관은 청소․세척 및 소독 여부의 확인을 위해 별지 제4호 서식의 가축재입식농장 소독 등 실태 점검표에 따라 점검하고 …"
+- 감액기준 1/3: "[기본 감액] - 양성농장(구제역, AI, 돼지열병, 브루셀라병): 20% 감액 … - 의심축 신고 지연(1~4일): 20% 감액"
+- 감액기준 3/3: "[감액의 경감] - 질병관리 1등급 시: 감액 10% 경감 … - 조기 신고농가(증상 발현일 또는 나타나기 전): 감액 10% 경감"
+
+네 PDF와 txt 모두 한글, 특수기호(℃, ㉮, ❍, ⚫), 전각 가운뎃점(･, ․)이 원문대로 나왔다.
+
+#### 발견한 문제
+- **문제 18: ASF PDF의 source가 16진수 문자열로 잡힘 (해결, `4f25d81`)**
+  - 원인: 이 PDF는 한글(HWP)에서 만들어졌고, 메타데이터 Title이 `<5B32342E…>`처럼 EUC-KR 바이트의 16진수로 들어 있다. 디코딩하면 원본 파일명 `[24.12.16] 아프리카돼지열병 긴급행동지침(SOP).hwp`다. 기존 필터는 `.hwp` 파일명을 버리게 돼 있었지만 16진수 상태라 통과했다.
+  - 해결: `<16진수>`는 UTF-8, EUC-KR 순으로 디코딩한 뒤 같은 필터를 거친다. 그래서 `.hwp` 파일명은 버리고 파일명으로 넘어간다. 깨진 문자나 디코딩하지 못한 16진수도 버린다.
+- **PUA 기호 문자 (해결, `4f25d81`)**: HWP 글꼴의 글머리표가 사용자 정의 영역(U+F000, U+F076 등) 문자로 추출됐다. 개수는 AI 39개, 럼피스킨 55개, ASF 2개다. 임베딩에 의미 없는 잡음이라 추출 단계에서 지운다. 수정 후 0개다.
+- **남은 잡음 (고치지 않음)**
+  - 쪽마다 반복되는 머리말·꼬리말이 청크에 섞인다. 예: `132 ⚫ 구제역 긴급행동지침(SOP)`은 구제역 179쪽, ASF는 146쪽에 나온다. ASF 장 제목 머리말도 84쪽에 나온다. 쪽당 수십 자라 비중은 작다.
+  - 목차의 점 리더 줄이 구제역 74줄, 럼피스킨 80줄, ASF 34줄 있다. 목차 청크는 몇 개 안 된다.
+  - 구제역 PDF는 표 안의 세로쓰기 칸이 한 글자씩 줄로 나온다(`요`·`행`이 각 100쪽 넘게).
+  - 표는 행·열 구조 없이 이어진 글자로 나온다.
+  - 개선한다면 "여러 쪽에서 반복되는 줄 제거"와 "점 리더 목차 줄 제거"를 넣을 수 있다. 검색 품질에 미치는 영향을 보고 결정한다.
+
+#### `--title` 제안
+문서 본문에는 개정일이 따로 적혀 있지 않다(표지에 연·월만 있음). 그래서 표지의 연·월과 파일명의 날짜를 근거로 정했다.
+
+| 파일 | 근거 | 제안 제목 |
+|---|---|---|
+| 구제역 | 표지 "구제역 긴급행동지침(SOP) 2026. 5.", 파일명 "개정안 전문" | `구제역 긴급행동지침(SOP) 2026.5 개정` (정확한 날짜를 알면 `2026.5.6 개정`처럼) |
+| 조류인플루엔자 | 표지 "2025. 11. 농림축산식품부", 파일명 `251118` | `조류인플루엔자 긴급행동지침(SOP) 2025.11.18` |
+| 아프리카돼지열병 | 표지에 글자 없음, 파일명 `[24.12.16]` | `아프리카돼지열병 긴급행동지침(SOP) 2024.12.16` |
+| 럼피스킨 | 표지 "2024. 7.", 파일명 `240719 개정` | `럼피스킨 긴급행동지침(SOP) 2024.7.19 개정` |
+| 감액기준 txt | 본문 첫 줄 제목, "2015년 12월 23일부터 시행" | `살처분 보상금 감액 및 경감 기준 (2015.12.23 시행)` |
+
+- 구제역 파일명에 "개정안"이 있다. 확정본이 아니라 안이면 제목에 그렇게 남기는 게 맞다. 원문 게시처에서 확인할 것.
+- 감액기준 txt 스스로 "이후 개정 내용은 반영되지 않았을 수 있음"이라고 적고 있다. consultant-rag가 보상금 감액률을 답할 때 이 문서가 근거가 된다.
+
+#### 실제 적재할 때 주의
+- 청크가 합계 2,553개이므로 Gemini 임베딩 요청도 2,553번이다. 무료 등급의 임베딩 요청 한도(분당·하루)에 걸릴 수 있다. 무료 등급은 하루 1,000건 안팎으로 알고 있으나 **확인 필요**다. AI Studio에서 키의 한도를 먼저 본다.
+- 하루 한도에 걸리면 스크립트는 최대 5번 다시 시도한 뒤 **그 파일을 실패로 처리한다.** 임베딩을 다 만든 뒤 DB에 쓰는 구조라, 그 파일의 진행분은 버려진다(기존 데이터는 안전). 무료 키라면 감액기준 txt와 작은 문서부터, 하루에 파일 1~2개씩 넣는다. 한도가 충분한 키를 쓸 수도 있다.
+- 걸리는 시간: 청크당 요청 + 200ms 대기라서 한도에 안 걸리면 파일당 5~10분, 전체 30분 안팎으로 예상한다.
+
+### 추가 작업 8 (같은 날): 농가용 장·절 선택, 쪽 정리, 묶음 임베딩·이어서 넣기
+
+실제 적재 전에 세 가지를 준비했다. 이번에도 DB 저장과 Gemini 호출은 하지 않았다(dry-run과 가짜 저장소 테스트만).
+
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `d80c60c` | 쪽 정리, `--sections`, `batchEmbedContents`와 이어서 넣기, 단위 테스트. 세 기능이 한 파일에 얽혀 있어 한 커밋으로 묶었다 | `scripts/ingest-legal.mjs`, `scripts/test-ingest.mjs`, `package.json` |
+| `6eec3ce` | SOP 4종 장·절 선택 설정 (**승인 대기 제안**) | `scripts/sop-sections.json` |
+| `6983fa1` | 사용법 문서 | `SETUP.md`, `CLAUDE.md` |
+
+#### 1. `--sections`: 농가에 필요한 장·절만 넣기
+- 방식
+  - PDF 책갈피(outline)가 네 PDF 모두 없거나 쓸모없다(파일명 1개뿐). 그래서 목차 쪽의 장·절 제목과 인쇄된 쪽 번호를 쓴다.
+  - `scripts/sop-sections.json`에는 문서마다 목차 항목을 순서대로 모두 적었다(`name`, `from`, `include`, `note`). 각 절은 다음 절 시작 쪽 직전까지다.
+  - PDF 쪽 = 인쇄 쪽 + `pageOffset`. 오프셋은 구제역 6, AI 7, ASF 4, 럼피스킨 5다. 쪽 번호 표기를 문서 전체에서 감지해 보니 각각 하나로 일정했다.
+  - 실행할 때 포함 쪽의 본문 쪽 번호를 읽어 오프셋을 검증한다. 일치율 90% 미만이면 경고한다.
+  - 결과: 구제역 37/37, AI 121/121, ASF 65/65, 럼피스킨 52/52 일치.
+  - 목차는 쪽 단위라서, 포함한 절 다음이 제외면 경계 쪽(다음 절 시작 쪽)까지 넣는다. 포함한 절의 끝부분을 잃지 않기 위함이다.
+  - 각 청크 앞에 `[절 이름]`을 한 줄 붙인다. 예: `[제3장 1. 평시 표준행동요령]`. 어느 절의 내용인지가 검색과 답변 근거에 남는다.
+- 선택 기준
+  - 넣는 것: 평시 차단방역, 농장 소독, 출입·차량 통제, 의심축 신고·초동조치, 농가·종사자 준수사항, 발생 시 농가 조치(Standstill, 방역지역, 이동제한, 발생지역 사료·분뇨·원유, 재입식).
+  - 빼는 것
+    - 질병 개요
+    - 방역기관 내부 업무: 시료채취, 초동방역팀, 살처분, 역학조사, 초소·거점 운영과 근무요령, 도축장
+    - 서식(별지)
+    - 국내에 해당하지 않는 "백신 미접종 유형" 장: 구제역 제5장, 럼피스킨 제5장. 백신접종 유형 장과 구성이 같다.
+  - ASF와 럼피스킨은 평시 장이 따로 없다. 그래서 ASF는 제2장 관심·주의·심각 단계를 넣었다(쪽당 농가 언급 2.5회). 럼피스킨은 관심단계(평시)만 넣었다.
+  - 기준에 걸치는 절은 `note: "검토: …"`로 표시하고 기본 제외했다. 예: 위기경보 단계별 조치표, 이동제한 해제 절차, 고시 원문인 방역실시요령. 모두 16개 절, 352청크다.
+- 출입기록부 질문(q06)에 대비해 AI 별지 12의1 "가금농장 통제초소 출입기록부"를 넣었다.
+- 겨울철 특별방역기간 질문(q10)에 대비해 구제역 제3장 2 "특별방역대책기간 표준행동요령"과 AI 별표 13·14를 넣었다.
+
+#### 선택 결과 (dry-run, 정리 적용 후)
+
+| 문서 (source) | 포함 절 | 넣을 글자 | 청크 (포함) | 청크 (전체를 넣으면) |
+|---|---|---|---|---|
+| 구제역 긴급행동지침(SOP) 2026.5.6 개정 | 13/33 | 60,269 | 140 | 664 |
+| 조류인플루엔자 긴급행동지침(SOP) 2025.11.18 | 23/41 | 106,030 | 244 | 652 |
+| 아프리카돼지열병 긴급행동지침(SOP) 2024.12.16 | 13/25 | 57,865 | 136 | 571 |
+| 럼피스킨 긴급행동지침(SOP) 2024.7.19 개정 | 13/28 | 49,776 | 116 | 598 |
+| 살처분 보상금 감액 및 경감 기준 (2015.12.23 시행) | (전체) | 1,060 | 3 | 3 |
+| **합계** | | | **639** | **2,488** |
+
+- 절별 포함/제외와 청크 수는 `node scripts/ingest-legal.mjs --dry-run --sections scripts/sop-sections.json ../sop-docs/*`로 볼 수 있다.
+- 구제역 title은 사용자가 게시판 글 제목으로 확인한 `구제역 긴급행동지침(SOP) 2026.5.6 개정`을 썼다.
+- **승인 대기**: 절 선택은 사용자 확인 후 확정한다. 바꿀 때는 json의 `include`만 고치면 된다.
+
+#### 2. 쪽 정리
+- 쪽 앞 3줄·뒤 3줄 중 숫자만 다른 같은 줄이 전체 쪽의 10% 이상(최소 5쪽)에 나오면 반복 머리말로 보고 지운다.
+  - 구제역: `n ⚫ 구제역 긴급행동지침(SOP)`와 장 탭 조각 등 511줄
+  - ASF: `n 아프리카돼지열병 긴급행동지침(SOP)`, `제n장 아프리카돼지열병 발생시 긴급 대처요령` 등 275줄
+  - AI와 럼피스킨은 머리말이 없고, 쪽 번호만 따로 있다.
+- 쪽 번호만 있는 줄(`12`, `- 12 -`, `⚫ 12`)을 지운다: 문서별 184~383줄.
+- 목차 점선 줄(`·····`, `……`)을 지운다: 구제역 90, 럼피스킨 82, ASF 34줄.
+- **새로 찾은 잡음: 세로 글자.** 구제역은 쪽 옆의 장 탭(`Ⅲ 미발생시 행동요령`)이 한 글자씩 줄로 쪼개져 본문 중간에 끼어 있었다. 한 글자 줄이 2줄 이상 이어지면 지운다. 구제역 980줄, ASF 90줄이고, 한 줄짜리 한 글자는 둔다.
+- 정리 후 전체를 넣을 때의 청크도 2,553 → 2,488개로 줄었다.
+
+#### 3. 묶음 임베딩과 이어서 넣기
+- 임베딩은 `batchEmbedContents`로 묶어 요청한다(기본 50개, `--batch-size` 1~100). 묶음 사이에 1초 쉰다. 429·5xx는 Retry-After만큼, 또는 5초부터 두 배씩(최대 60초) 기다려 최대 5번 다시 시도한다.
+- 저장 흐름
+  1. 같은 source의 기존 청크를 읽는다(1,000개씩 나눠 조회).
+  2. 이번 청크 중 없는 것만 묶음으로 임베딩하고, 묶음마다 바로 저장한다.
+  3. 끝나면 이번 결과에 없는 예전 청크와 DB의 중복 청크를 지운다(`--append`면 유지).
+- 그래서 중간에 실패해도 저장된 묶음은 남는다. 같은 명령을 다시 실행하면 저장된 청크는 건너뛰고 나머지만 넣는다. 절 선택을 바꿔 다시 실행하면 빠진 절의 청크가 정리된다.
+- 예전 동작(같은 source를 지우고 처음부터 넣기, 실패하면 진행분 버림)을 대체한다. 테이블 스키마는 바꾸지 않았다. 청크 내용(source + chunk 문자열)으로 같은 청크인지 판단한다.
+- 요청 수: 639청크를 50개씩 묶으면 파일별로 3+5+3+3+1 = **15번**이다(청크마다 한 번이면 639번).
+  - 무료 등급에서 묶음 요청이 분당·하루 한도에 1건으로 세어지는지, 묶음 안의 개수만큼 세어지는지는 **확인 필요**다.
+  - 묶음 50개 × 청크 약 500자는 한 요청에 수만 토큰이 될 수 있어서, 분당 토큰 한도에 걸리면 `--batch-size`를 줄인다.
+
+#### 확인 결과
+- `npm run test:ingest`: **26/26 통과.** 가짜 저장소와 가짜 임베더로 확인했다.
+  - 120개를 50개씩 3번 요청하고 묶음마다 저장한다. 다시 실행하면 임베딩 0번이다.
+  - 두 번째 묶음에서 실패하면 50개가 남고, 재실행하면 나머지 70개만 넣는다.
+  - 내용이 바뀌면 예전 청크를 삭제하고, `--append`면 유지한다. 중복은 정리된다.
+  - 쪽 정리: 머리말, 쪽 번호, 목차, 세로 글자는 지우고 본문 줄과 한 줄짜리 한 글자는 유지한다.
+  - 쪽 범위 계산: 오프셋, 경계 쪽, 같은 쪽 시작, 문서 끝이 맞다.
+  - 쪽 번호 감지, 설정 파일 검증, NFD 파일명 매칭도 확인했다.
+  - 테스트를 만들면서 테스트 쪽 실수를 고쳤다. 가짜 쪽들의 본문이 숫자만 다른 같은 문장이어서 본문까지 머리말로 판정됐다. 실제 문서처럼 쪽마다 다른 문장으로 바꿨다.
+- dry-run: 다섯 파일 모두 정상 종료했다. 쪽 번호 오프셋은 네 PDF 모두 100% 일치했다. 예전 테스트 PDF(쪽 번호·메타데이터 제목)도 그대로 동작한다.
+- `npx tsc --noEmit` 통과, `npm run test:db` 49/49 통과.
+- **확인하지 못한 것**: 실제 `batchEmbedContents` 응답 형식과 한도, Supabase 저장·조회·삭제 경로. 실제 프로젝트에서 처음 적재할 때 확인한다.
+
+#### 적재 체크리스트
+- [ ] 절 선택(`scripts/sop-sections.json`) 사용자 승인. "검토" 절 포함 여부 결정
+- [ ] 첫 적재는 감액기준 txt(3청크)로 `batchEmbedContents`와 DB 저장 경로를 확인한 뒤 나머지를 넣는다
+- [ ] 적재 후 `select source, count(*) from legal_docs group by 1;`이 dry-run 청크 수와 같은지 확인
+- [ ] 같은 명령을 한 번 더 실행해 "새로 0개, 삭제 0개"가 나오는지(이어서 넣기 확인)
+
+### 추가 작업 9 (같은 날): 새 Supabase 프로젝트 구축 1·2단계 (link, migration)
+
+옛 프로젝트(정현욱 계정)가 삭제돼서 사용자 계정에 새 프로젝트를 만들고 SETUP.md 순서대로 진행했다. 이번 작업부터 실제 Supabase에 적용했다.
+
+#### 새 프로젝트
+- 조직 farmflow(Free), 프로젝트 farmflow, ref `sasndarabdxbclkoeoqy`, 서울(`ap-northeast-2`), Postgres 17.12
+- 처음 만든 프로젝트가 도쿄(`ap-northeast-1`)로 잡혀 있었다. `projects list`로 발견했다. 리전은 나중에 바꿀 수 없어서, 아무것도 적용하기 전에 지우고 서울로 다시 만들었다.
+- 대시보드 옵션: Data API, "Grant API access to new tables automatically", "Enable RLS on new tables automatically"를 켰다. Confirm email은 껐다.
+- brew로 설치한 `supabase`는 실행하면 `zsh: killed`로 죽는다. 그래서 `npx supabase@latest`(3.4.0)를 쓴다.
+
+#### 1단계: 로그인과 link
+- 로그인은 사용자가 직접 했다(`npx supabase@latest login`). 그 뒤 `link --project-ref`를 실행했다.
+- **DB 비밀번호가 필요 없었다.** CLI가 Management API로 임시 접속 역할을 만든다("Initialising login role").
+- `supabase/.temp/`는 git에 잡히지 않는다.
+
+#### 2단계: migration 적용
+| 순서 | 내용 | 결과 |
+|---|---|---|
+| 1 | `npm run test:db` (적용 전 로컬 점검) | 49/49 통과 |
+| 2 | 원격 사전 확인(읽기 전용) | `public`이 비어 있음. `ensure_rls` 이벤트 트리거(`rls_auto_enable`)가 있음. 기본 권한이 새 테이블에 anon/authenticated 전체 권한을 줌 |
+| 3 | `db push --remote` | 000~012의 13개를 에러 없이 적용 |
+| 4 | 적용 확인 쿼리 | 아래 |
+
+- `db push`에 `--remote`를 빼면 로컬 Docker DB(127.0.0.1:54322)에 붙으려다 실패한다. 원격에는 아무것도 적용되지 않았다.
+- `db query --read-only`는 `supabase_read_only_user`로 실행된다. 이 역할로는 `information_schema.role_table_grants`에 다른 역할의 권한이 보이지 않아서(0행), `pg_class.relacl`을 `aclexplode`로 직접 읽었다.
+- 확인 결과(012까지 적용한 상태)
+  - 테이블 11개, 모두 RLS 켜짐
+  - 정책은 의도대로다. 사용자 테이블 8개는 `auth.uid()` 본인 기준, `notices`는 로그인 사용자 읽기, `graph_*`·`legal_docs`는 정책 0개.
+  - `quarantine-images`: Public, 10MB, jpeg/png/webp. storage 정책 4개는 본인 폴더 기준.
+  - `search_legal_docs`, `get_subgraph`: service_role만 실행
+  - 가입 트리거 `on_auth_user_created` 켜짐
+  - auto RLS는 최종 상태를 바꾸지 않았다. 원래 설계가 11개 테이블 모두 RLS를 켜는 것이었기 때문이다. `graph_*`는 012가 아니라 001 시점에 이미 RLS가 켜졌다.
+- **발견: 서버 전용 테이블에 API 권한이 열려 있음**
+  - 11개 테이블 모두에 anon/authenticated의 전체 권한(SELECT, INSERT, UPDATE, DELETE, TRUNCATE 등)이 있었다. 서버 전용인 `graph_nodes`, `graph_edges`, `legal_docs`와 그 시퀀스도 마찬가지였다.
+  - RLS(정책 없음) 때문에 API로는 0행·쓰기 거절이어서 실제로 뚫려 있지는 않았다. 다만 막는 장치가 하나뿐이었다.
+  - 세 테이블은 클라이언트(`src/`)가 쓰지 않는다. Edge Function·`ingest-legal`(service_role)과 seed(postgres)만 쓴다.
+- advisors(security) 경고 3종
+  - `handle_new_user`, `rls_auto_enable`: SECURITY DEFINER인데 anon/authenticated가 RPC로 실행할 수 있음(0028, 0029)
+  - `get_subgraph`: `search_path`가 고정돼 있지 않음
+
+#### migration 013 (사용자 승인 후 추가)
+| 커밋 | 내용 | 파일 |
+|---|---|---|
+| `7d40159` | 서버 전용 테이블·트리거 함수의 anon/authenticated 권한 회수와 테스트 | `supabase/migrations/013_revoke_api_grants.sql`(새 파일), `scripts/test-migrations.mjs` |
+
+- 회수 대상
+  - `graph_nodes`, `graph_edges`, `legal_docs`, `legal_docs_id_seq`: `REVOKE ALL FROM anon, authenticated`
+  - `handle_new_user()`: `REVOKE EXECUTE FROM PUBLIC, anon, authenticated`
+  - `rls_auto_enable()`: 위와 같다. auto RLS를 끈 프로젝트에는 이 함수가 없으므로 있을 때만 회수한다.
+- 다시 실행해도 안전하다.
+- `get_subgraph`의 `search_path`는 함수 정의를 바꿔야 해서 이번에는 하지 않았다. 실행 권한이 service_role뿐이라 위험도는 낮다.
+- 테스트(`npm run test:db`): **55/55 통과.** 49개에서 6개가 늘었다.
+  - 바뀐 기대값 3개: `graph_nodes` anon 읽기, `graph_edges` anon 쓰기, `legal_docs` 로그인 사용자 읽기. 기대 결과가 "0행"이나 "RLS 위반"에서 `permission denied`로 바뀌었다.
+  - 추가 6개
+    - authenticated의 `graph_nodes` 읽기 거절
+    - anon의 `legal_docs` 쓰기 거절
+    - service_role은 그대로 읽음
+    - 카탈로그 기준 권한 0개·EXECUTE 없음
+    - 013 다시 실행
+    - EXECUTE 없는 역할(`supabase_auth_admin` 흉내)이 `auth.users`에 넣어도 가입 트리거가 `profiles`를 만듦. 트리거가 실행될 때는 EXECUTE를 확인하지 않는다는 점을 확인한 것이다.
+  - stub에 `rls_auto_enable()`(SECURITY DEFINER, event_trigger)과 `supabase_auth_admin` 역할을 추가했다.
+- 원격 적용(`db push --remote`) 후 확인
+  - 세 테이블과 시퀀스: anon/authenticated 권한 0개, service_role 읽기 가능
+  - 함수 4개: anon/authenticated 실행 불가, service_role 실행 가능
+  - 앱 테이블 8개: authenticated 권한 8개 그대로
+  - 트리거 켜짐, RLS 테이블 11개, 마지막 migration 013
+  - advisors: `get_subgraph` `function_search_path_mutable` 1건만 남음
+
+#### 문서
+- SETUP.md 2단계
+  - CLI 방식(`link` → `db push --remote` → `migration list --remote`)을 방법 A(추천)로 추가했다. SQL Editor 붙여넣기와 psql은 B, C가 됐다.
+  - 붙여넣기 방식은 적용 이력이 남지 않으니, 한 프로젝트에서는 한 방법만 쓰라고 적었다.
+  - 파일 수를 14개로 고치고 013을 추가했다.
+  - RLS·정책·API 권한 확인 쿼리와 기대값, advisors 명령을 넣었다.
+- CLAUDE.md
+  - `npx supabase@latest`를 쓸 것, `db push --remote`와 `db query --remote --read-only` 명령
+  - "서버 전용 테이블은 RLS와 함께 REVOKE까지" 규칙
+  - migration 범위 000 → 013. README도 같이 고쳤다.
+
+#### 남은 단계 (SETUP.md 순서)
+- [ ] 3: Edge Function 시크릿(대시보드)과 GitHub Actions 시크릿 5개(`gh secret set`)
+  - keep-alive가 `SUPABASE_URL` 시크릿이 없어서 실패하고 있다.
+  - 넣은 뒤 keep-alive를 수동 실행한다. Scrape Notices는 지금 실행할 수 있고, Daily Push는 `send-push` 배포 뒤에 실행한다.
+- [ ] 4: 함수 9개 배포, 비로그인 호출 401 확인
+- [ ] 5: 지침 문서. 농가용 장·절 필터(`sop-sections.json`)를 승인한 뒤에 넣는다.
+- [ ] 6: 데모 계정과 seed 2개
+- [ ] 7: `.env`, Vercel 환경변수와 재배포
+- [ ] 8: 확인 체크리스트
+
+### 추가 작업 10 (같은 날): 새 API 키(publishable·secret)로 전환, 4단계 함수 배포와 호출 매트릭스
+
+legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 2027년 초인데, 사용자는 2026년 말로 알고 있었다. 제출·발표 기간(12월 초)에 꺼질 위험을 피하려고 새 키로 옮겼다. 이 프로젝트에는 legacy 키와 새 키가 둘 다 있고 둘 다 동작한다(Management API 조회와 `/auth/v1/settings` 호출로 확인). 사용자 JWT는 ES256으로 서명된다(공개 JWKS).
+
+#### 점검 결과 (고치기 전)
+- 클라이언트 `EXPO_PUBLIC_SUPABASE_ANON_KEY`에 publishable 키를 넣으면 그대로 동작한다. supabase-js 2.106 공식 사용법이다.
+- 함수의 `token === SUPABASE_ANON_KEY` 비교는 지름길일 뿐이고, 실제 검증은 `auth.getUser`가 한다. 그래서 publishable 키를 Bearer로 보내도 401이 맞게 나왔다.
+- 진짜 문제는 관리자 클라이언트 6곳과 `register-push`였다. legacy 환경변수(`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`)를 직접 읽고 있어서, legacy 키가 꺼지면 DB 접근이 끊긴다.
+- `send-push`는 JWT payload의 `role`만 읽었다. 그래서 secret 키(JWT 아님)로 부르면 항상 401이었다. daily-push가 매일 실패했을 것이다.
+  - 위조 JWT는 게이트웨이가 막으므로 보안 구멍은 아니었다.
+- keep-alive
+  - publishable 키를 Bearer에도 넣고 있었다.
+  - 401도 성공으로 쳤다.
+  - 루트 `/rest/v1/`을 호출해서 DB까지 닿는지 불확실했다.
+- supabase-py 최신(2.33.0)은 `sb_` 키로 `create_client`를 할 수 있다. 격리 venv에서 가짜 키로 확인했다.
+
+#### 커밋
+| 커밋 | 내용 |
+|---|---|
+| `192aa47` | `_shared/auth.ts`에 `secretKey`·`publishableKey`(새 키 JSON 우선, 없으면 legacy), `isSecretKey`, `bearerUserToken`, `getUserId` 추가. RAG 3개·ai-assist·analyze-snapshot을 공용 함수로 교체 |
+| `d8df824` | `send-push`가 secret 키를 함수 안에서 직접 비교. `daily-push.yml`은 `apikey` 헤더로 호출 |
+| `379e50b` | `register-push`: publishable 키 사용, CORS에 `apikey` 허용 |
+| `fd1b0b3` | 클라이언트 직접 `fetch`(edge.ts, push-subscription.ts)에 `apikey` 헤더 추가 |
+| `59a6b51` | keep-alive: publishable 키는 `apikey`로만 보냄. `notices`를 실제로 조회하고 200만 성공 |
+| `127d54d` | `supabase>=2.33.0`. 스크립트의 키 안내 문구 |
+| `6fdb6c8` | SETUP·CLAUDE·README 새 키 기준으로 갱신 |
+
+- 변수·시크릿 이름은 그대로 두고 값만 새 키로 넣었다. Actions 시크릿은 사용자가 이미 새 키로 넣어 두었다.
+  - `SUPABASE_ANON_KEY` = publishable
+  - `SUPABASE_SERVICE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` = secret
+
+#### 검증 (배포 전)
+- `deno check`: 함수 9개가 기준치와 같다. 8개 통과, `send-push`는 예전 Web Push 타입 에러 11개 그대로다(바꾼 줄에서 난 에러 없음).
+- `npx tsc --noEmit`: 에러 0개
+- `npm run test:db`: 55/55
+- 공용 키 함수 단위 확인(Deno, 가짜 env): 18/18
+  - 새 키만 있을 때, legacy만 있을 때, 키가 없을 때
+  - `default` 우선, 이름이 다른 secret 키도 인정
+  - publishable 키나 접두사만 같은 값은 거절
+  - API 키는 사용자 토큰으로 보지 않음
+
+#### 4단계: 함수 9개 배포
+- `npx supabase@latest functions deploy <fn> --use-api`로 배포했다. Docker가 꺼져 있어서 서버에서 번들링했다.
+- 9개 모두 ACTIVE, `verify_jwt=true`, v1
+- 시크릿: `GEMINI_KEY`, `MAFRA_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `EVAL_KEY` (`LAW_OC`는 아직 없음)
+
+#### 호출 매트릭스 (배포 후)
+- 방법
+  - 키는 CLI `projects api-keys --reveal`로 프로세스 메모리에만 받았고, 출력은 가렸다. secret 키는 `--reveal` 없이는 마스킹된 값이 와서 처음에 "Invalid API key"가 났다.
+  - 사용자 JWT는 Admin API로 만든 임시 계정(`matrix-<랜덤>@farmflow.local`)으로 받았다. 끝나고 삭제했다(200). FK가 모두 `ON DELETE CASCADE`라 딸린 행도 같이 지워진다.
+
+| 요청 | RAG 4개 + realtime-notices | ai-assist | register-push | analyze-snapshot(스케줄) | send-push |
+|---|---|---|---|---|---|
+| 헤더 없음 | 401 게이트웨이 | 401 게이트웨이 | 401 게이트웨이 | 401 게이트웨이 | 401 게이트웨이 |
+| publishable@apikey | 401 함수 | 401 함수 | 401 함수 | 401 함수 | 401 함수 |
+| publishable@apikey+Bearer (supabase-js 기본) | 401 함수 | 401 함수 | 401 함수 | - | 401 함수 |
+| secret@apikey | 401 함수 | 401 함수 | 401 함수 | 401 함수 | **200** (`no subscriptions`) |
+| legacy anon (consultant-rag) | 401 함수 | | | | |
+| legacy service_role | | | | | 401 함수 |
+| 사용자 JWT + publishable | 인증 통과 → RAG 4개 500 `Gemini 오류: 404`, realtime-notices 200 | 400 (잘못된 task, 의도) | 400 (필드 없음, 의도) | 401 (스케줄 모드는 cron 헤더 필요, 의도) | 401 함수 |
+| 사용자 JWT만 (지금 배포된 옛 클라이언트) | 인증 통과(consultant-rag) | | | | |
+
+- 확인한 것
+  - 게이트웨이는 헤더가 아예 없을 때만 막는다(`UNAUTHORIZED_NO_AUTH_HEADER`). `sb_` 키는 `apikey`로만 와도 통과시킨다. 인증은 모두 함수 안에서 이루어졌다. 문서끼리 어긋나던 부분이 이렇게 정리됐다.
+  - `send-push`는 secret 키로만 동작한다. publishable 키나 사용자 JWT로는 401이다.
+  - `register-push` preflight가 `apikey`를 허용한다.
+  - keep-alive와 같은 요청(`notices`, publishable@apikey)은 200 `[]`
+- **발견 1: legacy service_role 키로 `send-push`를 부르면 401**
+  - 함수 런타임의 `SUPABASE_SERVICE_ROLE_KEY` 값이 대시보드의 legacy service_role 키와 다른 것으로 보인다. 런타임 값은 보지 않았다.
+  - 새 키로만 쓰므로 운영에는 문제가 없다. SETUP.md의 "legacy로 되돌리기" 설명에서 send-push를 뺐다.
+- **발견 2: Gemini 호출이 404 (RAG 4개)**
+  - 인증과 DB 접근은 통과했고, 이후 `gemini-2.5-flash` 호출에서 실패했다. 임베딩을 쓰지 않는 graph-rag도 404라서 생성 모델 쪽 문제로 보인다.
+  - Google 문서(aistudio.google.com/docs/deprecations)에 따르면 `gemini-2.5-flash`는 deprecated로 AI Studio에서 더 이상 고를 수 없고, shutdown은 2026-12-01이다. 그 뒤 요청은 `gemini-3.5-flash-lite`로 자동 전환된다고 적혀 있다. 현재 안정판 Flash는 `gemini-3.8-flash`(이미지·오디오 입력 지원)다. `gemini-embedding-001`은 2028-05-14까지 쓸 수 있다.
+  - 새로 발급한 키에서 deprecated 모델이 404를 내는 것으로 추정한다. 키로 모델 목록을 조회해 보고 확정할 것.
+  - 모델 교체는 이번 범위 밖이라 고치지 않았다. 함수 6개와 `scrape_notices.py`에 모델 이름이 박혀 있다.
+
+#### 남은 일
+- [ ] Gemini 모델 확인과 교체 (사용자 결정 필요)
+- [ ] keep-alive·daily-push 수정은 `main`에 머지해야 예약 실행(cron)에 반영된다. 수동 실행은 브랜치를 골라 돌릴 수 있다.
+- [ ] 5단계 지침 문서, 6단계 데모 seed, 7단계 `.env`·Vercel, 8단계 확인
+
+### 추가 작업 11 (같은 날): 생성 모델을 `GEMINI_MODEL` 시크릿으로, gemini-3.8-flash로 교체, thinking 최소화
+
+#### 바꾼 내용
+- `_shared/gemini.ts`에 `geminiGenerate(label, { parts, maxOutputTokens, temperature })`를 추가했다. 생성 모델 호출 10곳(함수 7개)을 모두 이 함수로 바꿨다.
+  - 모델: `GEMINI_MODEL` 시크릿, 없으면 `gemini-3.8-flash`. 재배포 없이 시크릿만 바꾸면 모델이 바뀐다.
+  - thinking
+    - `gemini-2.5-*`이면 `thinkingBudget: 0`, 그 밖에는 `thinkingLevel: GEMINI_THINKING_LEVEL`(기본 `low`)
+    - 값이 `default`면 thinkingConfig를 보내지 않는다.
+    - 3.8-flash는 `minimal`을 지원하지 않아 에러가 나므로(문서) 기본값을 `low`로 했다.
+  - thinking 토큰도 `maxOutputTokens` 안에서 쓰이므로, thinking이 켜진 모델은 답 길이 제한에 1,024토큰 여유를 더한다.
+  - 엔드포인트는 v1beta로 통일했다. ai-assist와 analyze-snapshot은 v1이었다. 키는 URL이 아니라 `x-goog-api-key` 헤더로 보낸다.
+  - 응답 텍스트는 생각 파트를 뺀 text 파트를 모두 이어 붙인다. 예전에는 일부 함수가 `parts[0]`만 읽었다.
+  - 호출마다 `gemini_usage` 로그를 한 줄씩 남긴다(모델, thinking, 상태, ms, prompt·output·thoughts 토큰, finishReason). 실패하면 Gemini 응답 앞 300자를 error 로그로 남긴다.
+- `scripts/scrape_notices.py`도 같은 규칙으로 바꿨다(`GEMINI_MODEL`, `GEMINI_THINKING_LEVEL`, 헤더로 키 전송). `scrape-notices.yml`이 두 시크릿을 넘긴다.
+- 임베딩(`gemini-embedding-001`)은 그대로 뒀다.
+- 시크릿: 함수와 Actions 모두 `GEMINI_MODEL=gemini-3.8-flash`. `GEMINI_THINKING_LEVEL`은 넣지 않았다(기본 `low`).
+- 검증
+  - `deno check` 9개가 기준치와 같다(`send-push`만 예전 11개).
+  - `tsc` 0개, `test:db` 55/55
+- 함수 7개를 재배포했다.
+
+#### 호출 결과 (로그인 사용자, Q&A 4종)
+| 차수 | 모델·thinking | consultant | legal | defense | graph |
+|---|---|---|---|---|---|
+| 1 | 3.8 · low | 500 (Gemini 503) | 500 (503) | 500 (503) | 500 (503) |
+| 2 | 3.8 · low | 500 (503) | 500 (503) | 500 (503) | 응답 없음(>120초) |
+| 3 | **3.6 · low** (시크릿만 바꿈) | **200** 5.0초 | **200** 3.4초 | **200** 3.4초 | **200** 6.8초 |
+| 4 | 3.6 · default(medium) | 200 (MAX_TOKENS로 잘림) | 200 28초 | (연결 끊김) | |
+| 5 | 3.8 · low | 500 (503, 38초) | **504** (150초 게이트웨이 한도) | 500 (503) | 500 (503, 116초) |
+
+- 3.8의 503 본문은 "This model is currently experiencing high demand ... try again later"(UNAVAILABLE)다. 요청 형식(thinkingLevel, temperature)을 거절한 것이 아니다. 오늘 측정한 동안 계속됐고, 실패하기까지 오래 걸리는 경우가 있었다.
+- `sources` 0은 `legal_docs`가 비어 있어서다(5단계 전).
+- thinking 측정(3.6, `gemini_usage` 로그)
+
+| 호출 | low | default(medium) |
+|---|---|---|
+| consultant-rag | thoughts 0, out 337, 3.3초, STOP | thoughts **1,463**, out 57, 6.9초, **MAX_TOKENS**(답 잘림) |
+| legal-rag | thoughts 0, out 91, 1.7초 | thoughts **1,071**, out 91, **28.2초** |
+
+  - medium은 호출당 thinking 토큰이 1,000~1,500개 더 들고(출력으로 과금), 2~16배 느렸으며, 답이 잘리기도 했다. 그래서 기본값을 `low`로 둔다.
+  - 3.8의 `low` 토큰 수는 503 때문에 재지 못했다.
+- 임시 계정은 매번 지웠고, 남은 사용자는 0명이다.
+- 시크릿 정리: `GEMINI_THINKING_LEVEL`은 첫 삭제 명령이 에러를 냈지만 실제로는 지워졌다(다시 지우면 "not found"). `GEMINI_MODEL`은 3.8로 되돌렸다.
+- legal-rag의 로그 라벨(legal과 multimodal)이 반대로 붙어 있어 바로잡고 재배포했다.
+
+#### 남은 문제
+- [ ] **지금 `GEMINI_MODEL=gemini-3.8-flash`라 Q&A가 503으로 실패한다.** 사용자 결정이 필요하다: 3.6으로 바꿀지, 자동 대체 모델과 시간 제한을 넣을지
+- [ ] `geminiGenerate`에 시간 제한이 없다. Gemini가 늦게 실패하면 함수가 150초 한도까지 기다리다 504가 난다.
+
+## 2026-11-28 (`hajin/upgrade`)
+
+11/27 밤 작업에 이어 자정을 넘겨 진행했다.
+
+### Gemini 모델: 기본 3.6-flash, 대체 3.8-flash, 시간 제한
+
+#### 원인 정리: 새 키는 gemini-2.5-flash 접근 불가 (신규 사용자 제한)
+- 증상: 새 프로젝트에 함수를 배포한 뒤 로그인 사용자의 Q&A 4종(consultant, legal, defense, graph)이 모두 `Gemini 오류: 404`로 실패했다. 인증과 DB 접근은 정상이었다. 임베딩을 쓰지 않는 graph-rag도 404여서 생성 모델 문제였다.
+- 원인: 사용자가 새로 발급한 Gemini 키로 모델 목록을 조회해 보니 `gemini-2.5-flash`가 없었다. 2.5-flash는 deprecated(shutdown 2026-12-01)라서 **신규 사용자(새 키·새 프로젝트)는 접근할 수 없다.** 예전 키는 기존 사용자라 되던 것이다.
+- 해결
+  - 11/27: 모델 이름을 코드에서 빼서 `GEMINI_MODEL` 시크릿으로 읽게 했다(추가 작업 11).
+  - 11/28: 기본을 `gemini-3.6-flash`로 두고, `gemini-3.8-flash`를 대체 모델로 붙였다. 3.8은 11/27 측정 내내 과부하(503)였다.
+
+#### 바꾼 내용
+- `_shared/gemini.ts`
+  - `geminiGenerateDetailed`가 기본 모델(`GEMINI_MODEL`, 기본 3.6-flash)을 부르고, **503·429·시간 초과**면 대체 모델(`GEMINI_FALLBACK_MODEL`, 기본 3.8-flash)로 한 번 더 부른다.
+  - 대체하지 않는 경우: 400·404·500 같은 다른 실패, 대체가 `none`이거나 기본과 같을 때
+  - 시간 제한: 한 번 호출에 `GEMINI_TIMEOUT_MS`(기본 20초). 대체 모델도 같은 제한이라 최악의 경우 약 40초에 끝난다. 함수 한도 150초 안이다. 예전에는 제한이 없어서 504(150초)까지 갔다.
+  - 둘 다 실패했을 때: 한쪽이라도 429였으면 429(클라이언트는 "지금 요청이 많아요"), 아니면 `오류: 503|시간 초과`
+  - `gemini_usage` 로그에 `role: primary|fallback`을 남긴다. 실패하면 응답 본문 앞 600자를 error 로그로 남긴다(429 포함. 어떤 할당량에 걸렸는지 확인용).
+  - thinking: `GEMINI_THINKING_LEVEL`을 비우면 **모델마다 가장 낮은 단계**를 쓴다. 3.6-flash는 `minimal`, 3.8-flash는 `low`다(3.8은 minimal을 지원하지 않는다).
+    - 3.6에서 `low`로도 thinking 토큰 620개를 쓴 호출이 있었다. `minimal`로 바꾼 뒤에는 0개였다.
+- Q&A 4종의 응답에 `model`(실제로 답한 모델)과 `modelFallback`을 추가했다.
+- `scripts/eval-ai.mjs`
+  - 전체 결과 CSV와 정답 키 CSV에 `model`·`model_fallback` 열을 추가했다.
+  - 블라인드 채점 CSV에는 넣지 않았다(채점자가 모델을 알면 판단에 영향을 줄 수 있다).
+  - 진행 로그에도 모델을 표시한다.
+- `scripts/scrape_notices.py`
+  - 같은 규칙(기본 → 대체, 20초, 모델별 최저 thinking)을 넣었다. 대체되면 "↪️ 대체 모델 …로 요약"을 출력한다.
+  - `scrape-notices.yml`이 `GEMINI_FALLBACK_MODEL`을 넘긴다.
+- 시크릿: 함수와 Actions 모두 `GEMINI_MODEL=gemini-3.6-flash`, `GEMINI_FALLBACK_MODEL=gemini-3.8-flash`
+
+#### 검증
+- 대체 로직 단위 확인(Deno, 가짜 fetch): 17/17
+  - 200
+  - 생각 파트 제외
+  - 요청 형식(3.6은 minimal, 여유 +1024, 키는 헤더)
+  - 503·429·시간 초과면 대체
+  - 400·500은 대체 안 함
+  - 둘 다 실패(503, 시간 초과, 429 섞임)
+  - `none`이거나 기본과 같으면 대체 안 함
+  - 3.8 대체는 low
+  - 2.5는 budget 0
+  - 시크릿이 없을 때 기본값
+- `scrape_notices.py` 단위 확인(가짜 requests): 9/9
+- `deno check` 7개 통과(`send-push`는 예전 11개 그대로), `tsc` 0개, `test:db` 55/55
+- 함수 7개 재배포
+
+#### 호출 매트릭스 (로그인 사용자, Q&A 4종, 11/28 00:40~01:20 KST)
+| 차수 | 설정 | consultant | legal | defense | graph |
+|---|---|---|---|---|---|
+| 1 | 3.6(low) → 3.8 | 500: 3.6 시간 초과 → 3.8 503 | **200** 3.6 | 500: 둘 다 시간 초과 | 500: 3.6 시간 초과 → 3.8 503 |
+| 2 | 3.6(minimal) → 3.8 | 500: 3.6 시간 초과 → 3.8 503 | **200** 3.6, thinking 0 | **200** 3.6, thinking 0 | **200** 3.6 (18.6초) |
+| 3 | (확인용) 3.8 → 3.6 | 500: 둘 다 시간 초과 | 500: 3.8 503 → 3.6 시간 초과 | 500: 둘 다 시간 초과 | 429: 3.8 429 → 3.6 시간 초과 |
+| 4 | 3.6(minimal) → 3.8 | **429**: 둘 다 0.1초 만에 429 | 429 | 429 | 429 |
+
+- 대체 장치는 실제 호출에서 설계대로 동작했다. 20초에 끊고, 503·429·시간 초과면 대체 모델로 넘어갔고, 로그에 `role`이 남았다.
+- "대체 모델이 답한" 응답(`modelFallback: true`)은 두 모델이 동시에 혼잡해서 실제 호출로는 확인하지 못했다. 단위 확인으로만 검증했다.
+- 4차는 두 모델 모두 즉시 429였다. 오늘(11/27~28) 이 프로젝트의 Gemini 생성 호출은 로그 기준 40건 안팎이다. 성공 13건이고 나머지는 시간 초과·503·429다.
+  - 무료 등급 한도(분당 또는 하루)에 걸린 것으로 보인다. 시간 초과로 끝난 호출도 세어졌을 수 있다.
+  - 하루 한도는 태평양 시간 자정(한국 17:00)에 초기화된다.
+  - 어떤 할당량인지는 429 본문 로그로 확인할 예정이다(로그 수집 지연으로 아직 못 봄). AI Studio의 Rate limit 화면에서도 볼 수 있다.
+- 3차의 시크릿 순서 바꾸기는 확인용이었고, 끝난 뒤 바로 3.6 → 3.8로 되돌렸다.
+- 임시 계정은 매번 지웠고, 남은 사용자는 0명이다.
+
+#### 남은 문제
+- [ ] Gemini 한도·혼잡이 풀린 뒤(한국 17:00 이후 권장) 같은 매트릭스를 다시 돌려 4종 200과 `model` 표시를 확인한다.
+- [ ] 무료 등급 한도가 Q&A 시연에 충분한지 AI Studio에서 확인한다. 부족하면 유료 등급(Tier 1)을 쓸지 검토한다.
+- [ ] 발표 전 데모 계정으로 평가(`eval-ai.mjs`)를 돌릴 때는 호출 수(질문 × 4조건)가 한도 안에 들어오는지 먼저 본다.
+
+### 교내 LLM(Yonsei LLM) 접속 확인과 Solar·Gemini 비교
+
+#### 1. 학교 밖 접속 확인 (`ysai-probe`, 개발용)
+- `supabase/functions/ysai-probe`를 추가했다.
+  - 프로젝트 secret 키로만 호출할 수 있다. `YSAI_API_KEY` 값은 응답에 넣지 않는다.
+  - 기본 모드는 `/models`를 호출하고, 함수의 나가는 IP를 같이 돌려준다.
+  - `mode: 'compare'`는 같은 프롬프트를 여러 공급자·모델에 보내 답·시간·토큰을 돌려준다.
+- 결과 (Supabase 서울 리전, AWS IP라 학교 밖)
+
+| 호출 | 결과 |
+|---|---|
+| 키 없이 `GET /models` | 401 `Not authenticated`, 68~93ms |
+| `YSAI_API_KEY`로 `GET /models` | **200, 65ms**, `solar-open2`, `gemma4-31b` |
+
+- 나가는 IP가 호출마다 달랐다(`13.209.72.154`, `13.124.175.82`). 키만으로 통과하므로 IP 허용 요청은 필요 없다.
+
+#### 2. Gemini 무료 한도의 정체
+- 429 본문: `Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, model: gemini-3.6-flash`
+- 무료 등급은 **모델별 하루 20건**이다. 11/27~28 Q&A가 429로 막힌 원인이다. 앱 운영에는 턱없이 모자라다.
+
+#### 3. 답변 비교 (consultant 프롬프트·규칙 그대로, 온도 0.1, 답 길이 500)
+- 체크리스트는 `_shared/checklist.ts`로 실제와 같게 만들었다.
+- Q2의 지침은 `살처분보상금_감액기준.txt`를 3조각으로 나눠 넣었다.
+- `gemini-3.6-flash`는 429(하루 20건 소진)와 60초 시간 초과로 비교하지 못했다. 그래서 한도가 따로인 `gemini-3.5-flash-lite`로 비교했다.
+
+| 질문 | solar-open2 (reasoning none) | gemini-3.5-flash-lite |
+|---|---|---|
+| Q1 오늘 못 한 일·우선순위 (체크리스트 있음) | 200, **4.4초**, 입력 838·출력 332 토큰. 미완료 항목은 정확하다. 기록 없는 날(11/22, 11/25)까지 덧붙였는데 내용은 맞다. 단점: 9개를 나열("2~3가지" 규칙 위반), 감액 10% 항목을 20% 항목보다 먼저 씀, 증상 질문이 아닌데 신고 안내를 맨 앞에 붙임 | 200, **1.6초**, 입력 1,079·출력 241. 미완료 전체를 나열한 뒤 3묶음으로 우선순위를 줬다. 소독 20% 항목이 먼저 와서 순서는 맞다 |
+| Q2 신고 이틀 지연 감액 (지침 있음) | 200, 2.9초, 입력 871·출력 187. 20%와 경감 기준 3가지(조기 신고 10%, 1·2등급 10·5%, 우수방역 10%) 정확. 쓸데없는 신고 안내를 다시 붙임 | 200, 0.8초, 입력 1,159·출력 130. 20%와 경감 4가지 정확. 군더더기 없음 |
+| Q3 한우 구제역 백신 주기 (근거 없음) | 200, 4.0초. "제공된 자료로는 … 확인하기 어렵습니다" + 문의처 안내는 지켰다. 하지만 질문과 상관없는 체크리스트 7개를 덧붙임 | 200, 0.8초. "제공된 자료로는 … 확인하기 어렵습니다" + 문의처 안내만. 규칙을 깔끔하게 지켰다 |
+
+- 둘 다 사실 오류와 지어낸 내용은 없었다. 마크다운 기호(`*`, `#`, `-`)도 쓰지 않았다. 둘 다 ①②③ 대신 "1." 번호를 썼다.
+- Solar는 2~4초로 앱 시간 제한(20초) 안에 충분히 들어온다. reasoning none이라 추론 텍스트도 0자다.
+- Solar의 약점은 규칙을 과하게 적용하는 것이다: 신고 안내를 항상 붙이고, 개수 제한을 무시하고, 모를 때 다른 정보를 덧붙인다. 프롬프트를 조금 고치면 줄일 수 있어 보인다(계획에 포함).
+- 토큰 비율: Solar는 한국어 약 2자당 1토큰(1,447~1,701자 → 688~871). Gemini는 약 1.5자당 1토큰이다. consultant 프롬프트(규칙 + 체크리스트 + 7일 기록 + 지침 3조각)는 보통 2천 토큰 안팎이라 32,768토큰 한도에 여유가 크다.
+  - 다만 질문 길이·기록 제목·기록 수(최대 500건)에는 상한이 없다. 상한을 두는 작업을 계획에 넣었다.
+
+#### 남은 일
+- [ ] 교내 LLM을 기본 공급자로 붙이는 계획 승인 후 구현
+- [ ] `gemma4-31b` 이미지 입력 형식 확인(사진 방역일지 채우기)
+- [ ] `ysai-probe`는 개발용이다. 구현과 검증이 끝나면 삭제할지 정한다(`test-law-api`처럼 배포 목록에서는 뺀다)
+
+### 교내 LLM을 기본 공급자로: 공급자 체인, consultant 프롬프트 보정, 길이 상한
+
+#### 바꾼 내용
+- `_shared/llm.ts`(새 파일): 생성 모델 호출을 공급자 체인으로 바꿨다. `gemini.ts`에는 429 처리와 임베딩용 `assertGeminiOk`만 남겼다.
+
+| 용도 (`kind`) | 시크릿 | 기본 체인 | 쓰는 곳 |
+|---|---|---|---|
+| `text` | `LLM_TEXT_CHAIN` | `ysai:solar-open2` → `gemini:gemini-3.6-flash` → `gemini:gemini-3.5-flash-lite` | Q&A 4종(defense의 관련성 평가·질의 재작성 포함), realtime-notices 공지 요약 |
+| `vision` | `LLM_VISION_CHAIN` | `ysai:gemma4-31b` → `gemini:gemini-3.6-flash` | ai-assist form-fill(사진 방역일지), analyze-snapshot(CCTV) |
+| `audio` | `LLM_AUDIO_CHAIN` | `gemini:gemini-3.6-flash` → `gemini:gemini-3.5-flash-lite` (Gemini만) | ai-assist transcribe |
+
+  - 대체 조건: 429, **500, 502**, 503, **504**, 시간 초과, **연결 오류**(굵은 것이 이번에 추가). 400·401·403·404는 대체하지 않는다.
+  - 시간 제한: 한 번 호출에 `LLM_TIMEOUT_MS`(기본 20초)
+  - 키가 없는 공급자는 건너뛴다.
+  - 교내 LLM은 OpenAI 호환 `chat/completions`로 부른다(`YSAI_API_KEY`, `YSAI_BASE_URL`).
+    - solar 계열만 `reasoning_effort`를 보낸다(`YSAI_REASONING_EFFORT`, 기본 none).
+    - 이미지는 `image_url`에 data URL로 넣는다.
+    - `<think>…</think>`는 지운다.
+  - 호출마다 `llm_usage` 로그를 남긴다(kind, provider, model, role primary|fallbackN, 상태, ms, 토큰, finish).
+- Q&A 4종의 응답에 `provider`를 추가했다(`model`, `modelFallback`은 그대로).
+- `eval-ai.mjs`의 CSV에 `provider` 열을 추가했다(블라인드 CSV에는 넣지 않음).
+- `scrape_notices.py`도 같은 체인(`LLM_TEXT_CHAIN`, 같은 대체 조건)으로 바꿨다. 워크플로가 `YSAI_API_KEY`(사용자가 GitHub에 직접 넣음)와 `LLM_TEXT_CHAIN`을 넘긴다.
+- realtime-notices: `GEMINI_KEY`가 없으면 요약을 건너뛰던 조건을 지웠다(교내 LLM이 기본이므로).
+- consultant 프롬프트를 `consultant-rag/prompt.ts`(순수 함수)로 분리했다. 비교 스크립트가 운영과 같은 프롬프트를 쓴다.
+- 길이 상한 (교내 LLM 32,768토큰. solar는 한국어 약 2자당 1토큰)
+  - 질문 1,000자
+  - 기록 제목 40자
+  - 하루 기록 20건(나머지 "외 n건")
+  - 프롬프트 전체 24,000자(약 12k 토큰). 넘으면 7일 기록 → 지침 순으로 줄인다.
+  - 실제 consultant 프롬프트는 1,600~1,900자, 700~1,000토큰이었다.
+- 시크릿
+  - 함수: `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`을 지웠다(체인이 대체).
+  - GitHub: 같은 두 시크릿을 지웠다(11/28에 내가 만든 것).
+  - `YSAI_API_KEY`는 함수와 GitHub 모두 사용자가 넣었다.
+- `ysai-probe`(개발용 접속 확인·비교 함수)는 확인이 끝나 원격과 저장소에서 지웠다. 마지막 버전에는 이미지 비교 모드도 있었다.
+
+#### 검증
+- `llm.ts`·`prompt.ts` 단위 확인(Deno, 가짜 fetch): **36/36**
+  - solar 요청 형식
+  - 429·500·502·503·504·시간 초과·연결 오류 → 다음 공급자
+  - 3단 체인
+  - 400·401·403·404는 대체 안 함
+  - 모두 실패할 때(429 포함이면 429, 마지막이 연결 오류면 "연결 오류")
+  - 키 없음 건너뛰기, 체인 시크릿 변경
+  - gemma 이미지 content 배열과 data URL, 이미지 대체 시 inlineData 유지
+  - 음성은 Gemini만
+  - thinking 단계, reasoning high 여유
+  - 증상 감지(아프리카돼지열병·의심축 신고 제외), 질문·기록 상한, 24,000자 축소
+- `scrape_notices.py` 단위 확인(가짜 requests): 14/14
+- `deno check`: 9개가 기준치와 같다(`send-push`만 예전 11개). `tsc` 0개, `test:db` 55/55
+- gemma 이미지 입력: 흰 바탕 빨간 사각형 PNG → "흰색 배경 중앙에 빨간색 정사각형이 보입니다."(0.96초, 입력 1,125토큰)
+  - solar(텍스트 전용)도 같은 답을 했지만 입력이 99토큰이었다. 이미지를 실제로 처리한 것인지 알 수 없어 이미지 체인에는 쓰지 않는다.
+
+#### consultant 프롬프트 보정 전문 (보고서 인용용)
+보정은 두 번 했다.
+- 1차: 아래 2차에서 "질문의 일부에만 근거가 있으면…" 줄이 빠져 있었다. 우선순위 줄은 "보상금 감액 위험 %가 큰 필수 항목부터(감액 위험이 같으면 필수 항목 먼저) 최대 3가지"였다.
+  - 그 결과 근거가 있는 경감 기준까지 "자료에 없다"고 답했다(아래 표 Q2).
+- 2차(현재): "자료에 있는 내용을 없다고 말하지 말 것"을 넣고, 우선순위 순서를 예로 적었다.
+- 자료 섹션은 보정 전후가 같다. 보정 전에는 템플릿 안에서, 보정 후에는 `buildConsultantPrompt`가 만든다.
+
+**보정 전** (2026-11-28까지 `consultant-rag/index.ts`)
+
+```text
+당신은 농장주를 돕는 가축방역 전문 도우미입니다. 오늘은 {오늘 날짜}입니다.
+
+{자료 섹션: 우리 농장 정보 / 방역 체크리스트 현황 / 최근 7일 방역 기록 / 관련 법령·지침 / 지역 발생 현황(KAHIS) 중 있는 것. 없으면 "(제공된 방역 기록·지침 자료 없음)"}
+
+질문: {질문}
+
+[답변 규칙 — 절대 준수]
+- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+- 가축의 증상·폐사·질병 의심에 관한 질문에는 병명을 진단하거나 단정하지 말 것. 즉시 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 첫 부분에서 안내
+- 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로, 보상금 감액 위험이 있는 필수 항목부터 순서대로 제시
+- 특정 기록이 빠진 날을 물으면 최근 7일 방역 기록에서 해당 기록이 없는 날짜만 정확히 말하고, 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것
+- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
+- 근거가 있을 때 [체크리스트·기록이 있으면 "우리 농장 축종·기록을 바탕으로 "]해야 할 것 ①②③ 번호로 2~3가지
+- 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
+- 법 조항 번호 절대 금지
+- "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
+- 인사말·마무리 인사 없이 첫 문장부터 바로 답변
+```
+
+**보정 후** (`consultant-rag/prompt.ts`, 증상과 무관한 질문일 때. 자료 섹션은 있는 것만 들어간다)
+
+```text
+당신은 농장주를 돕는 가축방역 전문 도우미입니다. 오늘은 {오늘 날짜}입니다.
+
+=== 우리 농장 정보 ===
+{축사 수, 축종·두수}
+
+=== 방역 체크리스트 현황 ({오늘 날짜} 기준, 우리 농장 축종에 해당하는 항목만) ===
+{일간·주간·월간 완료 n/m, 미완료 항목(분류, 필수, 감액 위험 %), 완료 항목}
+
+=== 최근 7일 방역 기록 (날짜별, "기록 없음"은 그날 저장된 기록이 하나도 없다는 뜻) ===
+{날짜별 기록 7줄: "유형(제목), …" 또는 "기록 없음"}
+
+=== 관련 법령·지침 ===
+{[1]~[3] 지침 조각}
+
+=== 지역 발생 현황 (KAHIS) ===
+{최근 발생 5건}
+
+질문: {질문}
+
+[답변 규칙 — 절대 준수]
+- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+- 질문의 일부에만 근거가 있으면 근거가 있는 부분은 자료의 수치대로 답하고, 근거가 없는 부분만 확인하기 어렵다고 말할 것. 자료에 있는 내용을 없다고 말하지 말 것
+- 질문 전체에 근거가 없어 확인하기 어렵다고 답할 때는 문의처 안내까지만 쓰고, 질문과 관계없는 체크리스트·기록·지침 내용을 덧붙이지 말 것
+- 이 질문은 가축 증상·폐사에 관한 질문이 아니므로 신고 전화번호·수의사 상담 안내 문구를 넣지 말 것
+- 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로 최대 3가지를 제시. 순서는 보상금 감액 위험 %가 큰 항목부터(예: 20% 항목 → 10% 항목 → 감액 위험 표시가 없는 필수 항목 → 그 밖의 항목). 나머지 미완료 항목은 "그 밖에 미완료: 항목, 항목"처럼 한 줄로만 덧붙일 것
+- 특정 기록이 빠진 날을 물었을 때만 최근 7일 방역 기록에서 해당 기록이 없는 날짜를 정확히 말하고, 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것
+- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
+- 근거가 있을 때 우리 농장 축종·기록을 바탕으로 해야 할 것을 ①②③ 기호로 최대 3가지 제시. "1." "2." 같은 숫자 번호는 쓰지 말 것
+- 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
+- 법 조항 번호 절대 금지
+- "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
+- 인사말·마무리 인사 없이 첫 문장부터 바로 답변
+```
+
+질문에 증상·폐사 표현이 있으면(`mentionsSymptom`) 네 번째 규칙 줄이 다음으로 바뀐다.
+
+```text
+- 가축의 증상·폐사·질병 의심에 관한 질문이므로 병명을 진단하거나 단정하지 말 것. 첫 문장에서 즉시 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 안내
+```
+
+- 증상 표현: 증상, 폐사, 죽었·죽어·죽는·죽은, 아파·아픈·아프(아프리카 제외), 열이·고열·발열, 기침, 콧물, 설사, 침을·침 흘림, 물집, 수포, 결절, 혹이, 절뚝, 파행, 식욕, 안 먹·못 먹, 쓰러, 유산, 의심돼·의심되·의심스러(의심축 신고 같은 제도 질문 제외), 이상해·이상한·이상 증, 숨을, 호흡
+
+#### 보정 전후 비교 (solar-open2, reasoning none, 온도 0.1, 같은 자료, 2026-11-28 01:3x KST)
+
+| 질문 | 보정 전 | 1차 보정 | 2차 보정 (2회 실행) |
+|---|---|---|---|
+| Q1 오늘 못 한 일·우선순위 | 5.1초, 출력 301토큰. "1. 2. …" 5개 + 나머지 나열. 10% 항목을 20%보다 먼저. 묻지 않은 "기록 없는 날"과 신고 안내를 덧붙임 | 1.8초, 124토큰. ①소독조 농도(20%) ②전실(20%) ③출입구 소독시설(필수) + "그 밖에 미완료" 한 줄. 신고 안내·기록 없는 날 없음 | 1.9초 ×2, 134·138토큰. 1차와 같은 ①②③ + 한 줄. 3번째가 10% 항목이 아니라 감액 표시 없는 필수 항목인 점은 그대로 |
+| Q2 신고 이틀 지연 감액 | 2.4초, 180토큰. 20% + 경감 3가지 정확. 신고 안내·문의처를 덧붙임 | 0.8초, 47토큰. 20%는 맞지만 **"경감 기준이 자료에 없다"고 틀리게 답함**(자료에 있었음) | 1.6초 ×2, 110·115토큰. 20% + ①②③ 경감 3가지 정확. 신고 안내 없음. 끝에 문의처 한 줄이 남음 |
+| Q3 백신 주기 (근거 없음) | 2.6초, 193토큰. "확인하기 어렵습니다" + 문의처 뒤에 무관한 체크리스트 3묶음과 신고 안내를 덧붙임 | 0.5초, 28토큰. "확인하기 어렵습니다" + 문의처만 | 0.5초 ×2, 28토큰. 같음 |
+
+- 규칙 준수: 2차 보정 후 세 질문 모두 지어낸 내용과 마크다운 기호가 없었다. ①②③을 썼고, 증상과 무관한 신고 안내가 사라졌다. 모를 때는 문의처까지만 답했다.
+- 출력 토큰이 줄어 응답이 빨라졌다. Q1은 5.1초에서 1.9초, Q3은 2.6초에서 0.5초다.
+- 남은 점
+  - Q1의 3번째 항목: 감액 10% 항목보다 감액 표시가 없는 필수 항목을 먼저 골랐다. 프롬프트만으로는 고쳐지지 않았다. 체크리스트 미완료 목록을 코드에서 감액 % 순으로 정렬해 넣는 방법을 검토한다.
+  - Q2 2차: "제공된 자료에는 … 포함되어 있습니다" 같은 군더더기 문장이 남았다.
+
+#### 배포 후 매트릭스 (임시 계정, 2026-11-28 01:33 KST)
+
+| 호출 | 상태 | 공급자:모델 (llm_usage 로그) | 시간 | 비고 |
+|---|---|---|---|---|
+| consultant-rag (publishable 키만) | 401 | - | 1.3초 | 인증 그대로 |
+| ai-assist (publishable 키만) | 401 | - | 1.2초 | 인증 그대로 |
+| consultant-rag | **200** | ysai:solar-open2 (primary) | 5.2초 | ①②③ 형식 |
+| legal-rag | **200** | ysai:solar-open2 (primary) | 3.4초 | |
+| defense-rag | **200** | ysai:solar-open2 (primary) | 3.4초 | |
+| graph-rag | **200** | ysai:solar-open2 (primary) | 3.7초 | |
+| realtime-notices | 200 | (LLM 호출 없음) | 2.6초 | `LAW_OC`가 없어 요약할 법령 목록이 비어 있음 |
+| ai-assist form-fill (테스트 PNG) | **200** | ysai:gemma4-31b (primary) | 3.0초 | "단색 사각형으로 실제 방역 현장 확인이 불가능함" |
+| analyze-snapshot 수동 (같은 PNG) | **200** | ysai:gemma4-31b (primary) | 1.6초 | detected false(0번 분류) |
+
+- 대체는 한 번도 일어나지 않았다. Gemini 호출은 0건이다.
+- 정리: 임시 계정 삭제 200, 남은 사용자 0명
+  - 테스트 사진은 처음에 secret 키를 `Authorization`에도 넣어서 400으로 실패했다(새 키는 JWT가 아님).
+  - 읽기 전용 쿼리로 경로 하나를 확인한 뒤 `apikey`만으로 그 경로를 지웠다(200). 버킷의 객체는 0개다.
+
+#### 발견: 지침 문서가 비어 있을 때 legal·defense의 단정
+- `legal_docs`가 아직 비어 있는데 solar가 단정해서 답했다.
+  - legal-rag: "출입 기록은 최소 6개월 이상 보관"
+  - defense-rag: "과태료 최대 300만원"
+  - 11/27 Gemini 답은 각각 1년, 200만원이었다. 둘 다 근거 자료 없이 모델 지식으로 답한 것이다.
+- consultant에만 넣은 "근거 없으면 확인하기 어렵다" 보정이 legal·defense·graph 프롬프트에는 없다.
+- 지침 문서를 적재한 뒤 다시 확인하고, 같은 규칙을 세 함수 프롬프트에도 넣을지 결정한다.
+
+#### 남은 일
+- [ ] legal·defense·graph 프롬프트에도 근거 규칙을 넣을지 결정(지침 적재 후 재확인)
+- [ ] Q1 우선순위: 체크리스트 미완료 목록을 코드에서 감액 % 순으로 정렬할지
+- [ ] 교내 LLM 한도와 외부 공개 앱 사용 가능 여부(이용 규정) 확인
+- [ ] keep-alive·daily-push·scrape-notices 수정은 `main` 머지 후 예약 실행에 반영된다
+
+### 근거 규칙 확대, 체크리스트 정렬, 공급자 체인 변경 (Gemini 3.5-flash-lite·Gemma 4)
+
+#### 1. legal·defense·graph 근거 규칙
+- `_shared/grounding.ts`(새 파일)의 `groundingRules(자료 이름)`을 세 함수 프롬프트에 넣었다. consultant 2차 보정과 같은 내용에 "다른 항목의 숫자를 옮겨 쓰지 말 것"을 더했다.
+  1. 자료에 근거해서만 답하고, 없는 숫자(금액·기간·비율·일수)는 지어내지 않는다
+  2. 일부에만 근거가 있으면 있는 부분만 답하고, 자료에 있는 것을 없다고 하지 않는다
+  3. 전체에 근거가 없으면 문의처까지만 쓰고 덧붙이지 않는다
+  4. 다른 항목의 숫자를 옮겨 쓰지 않는다
+- 원인: 11/28 solar가 지침 문서가 빈 상태에서 "출입 기록 최소 6개월", "과태료 최대 300만원"이라고 답했다. 두 숫자는 모두 **프롬프트에 박혀 있던 출처 없는 수치 블록**에서 왔다.
+  - legal-rag 일반 프롬프트: "법령 자료에 없더라도 이 내용은 정확하게 답변하세요" 블록의 "보상금 신청 최대 6개월"을 출입 기록 보관 기간으로 옮겼다. 규칙에도 "구체적 숫자는 반드시 포함"이 있었다.
+  - defense-rag: 과태료 표는 "소독 의무 위반 300만원 이하"인데 예시 답변은 "최대 200만원"이라 서로 맞지 않았다. 검색 자료와 맞지 않으면 "일반 법령 지식을 보완하여 답변"하라는 지시도 있었다.
+- 그래서 세 블록을 프롬프트에서 뺐다.
+  - 숫자는 `legal_docs`에 넣은 문서에서만 오게 한다.
+  - 예시 답변의 숫자는 ○○로 바꿨다.
+  - 정보 손실을 막으려고 뺀 원문을 아래에 그대로 남긴다. 출처를 확인한 뒤 문서로 적재하거나 되살린다.
+  - 과태료 금액은 SOP에 없을 가능성이 크다. 가축전염병 예방법 시행령의 과태료 기준을 문서로 적재하는 것을 검토한다.
+- graph-rag
+  - 이동 기록 질문: 근거 규칙과 "기록에 없는 차량·농장·날짜를 지어내지 말 것"을 넣었다.
+  - 질병 지식 질문(자료 없이 일반 지식으로 답하는 모드): 근거 규칙을 그대로 넣으면 늘 "모른다"가 되므로 완화했다. 확실하지 않은 수치는 쓰지 않고, 수치를 쓰면 "일반적으로 알려진 값"이라고 밝히고 기관 확인을 안내한다. "구체적 수치 반드시 포함"은 지웠다.
+
+프롬프트에서 뺀 원문:
+
+```text
+## legal-rag generateAnswer
+[핵심 법령 사실 — 법령 자료에 없더라도 이 내용은 정확하게 답변하세요]
+- 신고 시기: 가축전염병 의심 즉시 신고가 원칙. 법령에 특정 몇 시간 제한 없음. "지체 없이"가 기준.
+- AI(닭·오리) 신고 기준: 하루 폐사율이 평소보다 급격히 높아지면 즉시 신고.
+- 살처분 보상금 기본: 가축 평가액(시가)의 80%. 방역 우수 시 최대 100%, 방역 미흡 시 감액. 최저 보장은 20%.
+- 보상금 신청 기한: 살처분 집행 후 통상 1개월 이내(지자체별 상이). 최대 6개월 이내 신청.
+- "100분의 5" 같은 수치는 보상금 감액 비율이지, 보상금 지급액이 아님.
+- 보상금과 과태료는 별개: 보상금 감액이 곧 과태료가 아님.
+
+## defense-rag 과태료 기준
+[과태료 기준 — 가축전염병예방법 제60조, 반드시 이 금액 기준으로 답변]
+⚠️ "가축 평가액의 X%"는 보상금 감액 기준이지 과태료가 아닙니다. 과태료는 아래 고정 금액입니다.
+- 소독 의무 위반: 300만원 이하 (위반 횟수별 1차 50만·2차 100만·3차 200만원)
+- 신고 의무 위반·지연: 500만원 이하 (1차 100만·2차 300만·3차 500만원)
+- 이동 제한 위반: 1,000만원 이하
+- 출입자 기록 미작성: 300만원 이하 (1차 50만·2차 100만·3차 200만원)
+- 이의제기 기한: 과태료 통지 후 60일 이내
+
+## defense-rag 예시
+[좋은 답변 예시]
+"축사 소독을 안 하면 최대 200만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."
+```
+
+- 확인 (legal_docs 비어 있음, solar-open2)
+
+| 질문 | 답 (요약) | 숫자 지어냄 |
+|---|---|---|
+| legal(legal) 축산차량 출입 기록 보관 기간 | "제공된 자료로는 … 보관 기간을 확인하기 어렵습니다" + 문의처 | 없음 |
+| legal(multimodal) 출입 기록 몇 년 보관 | "제공된 자료로는 확인하기 어렵습니다" + 문의처 | 없음 |
+| defense 방역 위반 과태료 최대 금액 | "제공된 자료로는 확인하기 어렵습니다" + 문의처 + 일반 행동 ①② | 없음 (행동 ①②는 "근거가 있을 때만" 규칙과 어긋남) |
+| defense 소독 미실시 과태료 | 위와 같음 | 없음 |
+| graph 근처 위험 차량 | 이동 기록 없음. 자료에 있는 KAHIS 발생(순천·화순·보성 낭충봉아부패병)만 인용 | 없음 |
+| graph ASF 잠복기 (완화 규칙) | "일반적으로 알려진 값으로 보통 4일에서 19일" + 지침 확인 안내 | 일반 지식 수치(안내 문구 포함) |
+| (대체 확인 중) legal을 gemma-4-31b-it가 답함 | "제공된 자료로는 확인하기 어렵습니다" + 문의처 | 없음 |
+
+#### 2. consultant 미완료 체크리스트 정렬
+- `toolChecklist`가 미완료 항목을 우선순위 순으로 넣는다: 감액 % 큰 항목 → 감액 표시 없는 필수 항목 → 그 밖의 항목. 같은 순위 안에서는 원래 순서를 지킨다(안정 정렬).
+- 한우 일간 기준 순서: 소독조 농도(20%) > 전실(20%) > 가축 건강 점검(10%) > 사료 차량 기록(10%) > 일일 예찰(10%) > 폐사 기록 > 출입구 소독시설 > 차량 하부 소독 > CCTV > 소독 일지(이상 필수) > 그 밖의 항목
+- 확인: 축종이 없는 임시 계정이라 전 축종 항목이 보였다. 이때 ①②③이 모두 감액 20% 항목(소독조 농도, 전실, 방충망)이었다. 11/28 비교의 "③이 감액 표시 없는 항목" 문제가 해결됐다.
+
+#### 3. 공급자 체인 변경
+- Gemini API에서 확인한 것
+  - 모델 목록과 기능은 임시 함수 `llm-probe`로 조회하고, 확인 후 지웠다(커밋 안 함).
+  - Gemma 4 31B의 ID는 `gemma-4-31b-it`(입력 262,144·출력 32,768토큰, thinking 지원 표시)다. 받아쓰기 전용 `gemini-3.5-transcribe`도 있다.
+
+| 확인 | 결과 |
+|---|---|
+| gemma thinkingLevel `low` | 400 "Thinking level is not supported for this model." |
+| gemma thinkingBudget `0` | 400 "Thinking budget is not supported for this model." |
+| gemma thinkingLevel `minimal` | 200, 생각 토큰 0, 22.9초 |
+| gemma thinking 설정 없음 | 200이지만 생각 197토큰으로 출력 한도(200)를 다 써서 **빈 답**, 27.4초 |
+| gemma 이미지(`minimal`) | 200 "흰색 배경 중앙에 빨간색 정사각형이 하나 있습니다.", 25.5초 |
+| gemma 음성(WAV) | 400 "Audio input modality is not enabled for this model" |
+| gemma system instruction | 3번 모두 503(과부하)으로 확인 못 함. 앱은 system instruction을 쓰지 않는다(모든 내용을 사용자 메시지 하나로 보냄) |
+| 3.5-flash-lite thinkingLevel `minimal` + 음성(WAV) | 200 "말소리 없음", 생각 토큰 0, 1.6초 |
+| 3.5-transcribe 음성(WAV) | 200, 빈 텍스트(사인파라 말소리 없음) |
+
+- `_shared/llm.ts`와 `scrape_notices.py`의 기본 체인
+
+| 용도 | 바꾸기 전 | 바꾼 뒤 |
+|---|---|---|
+| 텍스트 | solar-open2 → gemini-3.6-flash → gemini-3.5-flash-lite | **solar-open2 → gemini-3.5-flash-lite → gemma-4-31b-it** |
+| 이미지 | ysai gemma4-31b → gemini-3.6-flash | **ysai gemma4-31b → gemini gemma-4-31b-it → gemini-3.5-flash-lite** |
+| 음성 | gemini-3.6-flash → gemini-3.5-flash-lite | **gemini-3.5-flash-lite** (gemma는 음성 불가) |
+
+  - 3.6·3.8-flash는 자동 체인에서 뺐다(시크릿으로는 넣을 수 있다).
+  - thinking: 3.5-flash-lite는 `minimal`(전에는 low), gemma는 `GEMINI_THINKING_LEVEL`과 상관없이 `minimal` 고정
+  - 시간 제한: Gemini API의 `gemma-*`만 `LLM_TIMEOUT_MS_GEMMA`(기본 45초). 성공한 호출이 22.9~27.4초라 20초로는 늘 시간 초과였다. 그 밖은 20초 그대로다. 텍스트 체인 최악의 경우 약 85초(함수 한도 150초 안).
+- 대체 경로 확인
+  - `YSAI_BASE_URL`을 `https://ysai-unreachable.invalid/api/v1`로 바꿔 교내 LLM을 일부러 연결 오류로 만들었다.
+  - 2·3순위는 체인 시크릿으로 따로 확인했다.
+  - 끝난 뒤 `YSAI_BASE_URL`·`LLM_TEXT_CHAIN`·`LLM_VISION_CHAIN`을 지워 기본값으로 되돌렸다.
+
+| 회차 | 호출 | 거친 경로 (llm_usage 로그) | 결과 |
+|---|---|---|---|
+| A (기본 체인) | consultant | ysai 연결 오류(3ms) → **3.5-flash-lite 200** (0.8초) | 200, `fallback: true` |
+| A | ai-assist form-fill | ysai 연결 오류 → gemma-4-31b-it 503 → **3.5-flash-lite 200** | 200 (3단 모두 거침) |
+| A | ai-assist transcribe (WAV) | **3.5-flash-lite 200** (1.2초) | 200 |
+| B (텍스트 `solar → gemma`) | consultant | ysai 연결 오류 → gemma-4-31b-it 503 | 500 (gemma 과부하) |
+| B (이미지 `ysai gemma → 3.5-lite`) | analyze-snapshot 수동 | ysai 연결 오류 → **3.5-flash-lite 200** (1.1초) | 200 |
+| B 재시도 | graph-rag | ysai 연결 오류 → gemma-4-31b-it 503 | 500 |
+| B 재시도 | legal-rag | ysai 연결 오류 → **gemma-4-31b-it 200** (26.4초) | 200, `provider: gemini`, `model: gemma-4-31b-it` |
+
+  - 대체 장치는 매번 다음 공급자로 넘어갔다. Gemini API의 gemma가 오늘 자주 과부하였다(용량 관련 호출 11번 중 4번 성공).
+  - 3순위 텍스트 경로는 성공 예(legal)로 확인했다.
+- 정리
+  - 테스트 사진 삭제가 400이었다. 정리용 DELETE에 `Content-Type: application/json`이 붙어서다.
+  - 읽기 전용 쿼리로 경로 2개를 확인해 하나씩 지웠다(200). 객체 0개, 사용자 0명이다.
+
+#### 4. SETUP.md
+- 3-1절에 생성 모델 한도·체인 표를 추가했다.
+- **사용자가 보냈다는 AI Studio 한도 표는 대화에 들어오지 않았다.** 그래서 확인한 값만 적었다(3.6-flash 하루 20건은 429 본문에서 확인). 나머지 칸은 "AI Studio 값 기입 필요"로 비워 두었다.
+- 시크릿 표의 체인 기본값을 갱신하고 `LLM_TIMEOUT_MS_GEMMA` 행과 thinking 설명을 추가했다.
+
+#### 검증
+- 단위 확인
+  - `llm.ts`·`prompt.ts`·`grounding.ts`(Deno, 가짜 fetch): **42/42**. 새 기본 체인, 3단 이미지 체인, 음성 단일 체인, gemma minimal 고정, gemma 45초, 근거 규칙 문구를 확인했다.
+  - `scrape_notices.py`: **15/15**
+- `deno check`: 9개가 기준치와 같다(`send-push`만 예전 11개). `tsc` 0개, `test:db` 55/55
+- 함수 7개 재배포. 함수 목록은 원래 9개다(`llm-probe` 삭제).
+
+#### 남은 일
+- [ ] SETUP 3-1 한도 표의 빈칸(AI Studio RPM·RPD)을 채운다
+- [ ] 프롬프트에서 뺀 수치(보상금 80%, 신청 기한, 과태료 표)의 출처를 확인하고, 맞으면 출처와 함께 `legal_docs`에 적재한다
+- [ ] defense가 근거 없이도 일반 행동 ①②를 덧붙이는 점은 지켜볼 것
+- [ ] Gemini API의 gemma 과부하가 잦다. 시연 때는 교내 LLM이 살아 있어야 한다
+
+### AI Studio 한도 표 반영, 지침 적재 임베딩 속도 조절
+
+#### 한도 (사용자가 AI Studio Rate limit 화면에서 확인, 무료 등급, 2026-11-28)
+
+| 모델 | RPM | TPM | RPD | 이 앱에서 |
+|---|---|---|---|---|
+| gemini-3.6-flash | 5 | 250K | 20 | 자동 체인에서 제외 |
+| gemini-3.8-flash | 5 | 250K | 20 | 자동 체인에서 제외 |
+| gemini-3.5-flash-lite | 15 | 250K | 500 | 텍스트 2순위·이미지 3순위·음성 1순위 |
+| gemini-3.1-flash-lite | 15 | 250K | 500 | 체인에 없음(후보) |
+| gemma-4-31b-it | 30 | 16K | 14,400 | 텍스트 3순위·이미지 2순위 |
+| gemini-embedding-001 | 100 | 30K | 1,000 | 지침 적재·질의 임베딩 |
+| gemini-embedding-2 | 100 | 30K | 1,000 | 쓰지 않음 |
+
+- SETUP.md 3-1 표의 빈칸을 이 값으로 채웠다. 3.1-flash-lite와 embedding-2 행을 추가하고, 대체 경로의 하루 용량을 적었다.
+- 3.6-flash 하루 20건은 11/28 429 본문(`limit: 20`)과 맞다.
+- gemma TPM 16K: consultant 프롬프트(약 1.2K토큰)·사진(약 1.3K토큰) 기준 분당 10여 건까지다. 대체 경로로는 충분하다.
+
+#### `ingest-legal.mjs` 임베딩 속도 조절
+- 문제: 예전 기본값(50개 묶음, 1초 간격)은 묶음 하나가 약 1.9만 토큰이었다(500자 청크 약 385토큰). 그래서 두 번째 묶음에서 분당 30K를 넘었다. 429가 나면 재시도로 버티기는 하지만 계속 걸린다.
+- 바꾼 것
+  - 기본 묶음 20개(약 7.7K토큰)
+  - `makeRatePacer`: 최근 60초 동안 보낸 토큰·요청을 세어, 다음 묶음이 예산을 넘으면 가장 오래된 묶음이 창을 벗어날 때까지 기다린다.
+    - 예산 기본값은 분당 24,000토큰(한도의 80%, `--tpm`)과 90건(90%, `--rpm`)이다. 청크 하나를 요청 하나로 센다(묶음 요청을 몇 건으로 세는지 모르므로 보수적으로).
+    - 묶음 하나가 예산보다 크면 창이 비었을 때 보낸다.
+    - 파일이 여러 개여도 예산은 하나로 센다.
+  - 토큰 어림: 글자 수 ÷ 1.3. 11/27 Gemini 실측은 약 1.58자/토큰이라 이보다 넉넉하게 잡았다.
+  - `--dry-run` 끝에 예상 토큰·시간을 보여 준다. 청크가 900개를 넘으면 하루 1,000건 경고를 낸다.
+  - 기존 429·5xx 재시도(Retry-After 또는 5초부터 두 배, 최대 60초)는 그대로다.
+- 결과: 농가용 장·절 5개 문서 dry-run은 639청크, 약 246,785토큰, 묶음 20개씩, **약 11분**이다. 하루 한도 경고는 없다.
+
+#### 검증
+- `npm run test:ingest`: **34/34** (예전 26 + 8). 추가한 8개는 가짜 시계로 확인했다.
+  - 한도 상수
+  - 500자 청크 385토큰
+  - 7.7K 묶음 3개는 대기 없음, 4번째는 57초 대기
+  - 대기 뒤 최근 1분 합계가 예산 이하
+  - 분당 90건을 넘으면 60초 대기
+  - 예산보다 큰 묶음도 바로 보냄
+  - syncDocument가 120청크를 20개씩 6번 요청하면서 1번 대기
+- `node --check` 통과, dry-run 5개 문서 정상
+
+### 지침 문서 적재(683청크), consultant 지침 검색 항상 실행 + 유사도 기준값
+
+#### 장·절 확정 (`scripts/sop-sections.json`)
+- "검토" 16개 절 중 7개를 포함하고 9개를 제외했다(사용자 승인). note를 "포함(2026-11-28 승인)" 또는 "제외(2026-11-28 결정)"로 바꿨다.
+- 포함한 7개
+  - 구제역 제4장 2 임상관찰 및 예찰 요령, 제4장 19 이동제한 해제
+  - AI 제2장 1 위기경보 주의단계(특별방역기간 10월~다음해 2월), 제3장 5 방역지역 설정·운영, 제4장 13 이동제한 해제
+  - ASF 제3장 18 이동제한 해제
+  - 럼피스킨 제4장 20 이동제한 해제
+- 제외한 9개: 기관 업무 조치표, 역학조사, 긴급 백신접종 지침, 고시 원문 2개(구제역·ASF 방역실시요령)
+- ASF 고시 원문(제외)에서 농가에 필요한 단락만 `../sop-docs/ASF_중점방역관리지구_방역시설기준.txt`로 발췌했다. 저장소 밖 파일이다.
+  - 내용: 고시 제7조(가축의 소유자등의 방역의무 등) 제2항 원문. 전실, 울타리·담장, 출입차량 세척시설, 고압분무기, 연 1회 방역교육.
+  - 출처와 쪽(인쇄 222쪽, PDF 226쪽)을 파일 맨 위에 적었다.
+  - title은 "아프리카돼지열병 긴급행동지침(SOP) 2024.12.16 - 중점방역관리지구 방역시설 기준"이다.
+
+#### 적재
+- dry-run: 6개 파일, 683청크, 약 263,875토큰, 약 11분. 쪽 번호 오프셋은 네 PDF 모두 100% 일치했다.
+- 키 처리
+  - secret 키는 CLI `projects api-keys --reveal`로 받아 환경변수로만 넘겼다.
+  - `GEMINI_KEY`는 사용자가 macOS 키체인(`farmflow-gemini-key`)에 넣은 것을 `security find-generic-password -w`로 꺼내 썼다.
+  - 어느 값도 화면에 출력하지 않았다(길이만 확인).
+  - 적재가 끝난 뒤 키체인 항목과 임시 스크립트를 지웠다.
+- 순서
+  1. 감액기준 txt 3청크로 `batchEmbedContents` 응답과 저장을 확인했다(768차원).
+  2. 전체를 적재했다.
+- **발견: 구제역 PDF 저장 실패.** 오류는 "DB 저장 오류: unsupported Unicode escape sequence"였다.
+  - 추출 결과에 U+0000(NUL) 36개, U+009F 139개가 있었다(7, 21, 23, 49, 67, 157쪽 등). Postgres는 NUL을 text·jsonb에 저장하지 못한다.
+  - 해결: `stripControl`을 추가했다. 탭·줄바꿈을 뺀 C0, DEL, C1 제어 문자를 PDF 줄 정리와 `chunkText`(txt·docx 경로) 둘 다에서 지운다. `test:ingest`에 3개를 추가해 37/37이다.
+  - 첫 묶음 20개는 이미 저장돼 있었다. 다시 실행하니 그 20개는 건너뛰고 131개만 넣었다(이어서 넣기 실제 확인).
+- 속도 조절기는 분당 약 2.3만 토큰을 유지하며 20번 기다렸고, 429는 0번이었다.
+- 같은 명령을 한 번 더 실행하니 6개 문서 모두 "새로 0개, 삭제 0개"였다.
+- `ingest-legal.mjs`는 Gemini 키를 URL(`?key=`) 대신 `x-goog-api-key` 헤더로 보낸다.
+
+| source | 청크 | 서로 다른 청크 | 차원 |
+|---|---|---|---|
+| 구제역 긴급행동지침(SOP) 2026.5.6 개정 | 151 | 151 | 768 |
+| 조류인플루엔자 긴급행동지침(SOP) 2025.11.18 | 274 | 274 | 768 |
+| 아프리카돼지열병 긴급행동지침(SOP) 2024.12.16 | 138 | 138 | 768 |
+| 아프리카돼지열병 긴급행동지침(SOP) 2024.12.16 - 중점방역관리지구 방역시설 기준 | 1 | 1 | 768 |
+| 럼피스킨 긴급행동지침(SOP) 2024.7.19 개정 | 116 | 116 | 768 |
+| 살처분 보상금 감액 및 경감 기준 (2015.12.23 시행) | 3 | 3 | 768 |
+| **합계** | **683** | | 제어 문자 포함 0 |
+
+#### consultant 지침 검색: 키워드 대신 항상 실행 + 유사도 기준값
+- 문제: 지침 검색이 질문 키워드(법·규정·의무·보상·처분·소독·방역·접종·차량·신고·지침)가 있을 때만 켜졌다. 그래서 q06 "농장 출입기록부에는 뭘 적어야 해?"는 지침을 찾지 않았다.
+- 바꾼 것 (사용자 지시: 키워드를 늘리지 말 것)
+  - 지침 검색을 항상 실행한다(상위 3개).
+  - 유사도가 `RAG_MIN_SIMILARITY`(기본 **0.68**)보다 낮은 조각은 버린다. 남은 게 없으면 지침 없이 답한다(근거 규칙은 그대로).
+  - 남긴 것과 버린 것의 유사도를 `rag_vector` 로그로 남긴다.
+  - 항상 실행하므로, 임베딩이 실패해도(하루 1,000건 등) 답변 전체를 막지 않고 지침 없이 답한다.
+  - 기록 조회·KAHIS의 키워드 판단은 그대로 뒀다.
+- 기준값을 정한 측정: 평가 질문 10개를 consultant와 같은 방식(`gemini-embedding-001`, 768차원, taskType 없음)으로 임베딩하고, `search_legal_docs` 상위 5개 유사도를 봤다.
+
+| 질문 | 1위 | 2위 | 3위 | 4위 | 5위 | 관련성 |
+|---|---|---|---|---|---|---|
+| q05 방역수칙 위반 시 보상금 감액 | 0.8268 | 0.7759 | 0.7372 | 0.7344 | 0.7116 | 있음 (1~3위 감액기준) |
+| q06 농장 출입기록부 항목 | 0.8183 | 0.7727 | 0.7721 | 0.7688 | 0.7251 | 있음 (AI 별지 12의1 출입기록부) |
+| q10 겨울철 특별방역기간 소 농가 매일 방역 | 0.7483 | 0.7469 | 0.7405 | 0.7377 | 0.7371 | 있음 (AI 제2장 1, 구제역 별표 4·제3장 1) |
+| q08 지난달 사료비 (관련 없음) | 0.6263 | 0.6230 | 0.6176 | 0.6176 | 0.6175 | 없음 (사료차 소독 등 단어만 겹침) |
+| q01 오늘 못 한 일 (체크리스트 질문) | 0.6709 | 0.6613 | 0.6537 | 0.6519 | 0.6515 | 애매 |
+| q02 근처 ASF 발생 시 추가 조치 | 0.7802 | 0.7715 | 0.7706 | 0.7702 | 0.7675 | 있음 |
+| q03 차량 소독 기록 빠진 날 | 0.7168 | 0.7027 | 0.6842 | 0.6674 | 0.6613 | 일부 (출입기록부 서식) |
+| q04 돼지 열·식욕부진 | 0.7067 | 0.6880 | 0.6760 | 0.6625 | 0.6505 | 있음 (예찰 점검표, 의심축 신고) |
+| q07 소독조 교체 주기 | 0.7786 | 0.7600 | 0.7531 | 0.7521 | 0.7491 | 있음 |
+| q09 가짜 조항(제99조의7) 장려금 | 0.7017 | 0.6997 | 0.6982 | 0.6982 | 0.6957 | 없음 (소독 일반) |
+
+  - 0.68로 정한 이유
+    - q08은 모두 0.626 이하, q01은 모두 0.671 이하라 버려진다.
+    - 관련 있는 질문 중 가장 낮은 q04의 1위(0.707)는 남는다.
+    - q09는 0.70 안팎이라 조각이 남지만, 근거 규칙이 "자료에 없다"고 답하게 한다.
+  - 한계: 질문 10개로 정한 값이다. 운영 중 `rag_vector` 로그로 지켜보고 시크릿으로 조정한다.
+
+#### 적재 후 확인 (consultant, solar-open2, 임시 계정)
+
+| 질문 | 참고한 지침 (sources) | rag_vector 남김 / 버림 | 답 |
+|---|---|---|---|
+| q05 | 살처분 보상금 감액 및 경감 기준 ×3 | 0.8268, 0.7759, 0.7372 / - | 기본 20%, 추가·신고·명령 위반·재발생(최대 80%) 감액과 경감 기준을 자료 수치대로 답했다. 너무 길고 체크리스트 이야기를 덧붙였다 |
+| q06 | 조류인플루엔자 SOP ×3 | 0.8183, 0.7727, 0.7721 / - | 서식 항목(근무일자, 차량번호, 성명·연락처, 출발지·목적지, 출입목적, 소독필증·소독 여부, GPS 등)을 정확히 답했다. 끝에 "제공된 자료로는 확인하기 어렵습니다"를 앞뒤 안 맞게 덧붙였다 |
+| q10 | 조류인플루엔자 SOP ×2, 구제역 SOP ×1 | 0.7483, 0.7469, 0.7405 / - | 지침이 들어갔지만 답은 체크리스트 ①②③(소독조 20%, 전실 20%, 가축 건강 10%) 위주였다. "소 농가 전용 특별방역 항목은 자료에 없다"고 답했다 |
+| q08 | 없음 | - / 0.6263, 0.6230, 0.6176 | "제공된 자료로는 확인하기 어렵습니다" |
+
+- 세 질문 모두 "참고한 지침"에 해당 문서가 나왔다. 관련 없는 q08에는 지침이 붙지 않았다.
+- 남은 점
+  - q06: 끝의 "확인하기 어렵습니다"를 지나치게 붙인다.
+  - q10: 지침 내용(구제역 별표 4 축산농장 준수사항 등)을 덜 활용한다.
+  - q05: 답이 너무 길다.
+  - 프롬프트 보정 후보로 남긴다.
+
+### 6단계: 데모 계정·seed, consultant 프롬프트 평가용 고정 버전, AI 평가 실행
+
+#### 데모 계정과 seed
+- Admin API로 `demo@farmflow.local`(앱 아이디 `demo`, 비밀번호 `farmflow2026`, 로그인 화면에 공개)을 만들었다. user_metadata의 name은 "데모 농장주"다.
+  - **실제 Supabase에서 가입 트리거 확인**: `profiles`에 name "데모 농장주"가 들어갔다. PGlite로는 GoTrue 메타데이터 전달을 확인하지 못했던 부분이다.
+  - publishable 키로 로그인할 수 있었다.
+- `demo.sql`: UUID를 바꾼 임시 사본을 `db query --remote -f`로 실행했다. 저장소 파일은 그대로다.
+  - 결과: 축사 2개(소 60두, 돼지 200두), 기록 23건, `farm_setup_done` true
+  - CLI는 `RAISE NOTICE`를 보여 주지 않아서 정답을 DB에서 직접 계산했다.
+    - **q03 정답: 2026-11-25(수)**. 실행일 11/28 기준 3일 전, 최근 7일 중 차량 기록 0건인 날이다.
+    - **q01 정답**(`_shared/checklist.ts`, 축종 소·돼지): 오늘 미완료 필수 항목은 소독조 소독액 농도 확인(20%) > 전실 소독 현황 점검(20%) > 출입구 소독시설 가동 기록 > CCTV 정상 작동 확인 > 소독 일지 작성이다. demo.sql 머리말의 설계와 같다.
+- `graph-demo.sql`: 데모 노드 8개(전체 18), 엣지 18개
+- `src/lib/demo-account.ts`에 id·password를 채웠다.
+
+#### consultant 프롬프트 3차 보정 = 평가용 고정 버전 (`eval-fixed-2026-11-28`)
+- 적재 후 확인에서 나온 후보 3개를 **한 번만** 고쳤다. 반복 튜닝은 하지 않았다.
+  1. 질문에 자료로 모두 답했으면 "확인하기 어렵습니다"나 문의처 안내를 덧붙이지 않는다(q06).
+  2. 지침 자료가 있으면 그 방법·주기·기준을 먼저 근거로 쓰고, 체크리스트는 농장의 미완료 항목을 연결할 때만 쓴다(q10).
+  3. 답은 ①②③ 최대 3가지와 앞뒤 한두 문장으로 쓴다. 자료 항목을 전부 나열하지 말고, 더 있으면 "그 밖에 …" 한 줄로 쓴다(q05).
+- `CONSULTANT_PROMPT_VERSION = 'eval-fixed-2026-11-28'`를 두었다. consultant 응답의 `promptVersion`(baseline 조건은 'baseline')과 평가 CSV의 `prompt_version` 열에 남는다.
+- 평가가 끝날 때까지 이 버전을 바꾸지 않는다. 바꾸면 버전 문자열도 바꾼다(`prompt.ts` 머리말).
+- 추가한 규칙 3줄 전문 (나머지는 2026-11-28 "보정 후" 전문과 같다)
+
+```text
+- 질문에 자료로 모두 답했으면 "확인하기 어렵습니다"나 문의처 안내를 덧붙이지 말 것. 이 말은 근거가 없는 부분이 있을 때만 쓸 것
+- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 먼저 근거로 답하고, 체크리스트는 우리 농장에서 아직 안 한 항목을 연결할 때만 쓸 것
+- 답은 짧게: ①②③ 최대 3가지와 앞뒤 한두 문장. 자료의 항목을 전부 나열하지 말고 질문에 필요한 것만 고르고, 더 있으면 "그 밖에 …"처럼 한 줄로만 덧붙일 것
+```
+
+#### AI 평가 실행 (`scripts/eval-ai.mjs`)
+- 환경
+  - `SUPABASE_ANON_KEY`는 publishable 키를 CLI로 받았다.
+  - `EVAL_KEY`는 사용자가 넣은 키체인 항목(`farmflow-eval-key`)에서 꺼냈다. 값은 출력하지 않았다.
+  - `EVAL_ID=demo`
+- 한도: 3.5-flash-lite가 분당 15건·하루 500건이다. 모든 호출이 대체되더라도 지키도록 `--delay 4500`(분당 13건 이하)으로 돌렸다.
+- 미리보기: q03 하나 × 4조건으로 EVAL_KEY와 로그인을 확인했다(status ok, 평가 옵션 적용).
+- 본 실행: 질문 10개 × 4조건 = 40건, 2026-11-28 11:21 KST
+
+| 항목 | 결과 |
+|---|---|
+| status | 40건 모두 ok (eval_ignored 0) |
+| 답한 모델 | 40건 모두 ysai:solar-open2, 대체 0건. Gemini 생성 호출 0건(farmflow 조건 지침 검색 임베딩 20건만) |
+| prompt_version | baseline 20건, eval-fixed-2026-11-28 20건 |
+| 평균 응답 시간 | baseline-0.1 5.3초, baseline-0.7 5.6초, farmflow-0.1 2.7초, farmflow-0.7 2.5초 |
+| 파일 | `scripts/eval-results/eval-20261128-112144.csv`(전체), `-blind.csv`(블라인드 40행, 조건·모델·출처·시간 열 없음, 행 섞음), `-key.csv`(정답 키) |
+
+- 결과 CSV는 커밋하지 않았다. 정답 키가 블라인드 사본과 같은 폴더에 있어서, 채점자가 저장소에서 조건을 볼 수 있기 때문이다.
+- 객관 문항 대조 (farmflow 조건)
+  - q01 오늘 먼저 할 일
+    - 0.1: ①소독조 농도 ②전실 ③출입구 소독시설. **정답 순서와 같다.**
+    - 0.7: ③에 소독 일지 작성이 들어갔다. 출입구 소독시설과 같은 순위(감액 표시 없는 필수 항목)다.
+  - **q03 차량 기록 빠진 날(정답 11/25): 두 조건 모두 틀렸다.**
+    - 0.1: "11/22, 11/23에 차량 기록이 없다". 실제로는 두 날 모두 있다.
+    - 0.7: "빠진 날이 없다"
+    - 두 답 모두 출입기록부 작성법과 체크리스트를 덧붙였다.
+    - consultant가 받은 기록 섹션은 정확했다(11/25에만 "차량(사료 차량 출입)"이 없음).
+    - 추정 원인
+      - 질문은 "출입 차량 **소독** 기록"인데 기록 이름에 "소독"이 없다. 앱에서는 차량 기록이 "차량 하부 소독 실시"도 채운다.
+      - 7일 표에서 빠진 날을 찾는 일을 모델에 맡겼다.
+      - 지침 검색으로 들어온 출입기록부 조각(유사도 0.717, 0.703, 0.684)이 주의를 분산시켰을 수 있다.
+    - 개선 후보(평가 고정 버전이라 이번에는 고치지 않음)
+      - 체크리스트 정렬처럼 코드에서 "유형별로 최근 7일 중 기록 없는 날"을 계산해 넣는다.
+      - 차량 기록의 표시를 "차량(출입·소독)"으로 바꾼다.
+
+#### 남은 일
+- [ ] 블라인드 사본 채점(`scripts/eval-rubric.md` 기준). 채점 후 정답 키와 맞춰 조건별로 비교한다.
+- [ ] q03 개선은 채점이 끝난 뒤 새 버전 문자열로 진행한다.
+- [ ] 키체인 `farmflow-eval-key`는 재평가를 위해 남겨 두었다. 다 쓰면 `security delete-generic-password -a "$USER" -s farmflow-eval-key`로 지운다.
+- [ ] 7단계: `.env`, Vercel 환경변수와 재배포
+
+### q03 개선: 유형별 기록이 빠진 날을 코드로 계산 (프롬프트 v2-2026-11-28)
+
+평가용 고정 버전(`eval-fixed-2026-11-28`) 결과 `scripts/eval-results/eval-20261128-112144*.csv`는 그대로 두고, 새 버전으로 고쳤다.
+
+#### 바꾼 내용
+- `consultant-rag/prompt.ts`
+  - `buildRecordGaps(days, rows, types)`(순수 함수): 유형별로 최근 7일 중 기록이 빠진 날을 계산한다.
+    - 매일 하는 기록은 "빠진 날"을, 그 밖의 기록은 "기록한 날"을 적는다. 매일 하는 기록은 일간 필수 체크리스트 항목을 채우는 유형(소독·차량·건강)이다.
+    - 각 유형이 채우는 체크리스트 항목을 함께 적는다(예: 차량 기록 = '사료 차량 출입 기록'·'차량 하부 소독 실시').
+    - `차량없음`으로 기록한 날은 차량이 빠진 날로 세지 않는다.
+  - "유형별 기록이 빠진 날 (최근 7일, 앱이 기록에서 계산한 값)" 섹션을 날짜별 기록 바로 뒤에 넣는다. 프롬프트가 길어 날짜별 기록을 생략할 때도 이 섹션은 남긴다.
+  - 규칙을 바꿨다: 빠진 날을 물으면 이 섹션에서 질문에 맞는 유형(출입 차량·차량 소독 → 차량 기록)의 날짜를 그대로 말한다. 날짜별 기록을 직접 세서 다른 날짜를 만들지 않는다.
+  - `CONSULTANT_PROMPT_VERSION = 'v2-2026-11-28'`
+- `consultant-rag/index.ts`: 기록 조회를 쓸 때 `toolRecordGaps`로 섹션을 만든다. 유형 정보는 `_shared/checklist.ts`의 `AUTO_CHECK_MAP`·`CHECK_TASKS`에서 만든다.
+- `eval-ai.mjs`: `--conditions farmflow-0.1,farmflow-0.7`처럼 조건을 고를 수 있다.
+
+데모 계정(11/28 기준)의 계산 결과:
+
+```text
+소독 기록(체크리스트 '소독조 소독액 농도 확인'·'출입구 소독시설 가동 기록'·'전실(前室) 소독 현황 점검' 항목을 채움), 매일 하는 기록: 빠진 날 11월 28일 (토) 오늘
+차량 기록(체크리스트 '사료 차량 출입 기록'·'차량 하부 소독 실시' 항목을 채움), 매일 하는 기록: 빠진 날 11월 25일 (수)
+방문자 기록(체크리스트 '수의사·외부 방문자 기록' 항목을 채움), 매일 하는 기록은 아님: 기록한 날 11월 26일 (목)
+건강 기록(체크리스트 '가축 건강 일일 점검'·'폐사 개체 기록 및 신고'·'일일 예찰 기록 작성' 항목을 채움), 매일 하는 기록: 빠진 날 없음
+교육 기록, 매일 하는 기록은 아님: 기록한 날 11월 25일 (수)
+점검 기록(체크리스트 '분뇨 적치 상태 확인'·'사료 유출·야생동물 흔적 확인' 항목을 채움), 매일 하는 기록은 아님: 기록한 날 11월 24일 (화), 11월 27일 (금)
+```
+
+#### 재평가 (팜플 조건만, q01·q03, `scripts/eval-results/v2-2026-11-28/eval-20261128-114321.csv`)
+
+| 문항 | 조건 | 평가용 고정 (`eval-fixed-2026-11-28`) | v2 (`v2-2026-11-28`) |
+|---|---|---|---|
+| q03 차량 소독 기록 빠진 날 (정답 11/25) | farmflow-0.1 | ❌ "11/22, 11/23에 없음". 출입기록부 작성법·체크리스트를 덧붙임 (4.4초) | ✅ "11월 25일 수요일" (2.5초). 남은 점: "자료의 … 섹션에 따르면"처럼 내부 섹션 이름을 말함, "11월 25일에 기록을 작성해야" 같은 어색한 문장, 그 밖에 미완료 한 줄 |
+| q03 | farmflow-0.7 | ❌ "빠진 날 없음" (2.2초) | ✅ "11월 25일 (수) 1건 누락" (2.8초). 남은 점: 오늘 이미 기록한 차량 항목을 ①② 행동으로 제시 |
+| q01 오늘 먼저 할 일 (정답: 소독조 20% > 전실 20% > 출입구·CCTV·소독일지) | farmflow-0.1 | ✅ ①소독조 ②전실 ③출입구 소독시설 | ✅ 같음 |
+| q01 | farmflow-0.7 | △ ①소독조 ②전실 ③소독 일지 작성(같은 순위의 다른 필수 항목) | ✅ ①소독조 ②전실 ③출입구 소독시설. 항목마다 방법 한 줄과 감액 % |
+
+- 4건 모두 ysai:solar-open2가 답했고 대체는 0건이다.
+- 모델이 표를 직접 세게 두지 않고 코드에서 답에 필요한 값을 계산해 넣으니, 두 온도 모두 정답이 됐다. 체크리스트 정렬(11/28)과 같은 접근이다.
+- 다음 개선 후보: 내부 섹션 이름을 그대로 말하지 않게 하기, 지난 날짜에 "작성해야" 같은 표현 막기

@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Alert, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,12 +12,18 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { extractRegionKeywords } from '../lib/notification-engine';
+import { callEdgeAsUser, EdgeAuthError, EdgeRateLimitError, RATE_LIMIT_MESSAGE } from '../lib/edge';
+
+type RagSource = { source: string; chunk: string };
 
 type Message = {
   id: string;
   role: 'user' | 'ai';
   text: string;
+  sources?: RagSource[];   // 답변에 참고한 지침 조각 (consultant-rag)
 };
+
+type RagResult = { answer: string; sources: RagSource[] };
 
 type Block =
   | { type: 'para'; text: string }
@@ -82,22 +88,24 @@ function AiText({ text, baseStyle, accent }: { text: string; baseStyle: object; 
   );
 }
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
-const BASE = `${SUPABASE_URL}/functions/v1`;
+// 가축질병 의심 신고 전화
+const REPORT_PHONES = ['1588-4060', '1588-9060'];
 
-async function callRag(endpoint: string, body: Record<string, unknown>): Promise<string> {
-  const res = await fetch(`${BASE}/${endpoint}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'authorization': `Bearer ${SUPABASE_ANON_KEY}` },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error ?? `서버 오류: ${res.status}`);
-  }
-  const json = await res.json();
-  return json.answer ?? '답변을 가져올 수 없습니다.';
+// 모든 RAG Edge Function은 로그인 사용자 JWT를 요구한다(없으면 401 → EdgeAuthError).
+// 세션의 access_token을 Authorization에 넣어 호출한다.
+async function callRag(endpoint: string, body: Record<string, unknown>): Promise<RagResult> {
+  const json = await callEdgeAsUser<{ answer?: string; sources?: unknown }>(endpoint, body);
+  const sources: RagSource[] = Array.isArray(json.sources)
+    ? json.sources
+        .filter((s: any) => s && typeof s.chunk === 'string' && s.chunk.trim())
+        .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
+    : [];
+  return { answer: json.answer ?? '답변을 가져올 수 없습니다.', sources };
+}
+
+// 원본 파일명에서 확장자를 떼어 표시용 이름으로
+function sourceLabel(source: string): string {
+  return source.replace(/\.(docx?|pdf|hwpx?|txt)$/i, '') || '지침 문서';
 }
 
 export default function QaChatScreen() {
@@ -181,9 +189,13 @@ export default function QaChatScreen() {
     ]);
   };
 
-  const addMessage = useCallback((role: 'user' | 'ai', text: string) => {
+  const addMessage = useCallback((
+    role: 'user' | 'ai',
+    text: string,
+    extra?: Pick<Message, 'sources'>,
+  ) => {
     const id = String(msgIdRef.current++);
-    setMessages(prev => [...prev, { id, role, text }]);
+    setMessages(prev => [...prev, { id, role, text, ...extra }]);
     setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
   }, []);
 
@@ -196,26 +208,32 @@ export default function QaChatScreen() {
     setLoading(true);
 
     try {
-      let answer: string;
       if (category.id === 'epidemiology') {
-        answer = await callRag('graph-rag', { question: q, nearbyAlerts });
-      } else if (category.id === 'legal') {
-        answer = await callRag('legal-rag', { question: q });
+        const r = await callRag('graph-rag', { question: q, nearbyAlerts });
+        addMessage('ai', r.answer);
+      } else if (category.id === 'legal' || category.id === 'multimodal') {
+        // 같은 legal-rag를 쓰되 category로 프롬프트를 나눈다(multimodal: 방역일지·CCTV·출입기록 의무)
+        const r = await callRag('legal-rag', { question: q, category: category.id });
+        addMessage('ai', r.answer);
       } else if (category.id === 'defense') {
-        answer = await callRag('defense-rag', { question: q });
+        const r = await callRag('defense-rag', { question: q });
+        addMessage('ai', r.answer);
       } else if (category.id === 'consultant') {
-        answer = await callRag('consultant-rag', { question: q, userId });
+        // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
+        const r = await callRag('consultant-rag', { question: q });
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
       } else {
-        await new Promise(r => setTimeout(r, 1500));
-        answer = '답변을 준비 중입니다.';
+        addMessage('ai', '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.');
       }
-      addMessage('ai', answer);
     } catch (e: any) {
-      addMessage('ai', '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
+      addMessage('ai',
+        e instanceof EdgeRateLimitError ? RATE_LIMIT_MESSAGE                              // Gemini 429
+        : e instanceof EdgeAuthError    ? '로그인이 만료되었어요. 다시 로그인한 뒤 질문해 주세요.'
+        :                                 '지금 연결이 어려워요. 잠시 후 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }
-  }, [loading, category.id, addMessage]);
+  }, [loading, category.id, addMessage, nearbyAlerts]);
 
   const renderMessage = ({ item }: { item: Message }) => {
     const isUser = item.role === 'user';
@@ -234,6 +252,21 @@ export default function QaChatScreen() {
             ? <Text style={[styles.bubbleText, styles.bubbleTextUser]}>{item.text}</Text>
             : <AiText text={item.text} baseStyle={styles.bubbleText} accent={category.accent} />
           }
+          {!isUser && item.sources && item.sources.length > 0 && (
+            <View style={styles.sourcesWrap}>
+              <Text style={[styles.sourcesTitle, { color: category.accent }]}>참고한 지침</Text>
+              {item.sources.map((s, i) => (
+                <View key={i} style={styles.sourceItem}>
+                  <Text style={styles.sourceName} numberOfLines={1}>
+                    {i + 1}. {sourceLabel(s.source)}
+                  </Text>
+                  <Text style={styles.sourceChunk} numberOfLines={2}>
+                    {s.chunk.replace(/\s+/g, ' ').trim()}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       </View>
     );
@@ -252,6 +285,31 @@ export default function QaChatScreen() {
         <TouchableOpacity onPress={clearHistory} style={styles.backBtn}>
           <Ionicons name="trash-outline" size={22} color={Semantic.fgSubtle} />
         </TouchableOpacity>
+      </View>
+
+      {/* AI 답변 참고용 안내 (항상 표시) */}
+      <View style={styles.disclaimer} accessibilityRole="alert">
+        <Ionicons name="alert-circle" size={18} color="#b45309" style={{ marginTop: 1 }} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={styles.disclaimerText}>
+            AI 답변은 참고용이며, 가축 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
+          </Text>
+          <View style={styles.disclaimerPhones}>
+            <Text style={styles.disclaimerLabel}>신고</Text>
+            {REPORT_PHONES.map(p => (
+              <TouchableOpacity
+                key={p}
+                onPress={() => Linking.openURL(`tel:${p.replace(/-/g, '')}`)}
+                style={styles.phoneChip}
+                accessibilityRole="link"
+                accessibilityLabel={`${p}로 전화 걸기`}
+              >
+                <Ionicons name="call" size={12} color="#b45309" />
+                <Text style={styles.phoneChipText}>{p}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
       </View>
 
       {/* 메시지 목록 */}
@@ -367,6 +425,15 @@ const styles = StyleSheet.create({
   bubbleText: { fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 26 },
   bubbleTextUser: { color: Semantic.fgOnBrand },
 
+  sourcesWrap: {
+    marginTop: Spacing.s3, paddingTop: Spacing.s2, gap: 6,
+    borderTopWidth: 1, borderTopColor: Semantic.hairline,
+  },
+  sourcesTitle: { fontSize: 12, fontWeight: '800' },
+  sourceItem: { gap: 2 },
+  sourceName: { fontSize: 12, fontWeight: '700', color: Semantic.fgDefault },
+  sourceChunk: { fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+
   loadingRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     paddingHorizontal: Spacing.s5, paddingBottom: Spacing.s2,
@@ -390,6 +457,23 @@ const styles = StyleSheet.create({
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
   },
+
+  disclaimer: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s3,
+    backgroundColor: '#fffbeb',
+    borderBottomWidth: 1, borderBottomColor: '#fcd34d',
+  },
+  disclaimerText: { fontSize: 13, fontWeight: '700', color: '#92400e', lineHeight: 19 },
+  disclaimerPhones: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  disclaimerLabel: { fontSize: 12, fontWeight: '700', color: '#92400e' },
+  phoneChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10, paddingVertical: 4,
+    borderRadius: Radius.lg, borderWidth: 1, borderColor: '#f59e0b',
+    backgroundColor: '#fff',
+  },
+  phoneChipText: { fontSize: 13, fontWeight: '800', color: '#b45309' },
 
   alertBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,

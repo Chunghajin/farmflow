@@ -1,7 +1,15 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { adminClient, getUserId, timingSafeEqual } from '../_shared/auth.ts';
+import { isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
+import { llmGenerate } from '../_shared/llm.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`;
+// ── 호출자 확인 ──────────────────────────────────────────────
+// 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
+// 스케줄 모드: x-cron-secret 헤더가 CRON_SECRET 시크릿과 일치 (시크릿이 없으면 항상 거절)
+function isCronCaller(req: Request): boolean {
+  const secret = Deno.env.get('CRON_SECRET');
+  const given = req.headers.get('x-cron-secret') ?? '';
+  return !!secret && !!given && timingSafeEqual(given, secret);
+}
 
 const DIGIT_TO_TYPE: Record<string, string> = {
   '1': '소독', '2': '차량', '3': '접종', '4': '점검', '5': '긴급',
@@ -9,7 +17,7 @@ const DIGIT_TO_TYPE: Record<string, string> = {
 
 // ── 이미지 URL → base64 변환 ─────────────────────────────────
 async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: string }> {
-  const res = await fetch(imageUrl);
+  const res = await fetch(imageUrl, { redirect: 'error' });
   if (!res.ok) throw new Error(`이미지 fetch 실패: ${res.status}`);
   const buffer = await res.arrayBuffer();
   const bytes = new Uint8Array(buffer);
@@ -24,15 +32,11 @@ async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: 
 async function classifyImage(imageUrl: string): Promise<string | null> {
   const { data, mimeType } = await urlToBase64(imageUrl);
 
-  const res = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        parts: [
-          { inlineData: { mimeType, data } },
-          {
-            text: `What is the MAIN activity visible in this farm surveillance photo?
+  const raw = await llmGenerate('vision', 'analyze-snapshot', {
+    parts: [
+      { inlineData: { mimeType, data } },
+      {
+        text: `What is the MAIN activity visible in this farm surveillance photo?
 Reply with ONLY a single digit. Do not explain.
 
 0 = Nothing relevant — empty area, normal walking, no clear activity
@@ -43,16 +47,12 @@ Reply with ONLY a single digit. Do not explain.
 5 = Dead or visibly sick animal, or emergency situation
 
 Answer with a single digit (0/1/2/3/4/5):`,
-          },
-        ],
-      }],
-      generationConfig: { maxOutputTokens: 5, temperature: 0 },
-    }),
+      },
+    ],
+    maxOutputTokens: 5,
+    temperature: 0,
   });
-
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status} ${await res.text()}`);
-  const json = await res.json();
-  const text: string = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '0';
+  const text = raw || '0';
   const digit = text.match(/[0-5]/)?.[0] ?? '0';
 
   console.log(`[classify] digit=${digit} raw="${text}"`);
@@ -89,10 +89,7 @@ async function fetchSnapshotUrl(camera: Record<string, any>): Promise<string | n
 
 // ── 메인 핸들러 ──────────────────────────────────────────────
 Deno.serve(async (req) => {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-  );
+  const supabase = adminClient();
 
   let body: Record<string, any> = {};
   try { body = await req.json(); } catch { /* GET 요청도 허용 */ }
@@ -100,11 +97,24 @@ Deno.serve(async (req) => {
   const results: Record<string, any>[] = [];
 
   // ── 수동 테스트 모드: camera_id + snapshot_url 직접 전달 ─────
-  if (body.camera_id && body.snapshot_url) {
+  if (body.camera_id || body.snapshot_url) {
+    if (!body.camera_id || typeof body.snapshot_url !== 'string') {
+      return Response.json({ error: 'camera_id와 snapshot_url이 모두 필요합니다.' }, { status: 400 });
+    }
+    if (!/^https?:\/\//i.test(body.snapshot_url)) {
+      return Response.json({ error: 'snapshot_url은 http(s) 주소여야 합니다.' }, { status: 400 });
+    }
+
+    const userId = await getUserId(req);
+    if (!userId) return Response.json({ error: '로그인이 필요합니다.' }, { status: 401 });
+
     const { data: camera } = await supabase
       .from('cameras').select('*').eq('id', body.camera_id).single();
 
-    if (!camera) return Response.json({ error: 'camera not found' }, { status: 404 });
+    // 존재하지 않는 카메라와 남의 카메라를 구분하지 않고 같은 응답
+    if (!camera || camera.user_id !== userId) {
+      return Response.json({ error: 'camera not found' }, { status: 404 });
+    }
 
     try {
       const type = await classifyImage(body.snapshot_url);
@@ -125,13 +135,23 @@ Deno.serve(async (req) => {
         results.push({ camera: camera.name, detected: false });
       }
     } catch (e: any) {
+      if (isRateLimitError(e)) {
+        return Response.json(
+          { ok: false, code: 'rate_limited', error: RATE_LIMIT_MESSAGE, mode: 'manual', results },
+          { status: 429 },
+        );
+      }
       results.push({ camera: camera.name, error: e.message });
     }
 
     return Response.json({ ok: true, mode: 'manual', results });
   }
 
-  // ── 스케줄 모드: 모든 카메라 순회 ────────────────────────────
+  // ── 스케줄 모드: 모든 카메라 순회 (CRON_SECRET 필요) ─────────
+  if (!isCronCaller(req)) {
+    return Response.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
   const { data: cameras } = await supabase.from('cameras').select('*');
 
   if (!cameras?.length) {
@@ -163,6 +183,13 @@ Deno.serve(async (req) => {
         results.push({ camera: camera.name, detected: false });
       }
     } catch (e: any) {
+      // 한도 초과면 남은 카메라도 실패할 것이므로 멈추고 지금까지의 결과와 함께 429
+      if (isRateLimitError(e)) {
+        return Response.json(
+          { ok: false, code: 'rate_limited', error: RATE_LIMIT_MESSAGE, mode: 'scheduled', results },
+          { status: 429 },
+        );
+      }
       results.push({ camera: camera.name, error: e.message });
     }
   }

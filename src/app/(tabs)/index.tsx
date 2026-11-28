@@ -9,7 +9,7 @@ import BigTile from '../../components/common/BigTile';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 import { useAuth } from '../../lib/auth';
 import { useFontSize } from '../../lib/font-size';
-import { fetchRecords } from '../../lib/db';
+import { fetchRecords, fetchNotices } from '../../lib/db';
 import { setCaptureBarnId } from '../../lib/capture-store';
 import { NOTICES as NOTICE_DATA } from '../../lib/mock-data';
 import { fetchRealtimeNotices } from '../../lib/realtime-notices';
@@ -75,6 +75,13 @@ export default function HomeScreen() {
 
   useEffect(() => {
     fetchRealtimeNotices().then(rt => {
+      // 세션 만료 등으로 실시간 공지를 못 받으면(401) 요약 없이 DB 공지 제목만 보여 준다
+      if (rt.unauthorized) {
+        fetchNotices()
+          .then(db => setNoticeItems(db.length > 0 ? db.slice(0, 5).map(n => ({ title: n.title })) : STATIC_NOTICES))
+          .catch(() => setNoticeItems(STATIC_NOTICES));
+        return;
+      }
       const alerts = rt.disease.map((d: { title: string }) => ({ title: `⚠️ ${d.title}` }));
       const lawItems = rt.law.map((l: { title: string }) => ({ title: l.title }));
       const combined = [...alerts, ...lawItems];

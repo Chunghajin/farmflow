@@ -1,0 +1,173 @@
+// 방역 체크리스트 항목 정의와 완료 판정 (단일 소스)
+// - 클라이언트(src/app/checklist.tsx)와 Edge Function(consultant-rag)이 함께 쓴다.
+// - Deno와 Metro 양쪽에서 import되므로 외부 import·플랫폼 전역(Deno, window 등)을 쓰지 말 것.
+//   클라이언트: import ... from '../../supabase/functions/_shared/checklist'
+//   Edge Function: import ... from '../_shared/checklist.ts'
+
+export type Freq = 'daily' | 'weekly' | 'monthly';
+export type CheckCategory =
+  | 'disinfection' | 'vehicle' | 'facility' | 'record' | 'pest' | 'health' | 'worker' | 'education';
+// barns.kind / profiles.farm_types에 저장되는 값 그대로 (add-barn.tsx, edit-barn.tsx, farm-setup.tsx와 동일)
+export type Species = '소' | '돼지' | '닭' | '오리' | '염소·양' | '기타';
+
+export interface CheckTaskDef {
+  id: string;
+  freq: Freq;
+  category: CheckCategory;
+  title: string;
+  desc: string;
+  mandatory: boolean;
+  penalty?: string;
+  link?: string;
+  species?: Species[];   // 해당 축종 전용 항목. 없으면 모든 축종 공통
+}
+
+// 기록 type → 자동 체크되는 항목 id
+export const AUTO_CHECK_MAP: Record<string, string[]> = {
+  '소독':   ['d1', 'd2', 'd3', 'd4', 'r2'],
+  '차량':   ['v1', 'v2'],          // v3는 방문자 기록으로 분리
+  '방문자': ['v3'],
+  '건강':   ['h1', 'h2', 'r1'],
+  '근로자': ['w1', 'w2'],
+  '교육':   ['e1', 'e2', 'e3', 'w3'],
+  '점검':   ['f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'm1', 'm2', 'm3', 'p1', 'p2', 'p3'],
+};
+
+export const CATEGORY_LABELS: Record<CheckCategory, string> = {
+  disinfection: '소독',
+  vehicle:      '차량 출입',
+  facility:     '시설 점검',
+  record:       '기록 작성',
+  pest:         'LSD 방제',
+  health:       '가축 건강',
+  worker:       '근로자 관리',
+  education:    '교육',
+};
+
+export const CHECK_TASKS: CheckTaskDef[] = [
+  // ── 일간 ──────────────────────────────────────────────────────────────────
+  { id: 'h1', freq: 'daily', category: 'health',       title: '가축 건강 일일 점검',        desc: '폐사·이상 행동·발열·기침·설사 여부 확인',           mandatory: true,  penalty: '-10%', link: '/health-check' },
+  { id: 'h2', freq: 'daily', category: 'health',       title: '폐사 개체 기록 및 신고',      desc: '폐사 발생 시 개체 수·처리 방법·시각 기록',          mandatory: true,                  link: '/health-check' },
+  { id: 'd1', freq: 'daily', category: 'disinfection', title: '소독조 소독액 농도 확인',      desc: '적정 희석 배수 (제조사 권고 기준)',                 mandatory: true,  penalty: '-20%', link: '/camera' },
+  { id: 'd2', freq: 'daily', category: 'disinfection', title: '출입구 소독시설 가동 기록',    desc: '가동 시작·종료 시각 및 소독액 교체 기록',           mandatory: true,                  link: '/camera' },
+  { id: 'd3', freq: 'daily', category: 'disinfection', title: '전실(前室) 소독 현황 점검',    desc: '전실 내 보호복·장화 비치 및 상태 확인',             mandatory: true,  penalty: '-20%', link: '/camera' },
+  { id: 'd4', freq: 'daily', category: 'disinfection', title: '축사 내부 분무 소독',          desc: '매일 1회 이상 내부 소독 실시',                     mandatory: false,                 link: '/camera' },
+  { id: 'v1', freq: 'daily', category: 'vehicle',      title: '사료 차량 출입 기록',          desc: '차량번호, 기사명, 방문 목적, 출입 시각',           mandatory: true,  penalty: '-10%', link: '/camera' },
+  { id: 'v2', freq: 'daily', category: 'vehicle',      title: '차량 하부 소독 실시',          desc: '소독조 통과 또는 직접 분무 후 진입',               mandatory: true,                  link: '/camera' },
+  { id: 'v3', freq: 'daily', category: 'vehicle',      title: '수의사·외부 방문자 기록',      desc: '방문자 성명, 연락처, 방문 목적, 방역복 착용 여부', mandatory: false,                 link: '/camera' },
+  { id: 'f1', freq: 'daily', category: 'facility',     title: 'CCTV 정상 작동 확인',          desc: '출입구·소독시설 촬영 구역 영상 점검',               mandatory: true,                  link: '/(tabs)/cctv' },
+  { id: 'f5', freq: 'daily', category: 'facility',     title: '분뇨 적치 상태 확인',          desc: '분뇨 넘침, 유출 등 위생 상태 점검',               mandatory: false,                 link: '/camera' },
+  { id: 'f6', freq: 'daily', category: 'facility',     title: '사료 유출·야생동물 흔적 확인',  desc: '사료 보관 상태 및 설치류·야생동물 침입 흔적',       mandatory: false,                 link: '/camera' },
+  { id: 'r1', freq: 'daily', category: 'record',       title: '일일 예찰 기록 작성',          desc: '가축 행동 이상, 사료 섭취량, 폐사 여부 등',         mandatory: true,  penalty: '-10%', link: '/health-check' },
+  { id: 'r2', freq: 'daily', category: 'record',       title: '소독 일지 작성',               desc: '소독 약품명, 희석 농도, 실시 시각 기록',           mandatory: true,                  link: '/camera' },
+  { id: 'w1', freq: 'daily', category: 'worker',       title: '외국인 근로자 입장 확인',       desc: '신규 입장 여부 및 교육 이수 상태 확인',             mandatory: false,                 link: '/workers' },
+  { id: 'w2', freq: 'daily', category: 'worker',       title: '방역수칙 준수 여부 확인',       desc: '방역복 착용, 소독 절차 이행 여부',                 mandatory: false,                 link: '/workers' },
+
+  // ── 주간 ──────────────────────────────────────────────────────────────────
+  { id: 'f2', freq: 'weekly', category: 'facility', title: '울타리·방조망 파손 여부 확인',   desc: '외부 야생동물 침입 차단 시설 점검',       mandatory: false,                 link: '/camera' },
+  { id: 'f3', freq: 'weekly', category: 'facility', title: '오폐수 처리시설 점검',           desc: '누수, 악취, 처리 용량 이상 여부 확인',   mandatory: false,                 link: '/camera' },
+  { id: 'f4', freq: 'weekly', category: 'facility', title: '신발소독조·대인소독시설 점검',   desc: '소독액 교체 및 시설 정상 작동 여부',     mandatory: true,  penalty: '-10%', link: '/camera' },
+  { id: 'f7', freq: 'weekly', category: 'facility', title: '차량소독시설 상태 점검',         desc: '소독 분무 노즐·압력·소독액 교체 확인',   mandatory: true,                  link: '/camera' },
+  { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penalty: '-20%', link: '/camera', species: ['소'] },
+  { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false,                 link: '/camera', species: ['소'] },
+  // p3: 모든 축종 공통이라 'LSD 방제'(소 전용) 대신 시설 점검
+  { id: 'p3', freq: 'weekly', category: 'facility', title: '쥐약·포획 장치 점검',            desc: '설치류 먹이통 상태 및 포획 여부 확인',   mandatory: false,                 link: '/camera' },
+  { id: 'w3', freq: 'weekly', category: 'worker',   title: '외국인 근로자 방역교육 실시',      desc: '주간 방역수칙 재교육 및 이해도 점검',     mandatory: false,                 link: '/education' },
+
+  // ── 월간 ──────────────────────────────────────────────────────────────────
+  { id: 'e1', freq: 'monthly', category: 'education', title: '방역교육 실시',          desc: '월 1회 이상 방역 관련 교육 기록 필수',       mandatory: false, link: '/education' },
+  { id: 'e2', freq: 'monthly', category: 'education', title: '안전교육 실시',          desc: '농작업 안전사고 예방 교육 기록',             mandatory: false, link: '/education' },
+  { id: 'e3', freq: 'monthly', category: 'education', title: '교육 증빙 자료 정리',    desc: '교육일지, 출석부, 사진, 전자서명 보관',       mandatory: false, link: '/education' },
+  { id: 'm1', freq: 'monthly', category: 'facility',  title: '방역 자체점검',          desc: '시설 적정성·기록 적정성·법령 준수 여부 종합', mandatory: false, link: '/camera' },
+  { id: 'm2', freq: 'monthly', category: 'facility',  title: '전실·소독시설 유지보수',  desc: '노후 부품 교체, 누수 보수, 소독조 청소',     mandatory: false, link: '/camera' },
+  { id: 'm3', freq: 'monthly', category: 'facility',  title: 'CCTV·급수시설 점검',    desc: 'CCTV 녹화 상태, 저장 용량, 급수 이상 여부', mandatory: false, link: '/camera' },
+];
+
+// ── 축종 필터 ────────────────────────────────────────────────────────────────
+// farmKinds: 사용자 축사(barns.kind)의 축종 집합. 축사가 없으면 profiles.farm_types. 둘 다 없으면 null → 전체 표시
+export function matchesSpecies(task: Pick<CheckTaskDef, 'species'>, farmKinds: Set<string> | null): boolean {
+  if (!task.species || farmKinds === null) return true;
+  return task.species.some(k => farmKinds.has(k));
+}
+
+export function resolveFarmKinds(barnKinds: (string | null | undefined)[], profileFarmTypes: unknown): Set<string> | null {
+  const fromBarns = barnKinds.filter((k): k is string => !!k);
+  if (fromBarns.length > 0) return new Set(fromBarns);
+  const fromProfile = Array.isArray(profileFarmTypes)
+    ? profileFarmTypes.filter((k): k is string => typeof k === 'string' && !!k)
+    : [];
+  return fromProfile.length > 0 ? new Set(fromProfile) : null;
+}
+
+export type VisibilityOptions = {
+  hasWorkers: boolean | null;   // 외국인 근로자 고용 여부(true일 때만 근로자 항목 표시)
+  vehicleNone: boolean;         // 오늘 차량 출입 없음 → 차량 항목 숨김
+  farmKinds: Set<string> | null;
+};
+
+export function isTaskVisible(t: Pick<CheckTaskDef, 'category' | 'species'>, o: VisibilityOptions): boolean {
+  return (t.category !== 'worker' || o.hasWorkers === true)
+    && (t.category !== 'vehicle' || !o.vehicleNone)
+    && matchesSpecies(t, o.farmKinds);
+}
+
+// ── 기간 계산 ────────────────────────────────────────────────────────────────
+// utcOffsetMinutes: 기준 시간대의 UTC 오프셋(KST = 540). 클라이언트는 기기 시간대를 넘긴다.
+// Edge Function 런타임은 UTC이므로 서버 쪽(consultant-rag, send-push)은 KST_OFFSET_MIN을 넘긴다.
+export const KST_OFFSET_MIN = 540;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type PeriodStarts = { day: number; nextDay: number; week: number; month: number };
+
+export function periodStarts(now: Date, utcOffsetMinutes: number): PeriodStarts {
+  const shift = utcOffsetMinutes * 60 * 1000;
+  const local = new Date(now.getTime() + shift);   // UTC 필드로 현지 날짜를 읽기 위한 이동
+  const y = local.getUTCFullYear(), m = local.getUTCMonth(), d = local.getUTCDate();
+  const day = Date.UTC(y, m, d) - shift;
+  const dow = local.getUTCDay();                    // 0=일
+  const week = day - ((dow + 6) % 7) * DAY_MS;      // 이번 주 월요일 00:00
+  const month = Date.UTC(y, m, 1) - shift;
+  return { day, nextDay: day + DAY_MS, week, month };
+}
+
+function inPeriod(freq: Freq, t: number, p: PeriodStarts): boolean {
+  if (freq === 'daily') return t >= p.day && t < p.nextDay;
+  if (freq === 'weekly') return t >= p.week;
+  return t >= p.month;
+}
+
+// ── 완료 판정 ────────────────────────────────────────────────────────────────
+// form_data.checklist_item이 있으면 그 항목만, 없으면 AUTO_CHECK_MAP[type]으로, 항목 주기 안의 기록만 센다.
+export type ChecklistRecord = { type: string; created_at: string; form_data?: unknown };
+
+export function computeAutoCheckedIds(
+  records: ChecklistRecord[],
+  now: Date,
+  utcOffsetMinutes: number,
+): Set<string> {
+  const p = periodStarts(now, utcOffsetMinutes);
+  const freqOf: Record<string, Freq> = {};
+  CHECK_TASKS.forEach(t => { freqOf[t.id] = t.freq; });
+
+  const ids = new Set<string>();
+  for (const r of records) {
+    const t = new Date(r.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const itemId = (r.form_data as { checklist_item?: unknown } | null | undefined)?.checklist_item;
+    const candidates = typeof itemId === 'string' && itemId ? [itemId] : (AUTO_CHECK_MAP[r.type] ?? []);
+    for (const id of candidates) {
+      const freq = freqOf[id];
+      if (freq && inPeriod(freq, t, p)) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+// 오늘 '차량없음' 기록이 있으면 차량 항목을 숨긴다(클라이언트의 "오늘 차량 출입 없음" 토글이 만드는 기록)
+export function hasVehicleNoneToday(records: ChecklistRecord[], now: Date, utcOffsetMinutes: number): boolean {
+  const p = periodStarts(now, utcOffsetMinutes);
+  return records.some(r => {
+    const t = new Date(r.created_at).getTime();
+    return r.type === '차량없음' && t >= p.day && t < p.nextDay;
+  });
+}

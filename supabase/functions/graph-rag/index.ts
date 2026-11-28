@@ -1,7 +1,7 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+import { adminClient, requireUser } from '../_shared/auth.ts';
+import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { groundingRules, NO_BASIS } from '../_shared/grounding.ts';
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function fetchMafraOutbreaks(): Promise<string | null> {
@@ -32,11 +32,7 @@ async function fetchMafraOutbreaks(): Promise<string | null> {
 
 // ── 1단계: 재귀 쿼리로 서브그래프 추출 ─────────────────────────
 async function fetchSubgraph(): Promise<string> {
-  // 클라이언트를 호출 시점에 생성 (환경변수 확실히 주입된 후)
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+  const supabase = adminClient();
 
   const { data: edges, error } = await supabase.rpc('get_subgraph', { max_depth: 3 });
 
@@ -66,7 +62,7 @@ function isDiseaseKnowledgeQ(q: string): boolean {
 }
 
 // ── 2단계: Gemini로 위험도 분석 ─────────────────────────────────
-async function analyzeWithGemini(question: string, subgraph: string): Promise<string> {
+async function analyzeWithGemini(question: string, subgraph: string): Promise<LlmResult> {
   const diseaseQ = isDiseaseKnowledgeQ(question);
 
   const prompt = diseaseQ
@@ -75,8 +71,9 @@ async function analyzeWithGemini(question: string, subgraph: string): Promise<st
 질문: ${question}
 
 [답변 규칙]
+- 제공된 자료가 없는 일반 지식 질문이다. 널리 확립된 사실만 답하고, 확실하지 않은 수치(일수·비율·거리)는 쓰지 말 것. 모르거나 기관·지침마다 다를 수 있으면 "${NO_BASIS}"라고 말하고 가축방역기관이나 긴급행동지침(SOP)에서 확인하라고 안내
+- 수치를 쓸 때는 "일반적으로 알려진 값"임을 밝히고, 지역·상황별 기준은 가축방역기관에서 확인하라고 덧붙일 것
 - 쉬운 말로 3문장 이내
-- 구체적 수치(일수·비율·거리) 반드시 포함
 - **, ## 쓰지 말 것
 - 특정 차량 번호나 농장 이름은 언급하지 말 것
 - 인사말 없이 바로 답변`
@@ -89,31 +86,16 @@ ${subgraph}
 질문: ${question}
 
 [답변 규칙]
+${groundingRules('이동 기록과 방역 공지')}
+- 이동 기록에 없는 차량·농장·날짜는 지어내지 말 것. 관련 기록이 없으면 "관련 이동 기록이 없습니다"라고 말할 것
 - 쉬운 말로 3문장 이내
-- 위험 차량·농장 이름과 날짜 꼭 언급
+- 기록에 있는 위험 차량·농장 이름과 날짜는 꼭 언급
 - '내 농장 인근 방역 공지' 섹션이 있으면 해당 내용을 반드시 반영해 위험도 평가에 포함
 - **, ## 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const bodyPayload: Record<string, unknown> = {
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.1, maxOutputTokens: 400, thinkingConfig: { thinkingBudget: 0 } },
-  };
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(bodyPayload),
-    }
-  );
-
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
-  const json = await res.json();
-  const parts = json.candidates?.[0]?.content?.parts ?? [];
-  const text = parts.filter((p: any) => typeof p.text === 'string').map((p: any) => p.text).join('').trim();
-  return text || '분석 결과를 가져올 수 없습니다.';
+  const r = await llmGenerateDetailed('text', 'graph-rag', { parts: [{ text: prompt }], maxOutputTokens: 400, temperature: 0.1 });
+  return { ...r, text: r.text || '분석 결과를 가져올 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -122,10 +104,14 @@ Deno.serve(async (req) => {
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
+        'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info',
       },
     });
   }
+
+  // 로그인 사용자 JWT가 있을 때만 Gemini 호출 (anon 키·비로그인은 401)
+  const auth = await requireUser(req, { 'Access-Control-Allow-Origin': '*' });
+  if (!auth.ok) return auth.response;
 
   try {
     const { question, nearbyAlerts } = await req.json();
@@ -141,12 +127,15 @@ Deno.serve(async (req) => {
     if (Array.isArray(nearbyAlerts) && nearbyAlerts.length > 0) {
       enrichedSubgraph += `\n\n=== 내 농장 인근 방역 공지 (최근 7일) ===\n${nearbyAlerts.join('\n')}`;
     }
-    const answer = await analyzeWithGemini(question, enrichedSubgraph);
+    const r = await analyzeWithGemini(question, enrichedSubgraph);
 
-    return new Response(JSON.stringify({ answer, subgraph }), {
+    // provider·model: 실제로 답한 공급자·모델, modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, subgraph }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {
+    // Gemini 429는 다른 오류와 구분해 429로 돌려준다
+    if (isRateLimitError(e)) return rateLimitResponse(e, { 'Access-Control-Allow-Origin': '*' });
     return new Response(JSON.stringify({ error: e.message }), {
       status: 500,
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },

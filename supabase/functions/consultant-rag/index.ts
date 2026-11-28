@@ -1,7 +1,25 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireUser, adminClient } from '../_shared/auth.ts';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { buildConsultantPrompt, buildRecordGaps, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import {
+  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
+  periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
+} from '../_shared/checklist.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
+
+// 날짜·기간은 한국 시간 기준 (Edge Function 런타임은 UTC → _shared의 KST_OFFSET_MIN 사용)
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info, x-eval-key',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+type Source = { source: string; chunk: string };
+type RecordRow = { type: string; title: string; created_at: string; form_data: unknown };
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
 async function toolMafraOutbreakRisk(region: string): Promise<string | null> {
@@ -30,6 +48,36 @@ async function toolMafraOutbreakRisk(region: string): Promise<string | null> {
   }
 }
 
+// ── 평가 모드 ───────────────────────────────────────────────────
+// x-eval-key 헤더가 EVAL_KEY 시크릿과 일치할 때만 body.eval 옵션을 받는다. 그 외에는 조용히 무시.
+//   farmflow : 기존 파이프라인(도구 검색 + 답변 규칙). temperature만 바꿔 볼 수 있음
+//   baseline : 도구·자료·답변 규칙 없이 질문만 Gemini에 보내는 순수 LLM 기준선
+type EvalOptions = { condition: 'baseline' | 'farmflow'; useContext: boolean; temperature: number };
+
+const DEFAULT_TEMPERATURE = 0.1;
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+function parseEvalOptions(req: Request, raw: unknown): EvalOptions | null {
+  const secret = Deno.env.get('EVAL_KEY');
+  const given = req.headers.get('x-eval-key') ?? '';
+  if (!secret || !given || !timingSafeEqual(given, secret)) return null;
+  if (!raw || typeof raw !== 'object') return null;
+
+  const o = raw as Record<string, unknown>;
+  const useContext = o.useContext !== false;
+  const t = typeof o.temperature === 'number' && Number.isFinite(o.temperature)
+    ? Math.min(1, Math.max(0, o.temperature))
+    : DEFAULT_TEMPERATURE;
+  return { condition: useContext ? 'farmflow' : 'baseline', useContext, temperature: t };
+}
+
 // ── 임베딩 ─────────────────────────────────────────────────────────
 async function embedQuery(text: string): Promise<number[]> {
   const res = await fetch(
@@ -43,53 +91,170 @@ async function embedQuery(text: string): Promise<number[]> {
       }),
     }
   );
-  if (!res.ok) throw new Error(`임베딩 오류: ${res.status}`);
+  await assertGeminiOk(res, '임베딩');
   const json = await res.json();
   return json.embedding.values;
 }
 
-// ── Tool 1: SQL DB — 최근 방역 기록 조회 ──────────────────────────
-async function toolSqlFarmRecords(userId: string): Promise<string> {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
-  const { data, error } = await supabase
+// ── 사용자 기록 로드 ────────────────────────────────────────────
+// userId는 반드시 requireUser로 검증된 값만 넘길 것 (service role이라 RLS 미적용)
+// 최근 7일 요약과 체크리스트(오늘/이번 주/이번 달) 판정에 필요한 기간만 한 번에 가져온다.
+async function loadUserRecords(userId: string, now: Date): Promise<RecordRow[]> {
+  const p = periodStarts(now, KST_OFFSET_MIN);
+  const since = Math.min(p.month, p.week, p.day - 6 * DAY_MS);
+  const { data, error } = await adminClient()
     .from('records')
-    .select('type, title, created_at')
+    .select('type, title, created_at, form_data')
     .eq('user_id', userId)
+    .gte('created_at', new Date(since).toISOString())
     .order('created_at', { ascending: false })
-    .limit(15);
+    .limit(500);
+  if (error || !data) return [];
+  return data as RecordRow[];
+}
 
-  if (error || !data || data.length === 0) return '최근 방역 기록 없음';
+function kstDateLabel(ms: number): string {
+  return new Date(ms).toLocaleDateString('ko-KR', {
+    timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short',
+  });
+}
 
-  return data
-    .map(r => {
-      const date = new Date(r.created_at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
-      return `[${date}] ${r.type} - ${r.title}`;
-    })
-    .join('\n');
+// ── Tool 1: SQL DB — 최근 7일 방역 기록 (날짜별, 기록 없는 날도 표시) ─────
+function toolRecentRecords(rows: RecordRow[], now: Date): string {
+  const p = periodStarts(now, KST_OFFSET_MIN);
+  const lines: string[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const start = p.day - i * DAY_MS;
+    const end = start + DAY_MS;
+    const dayRows = rows
+      .filter(r => { const t = new Date(r.created_at).getTime(); return t >= start && t < end; })
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const items = formatDayItems(dayRows);
+    lines.push(`${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}: ${items || '기록 없음'}`);
+  }
+  return lines.join('\n');
+}
+
+// ── Tool 1-1: 유형별 기록이 빠진 날 (최근 7일) — 모델이 날짜 표를 직접 세다 틀리지 않게 코드로 계산 ──
+// 매일 하는 기록: 그 유형이 채우는 체크리스트 항목 중 일간 필수 항목이 있는 유형(소독·차량·건강)
+const RECORD_TYPES: RecordTypeInfo[] = Object.entries(AUTO_CHECK_MAP).map(([type, ids]) => {
+  const tasks = CHECK_TASKS.filter(t => ids.includes(t.id));
+  return {
+    type,
+    fills: tasks.filter(t => t.freq === 'daily').map(t => t.title).slice(0, 3),
+    daily: tasks.some(t => t.freq === 'daily' && t.mandatory),
+  };
+});
+function toolRecordGaps(rows: RecordRow[], now: Date): string {
+  const p = periodStarts(now, KST_OFFSET_MIN);
+  const days = Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
+    const start = p.day - i * DAY_MS;
+    return { label: `${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}`, start, end: start + DAY_MS };
+  });
+  return buildRecordGaps(days, rows, RECORD_TYPES);
+}
+
+// ── Tool 1-2: 농장 정보 — 축종·두수 (축사명·주소는 넣지 않음) ─────────
+async function toolFarmProfile(userId: string): Promise<{ text: string; kinds: Set<string> | null }> {
+  const db = adminClient();
+  const [{ data: barns }, { data: profile }] = await Promise.all([
+    db.from('barns').select('kind, head_count').eq('user_id', userId),
+    db.from('profiles').select('farm_types, livestock_count').eq('id', userId).maybeSingle(),
+  ]);
+  const barnRows = (barns ?? []) as { kind: string | null; head_count: number | null }[];
+  const kinds = resolveFarmKinds(barnRows.map(b => b.kind), (profile as any)?.farm_types);
+
+  if (barnRows.length > 0) {
+    const byKind = new Map<string, number>();
+    barnRows.forEach(b => {
+      const k = b.kind || '기타';
+      byKind.set(k, (byKind.get(k) ?? 0) + (b.head_count ?? 0));
+    });
+    const parts = [...byKind].map(([k, n]) => (n > 0 ? `${k} ${n}두` : `${k} (두수 미입력)`));
+    return { text: `축사 ${barnRows.length}개, 축종·두수: ${parts.join(', ')}`, kinds };
+  }
+  if (kinds) {
+    const total = (profile as any)?.livestock_count;
+    return { text: `축종: ${[...kinds].join(', ')}${total ? `, 전체 사육 두수 약 ${total}두` : ''} (축사 미등록, 농장 설정 기준)`, kinds };
+  }
+  return { text: '등록된 축사·축종 정보 없음', kinds: null };
+}
+
+// ── Tool 1-3: 체크리스트 현황 — 앱 체크리스트 화면과 같은 기준 ────────────
+// 완료 판정: form_data.checklist_item이 있으면 그 항목만, 없으면 기록 type 매핑(_shared/checklist.ts)
+// 축종 필터: 사용자 축종에 해당하는 항목만. 근로자 항목은 고용 여부를 앱 기기에만 저장하므로 제외(앱 기본값과 같음)
+function toolChecklist(rows: RecordRow[], kinds: Set<string> | null, now: Date): string {
+  const done = computeAutoCheckedIds(rows, now, KST_OFFSET_MIN);
+  const vehicleNone = hasVehicleNoneToday(rows, now, KST_OFFSET_MIN);
+  const visible = CHECK_TASKS.filter(t => isTaskVisible(t, { hasWorkers: false, vehicleNone, farmKinds: kinds }));
+
+  const label: Record<Freq, string> = { daily: '일간(오늘)', weekly: '주간(이번 주 월요일부터)', monthly: '월간(이번 달)' };
+  const penaltyPct = (t: typeof CHECK_TASKS[number]) => Number(t.penalty?.match(/(\d+)%/)?.[1] ?? 0);
+  const fmt = (t: typeof CHECK_TASKS[number]) => {
+    const tags = [CATEGORY_LABELS[t.category]];
+    if (t.mandatory) tags.push('필수');
+    const pen = penaltyPct(t);
+    if (pen) tags.push(`미이행 시 보상금 감액 위험 ${pen}%`);
+    return `${t.title}(${tags.join(', ')})`;
+  };
+  // 미완료는 우선순위 순으로 넣는다: 감액 % 큰 항목 → 감액 표시 없는 필수 항목 → 그 밖의 항목 (같으면 원래 순서)
+  // 모델이 "감액 %가 큰 순서"를 스스로 고르지 못한 경우가 있어(2026-11-28 solar) 코드에서 정렬한다
+  const byPriority = (a: typeof CHECK_TASKS[number], b: typeof CHECK_TASKS[number]) =>
+    (penaltyPct(b) - penaltyPct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory));
+
+  const blocks = (['daily', 'weekly', 'monthly'] as Freq[]).map(f => {
+    const items = visible.filter(t => t.freq === f);
+    const ok = items.filter(t => done.has(t.id));
+    const todo = items.filter(t => !done.has(t.id)).sort(byPriority);   // Array.sort는 안정 정렬
+    return `[${label[f]}] 완료 ${ok.length}/${items.length}
+미완료: ${todo.length ? todo.map(fmt).join('; ') : '없음'}
+완료: ${ok.length ? ok.map(t => t.title).join('; ') : '없음'}`;
+  });
+  const notes = [
+    vehicleNone ? '오늘은 "차량 출입 없음"으로 기록되어 차량 항목을 제외함.' : '',
+  ].filter(Boolean).join(' ');
+  return `${blocks.join('\n\n')}${notes ? `\n${notes}` : ''}`;
 }
 
 // ── Tool 2: Vector DB — 방역 지침·법령 검색 ───────────────────────
-async function toolVectorSearch(query: string): Promise<string> {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+// 지침 검색은 질문과 상관없이 항상 실행하고, 유사도가 기준값보다 낮은 조각은 버린다. 남은 게 없으면 지침 없이 답한다.
+// 기준값 0.68 (RAG_MIN_SIMILARITY로 변경). 2026-11-28 평가 질문 10개로 정했다:
+//   관련 있음 q05 0.827, q06 0.818, q02 0.780, q07 0.779, q10 0.748, q03 0.717, q04 0.707 (1위 유사도)
+//   관련 없음 q08(사료비) 0.626, q01(체크리스트 질문) 0.671 → 모두 버려짐
+//   예전에는 질문 키워드(법·규정·소독…)가 있을 때만 검색해서 "출입기록부" 같은 질문이 지침을 못 찾았다.
+const DEFAULT_MIN_SIMILARITY = 0.68;
+function minSimilarity(): number {
+  const n = Number(Deno.env.get('RAG_MIN_SIMILARITY'));
+  return Number.isFinite(n) && n > 0 && n < 1 ? n : DEFAULT_MIN_SIMILARITY;
+}
+
+async function toolVectorSearch(query: string): Promise<{ text: string; sources: Source[] }> {
   const embedding = await embedQuery(query);
-  const { data, error } = await supabase.rpc('search_legal_docs', {
+  const { data, error } = await adminClient().rpc('search_legal_docs', {
     query_embedding: embedding,
     match_count: 3,
   });
-  if (error || !data || data.length === 0) return '';
-  return (data as any[]).map((row, i) => `[${i + 1}] ${row.chunk}`).join('\n\n');
+  if (error || !data || data.length === 0) return { text: '', sources: [] };
+  const threshold = minSimilarity();
+  const kept = (data as any[]).filter(row => Number(row.similarity) >= threshold);
+  console.log(JSON.stringify({ rag_vector: {
+    threshold,
+    kept: kept.map(r => Number(Number(r.similarity).toFixed(4))),
+    dropped: (data as any[]).filter(r => Number(r.similarity) < threshold).map(r => Number(Number(r.similarity).toFixed(4))),
+  } }));
+  if (kept.length === 0) return { text: '', sources: [] };
+  const sources: Source[] = kept.map(row => ({
+    source: String(row.source ?? ''),
+    chunk: String(row.chunk ?? ''),
+  }));
+  const text = sources.map((s, i) => `[${i + 1}] ${s.chunk}`).join('\n\n');
+  return { text, sources };
 }
 
 // ── Planner: 키워드 기반 도구 선택 ────────────────────────────────
 function plan(question: string): { useRecords: boolean; useVector: boolean; useKahis: boolean; region: string } {
   const q = question.toLowerCase();
-  const useRecords = /내|우리|농장|기록|현황|했는지|했나|완료/.test(q);
+  const useRecords = /내|우리|농장|기록|현황|했는지|했나|완료|오늘|이번 ?주|빠진|빠졌|누락|못 ?한|안 ?한|항목/.test(q);
   const useVector = /법|규정|의무|보상|처분|소독|방역|접종|차량|신고|지침/.test(q);
   const useKahis = /주변|인근|지역|확산|위험|발생/.test(q);
 
@@ -104,75 +269,82 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 }
 
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
+async function callModelText(prompt: string, temperature: number): Promise<LlmResult> {
+  return await llmGenerateDetailed('text', 'consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
+}
+
+// 평가용 기준선: 자료·규칙 없이 질문만 보낸다 (후처리도 하지 않음)
+async function generateBaselineAnswer(question: string, temperature: number): Promise<LlmResult> {
+  const r = await callModelText(question, temperature);
+  return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
+}
+
 async function generateConsultantAnswer(
   question: string,
-  toolResults: Record<string, string>
-): Promise<string> {
-  const sections: string[] = [];
-  if (toolResults.records) sections.push(`=== 최근 방역 기록 ===\n${toolResults.records}`);
-  if (toolResults.vector) sections.push(`=== 관련 법령·지침 ===\n${toolResults.vector}`);
-  if (toolResults.kahis) sections.push(`=== 지역 발생 현황 (KAHIS) ===\n${toolResults.kahis}`);
+  toolResults: Record<string, string>,
+  temperature: number = DEFAULT_TEMPERATURE,
+  todayLabel: string = '',
+): Promise<LlmResult> {
+  const prompt = buildConsultantPrompt(question, toolResults, todayLabel);
 
-  const context = sections.join('\n\n');
-  const hasRecords = !!toolResults.records && toolResults.records !== '최근 방역 기록 없음';
-
-  const prompt = `당신은 농장주를 돕는 가축방역 전문 도우미입니다.
-${context ? `\n${context}\n` : ''}
-질문: ${question}
-
-[답변 규칙 — 절대 준수]
-- 쉬운 말로 작성하되 구체적인 수치·주기·방법 포함
-- ${hasRecords ? '농장 기록을 바탕으로 ' : ''}해야 할 것 ①②③ 번호로 2~3가지
-- 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
-- 법 조항 번호 절대 금지
-- "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
-- 인사말·마무리 인사 없이 첫 문장부터 바로 답변`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 500, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
-  const json = await res.json();
-  const raw = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
-  const text = raw.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
-  return text || '답변을 생성할 수 없습니다.';
+  const r = await callModelText(prompt, temperature);
+  const text = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
+  return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
-      },
-    });
-  }
+  if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
+
+  // 로그인 사용자 JWT가 있을 때만 동작 (anon 키·비로그인은 401). body의 userId는 받지 않는다.
+  const auth = await requireUser(req, CORS);
+  if (!auth.ok) return auth.response;
+  const userId = auth.userId;
+
+  const respond = (payload: unknown) => new Response(JSON.stringify(payload), {
+    headers: { 'content-type': 'application/json', ...CORS },
+  });
 
   try {
-    const { question, userId } = await req.json();
+    const body = await req.json();
+    const question = clampQuestion(body?.question);   // 1,000자 상한 (prompt.ts)
     if (!question) throw new Error('질문이 없습니다.');
+    const evalOpts = parseEvalOptions(req, body?.eval);
+    const temperature = evalOpts?.temperature ?? DEFAULT_TEMPERATURE;
+
+    // 평가 기준선: 도구·자료·규칙 없이 바로 답변
+    if (evalOpts && !evalOpts.useContext) {
+      const r = await generateBaselineAnswer(question, temperature);
+      return respond({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, promptVersion: 'baseline', sources: [], toolsUsed: [], eval: evalOpts });
+    }
 
     // Step 1: Plan
     const planResult = plan(question);
+    const now = new Date();
 
     // Step 2: Execute tools in parallel
+    // 농장 정보(축종·두수)와 체크리스트 현황은 항상 포함한다.
     const toolResults: Record<string, string> = {};
-    const promises: Promise<void>[] = [];
+    let sources: Source[] = [];
 
-    if (planResult.useRecords && userId) {
-      promises.push(toolSqlFarmRecords(userId).then(r => { toolResults.records = r; }));
-    }
-    if (planResult.useVector) {
-      promises.push(toolVectorSearch(question).then(r => { if (r) toolResults.vector = r; }));
+    const farmTask = (async () => {
+      const [rows, farm] = await Promise.all([loadUserRecords(userId, now), toolFarmProfile(userId)]);
+      toolResults.farm = farm.text;
+      toolResults.checklist = toolChecklist(rows, farm.kinds, now);
+      if (planResult.useRecords) {
+        toolResults.records = toolRecentRecords(rows, now);
+        toolResults.recordGaps = toolRecordGaps(rows, now);
+      }
+    })();
+
+    const promises: Promise<void>[] = [farmTask];
+    // 지침 검색은 항상 (유사도 기준값으로 거른다). planResult.useVector는 기록 조회 판단에만 쓰인다
+    {
+      // 항상 실행하므로, 임베딩 한도(하루 1,000건) 등으로 실패해도 답변 전체를 막지 않고 지침 없이 답한다
+      promises.push(toolVectorSearch(question).then(r => {
+        if (r.text) toolResults.vector = r.text;
+        sources = r.sources;
+      }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
     }
     if (planResult.useKahis) {
       promises.push(toolMafraOutbreakRisk(planResult.region).then(r => { if (r) toolResults.kahis = r; }));
@@ -181,15 +353,24 @@ Deno.serve(async (req) => {
     await Promise.all(promises);
 
     // Step 3: Reason & generate
-    const answer = await generateConsultantAnswer(question, toolResults);
+    const r = await generateConsultantAnswer(question, toolResults, temperature, kstDateLabel(now.getTime()));
 
-    return new Response(JSON.stringify({ answer, toolsUsed: Object.keys(toolResults) }), {
-      headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+    return respond({
+      answer: r.text,
+      provider: r.provider,      // 실제로 답한 공급자 (ysai | gemini)
+      model: r.model,            // 실제로 답한 생성 모델 (평가 CSV의 model 열)
+      modelFallback: r.fallback, // 대체 모델로 답했는지
+      promptVersion: CONSULTANT_PROMPT_VERSION,   // 평가용 고정 버전 (prompt.ts)
+      sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
+      toolsUsed: Object.keys(toolResults),
+      ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     });
   } catch (e: any) {
+    // Gemini 429는 다른 오류와 구분해 429로 돌려준다
+    if (isRateLimitError(e)) return rateLimitResponse(e, CORS);
     return new Response(JSON.stringify({ error: e.message }), {
       status: 500,
-      headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      headers: { 'content-type': 'application/json', ...CORS },
     });
   }
 });

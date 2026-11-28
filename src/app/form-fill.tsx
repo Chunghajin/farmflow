@@ -277,10 +277,8 @@ export default function FormFillScreen() {
       if (rec.image_url) {
         setAiLoading(true);
         analyzeImageForForm(rec.image_url, barn ? {
-          name:      barn.name,
-          kind:      barn.kind,
+          kind:      barn.kind ?? undefined,
           headCount: barn.head_count ? String(barn.head_count) : undefined,
-          address:   barn.address ?? undefined,
         } : undefined)
           .then(ai => setForm(prev => ({
             ...prev,

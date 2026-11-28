@@ -1,0 +1,148 @@
+// consultant-rag 프롬프트 (순수 함수, 외부 import 없음)
+// index.ts와 비교·평가 스크립트가 같은 프롬프트를 쓰도록 분리했다.
+//
+// 2026-11-28 보정 (교내 LLM solar-open2 비교 결과 반영)
+//   1. 증상·신고 안내 규칙은 질문에 증상·폐사 표현이 있을 때만 넣는다. 아니면 "넣지 말 것"을 명시한다.
+//      (solar가 증상과 무관한 질문에도 신고 안내를 붙였다)
+//   2. 우선순위는 "보상금 감액 위험 %가 큰 필수 항목부터, 최대 3가지, 나머지는 한 줄"로 분명히 한다.
+//      (solar가 미완료 9개를 모두 나열하고 10% 항목을 20%보다 먼저 썼다)
+//   3. 근거가 없어 모른다고 답할 때는 문의처 안내까지만 쓰고 다른 내용을 덧붙이지 않게 한다.
+//      (solar가 "확인하기 어렵습니다" 뒤에 무관한 체크리스트를 덧붙였다)
+//      이 규칙만 넣었더니 근거가 있는 경감 기준까지 "없다"고 답해서(1차 보정), 질문 일부에만 근거가 있으면
+//      있는 부분은 답하고 "자료에 있는 내용을 없다고 말하지 말 것"을 추가했다(2차 보정).
+//   2-1. 우선순위 순서를 "20% → 10% → 표시 없는 필수"로 예를 들어 적었다(1차 보정에서 10% 항목을 건너뜀).
+//   4. 번호는 ①②③만 쓰게 한다(두 모델 모두 "1."을 썼다).
+//   5. 기록이 빠진 날은 물었을 때만 말하게 한다(solar가 묻지 않은 내용을 덧붙였다).
+// 2026-11-28 3차 보정 = 평가용 고정 버전 (CONSULTANT_PROMPT_VERSION)
+//   지침 683청크 적재 후 q05·q06·q10 확인에서 나온 후보 3개를 한 번만 고쳤다(반복 튜닝하지 않음).
+//   6. 자료로 다 답했으면 "확인하기 어렵습니다"·문의처를 덧붙이지 않는다(q06이 정확히 답한 뒤 붙였다)
+//   7. 지침 자료가 있으면 그 방법·주기·기준을 먼저 근거로 쓰고, 체크리스트는 농장의 미완료 항목을 연결할 때만 쓴다
+//      (q10이 지침을 두고 체크리스트 위주로 답했다)
+//   8. 답은 ①②③ 최대 3가지와 앞뒤 한두 문장. 자료 항목을 전부 나열하지 않는다(q05가 감액 기준 전체를 나열했다)
+//   ※ 평가(scripts/eval-ai.mjs) 결과는 이 버전 기준이다. 평가가 끝날 때까지 규칙을 바꾸지 말고,
+//     바꾸면 CONSULTANT_PROMPT_VERSION도 바꿀 것(응답 promptVersion, 평가 CSV prompt_version 열에 남는다).
+// 2026-11-28 v2 (CONSULTANT_PROMPT_VERSION = 'v2-2026-11-28'). 평가용 고정 버전 결과(eval-20261128-112144)는 그대로 보존한다.
+//   9. q03 오답 대응: 유형별로 최근 7일 중 기록이 빠진 날을 코드로 계산해(buildRecordGaps) "유형별 기록이 빠진 날" 섹션으로 넣고,
+//      빠진 날을 물으면 그 섹션의 날짜를 그대로 말하게 했다(직접 세지 않게).
+//      평가용 고정 버전에서 solar가 7일 표를 읽으며 "11/22·23 없음", "빠진 날 없음"으로 틀렸다(정답 11/25).
+//      각 유형이 채우는 체크리스트 항목도 적는다(차량 기록 = '사료 차량 출입 기록'·'차량 하부 소독 실시').
+// 길이 상한 (교내 LLM 32,768토큰, 한국어 약 2자당 1토큰)
+//   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 24,000자(약 12k 토큰).
+//   전체가 넘으면 7일 기록 → 지침 순으로 줄인다. 보통은 2~4천 자다.
+
+// 이력: 'eval-fixed-2026-11-28'(평가용 고정, 3차 보정) → 'v2-2026-11-28'(유형별 빠진 날)
+export const CONSULTANT_PROMPT_VERSION = 'v2-2026-11-28';
+
+export const PROMPT_LIMITS = {
+  questionChars: 1000,
+  recordTitleChars: 40,
+  recordsPerDay: 20,
+  promptChars: 24000,
+} as const;
+
+export function clampQuestion(q: unknown): string {
+  const s = typeof q === 'string' ? q.trim() : '';
+  return s.length > PROMPT_LIMITS.questionChars ? s.slice(0, PROMPT_LIMITS.questionChars) + '…' : s;
+}
+
+// 하루 기록 한 줄: "소독(축사 소독), 차량(사료차 출입)" — 제목 40자, 20건까지
+export function formatDayItems(items: { type: string; title: string | null }[]): string {
+  const cut = (t: string) => (t.length > PROMPT_LIMITS.recordTitleChars ? t.slice(0, PROMPT_LIMITS.recordTitleChars) + '…' : t);
+  const shown = items.slice(0, PROMPT_LIMITS.recordsPerDay).map((r) => `${r.type}(${cut(r.title ?? '')})`);
+  const rest = items.length - shown.length;
+  return shown.join(', ') + (rest > 0 ? ` 외 ${rest}건` : '');
+}
+
+// 가축 증상·폐사를 묻는 질문인가 (신고 안내 규칙을 넣을지 정한다)
+// "의심축 신고 지연" 같은 제도 질문에는 걸리지 않게 '의심'은 '의심돼·의심되·의심스러'만 보고, '아프'는 '아프리카(돼지열병)'를 뺀다
+const SYMPTOM_RE = /(증상|폐사|죽었|죽어|죽는|죽은|아파|아픈|아프(?!리카)|열이|고열|발열|기침|콧물|설사|침을|침 흘|침흘|물집|수포|결절|혹이|절뚝|파행|식욕|안 먹|못 먹|쓰러|유산|의심돼|의심되|의심스러|이상해|이상한|이상 증|숨을|호흡)/;
+export function mentionsSymptom(question: string): boolean {
+  return SYMPTOM_RE.test(question);
+}
+
+// ── 유형별 기록이 빠진 날 (최근 7일) ─────────────────────────────
+// days: 오래된 날부터 7개 { label: '11월 25일 (수)', start, end(ms) }, rows: 기록
+// types: 유형별 설명. daily=true면 매일 해야 하는 기록이라 "빠진 날"을, 아니면 "기록한 날"을 적는다
+export type RecordTypeInfo = { type: string; fills: string[]; daily: boolean };
+export function buildRecordGaps(
+  days: { label: string; start: number; end: number }[],
+  rows: { type: string; created_at: string }[],
+  types: RecordTypeInfo[],
+  noVehicleType = '차량없음',
+): string {
+  const on = (type: string, d: { start: number; end: number }) =>
+    rows.some((r) => { const t = new Date(r.created_at).getTime(); return r.type === type && t >= d.start && t < d.end; });
+  const lines: string[] = [];
+  for (const info of types) {
+    const desc = `${info.type} 기록${info.fills.length ? `(체크리스트 ${info.fills.map((f) => `'${f}'`).join('·')} 항목을 채움)` : ''}`;
+    if (info.daily) {
+      const noVehicleDays = info.type === '차량' ? days.filter((d) => on(noVehicleType, d) && !on('차량', d)) : [];
+      const missing = days.filter((d) => !on(info.type, d) && !noVehicleDays.includes(d));
+      const note = noVehicleDays.length ? ` (${noVehicleDays.map((d) => d.label).join(', ')}은 '차량 출입 없음'으로 기록해 빠진 날이 아님)` : '';
+      lines.push(`${desc}, 매일 하는 기록: 빠진 날 ${missing.length ? missing.map((d) => d.label).join(', ') : '없음'}${note}`);
+    } else {
+      const recorded = days.filter((d) => on(info.type, d));
+      if (recorded.length) lines.push(`${desc}, 매일 하는 기록은 아님: 기록한 날 ${recorded.map((d) => d.label).join(', ')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export type ConsultantContext = {
+  farm?: string;
+  checklist?: string;
+  records?: string;
+  recordGaps?: string;
+  vector?: string;
+  kahis?: string;
+};
+
+function assemble(question: string, tr: ConsultantContext, todayLabel: string): string {
+  const sections: string[] = [];
+  if (tr.farm) sections.push(`=== 우리 농장 정보 ===\n${tr.farm}`);
+  if (tr.checklist) sections.push(`=== 방역 체크리스트 현황 (${todayLabel} 기준, 우리 농장 축종에 해당하는 항목만) ===\n${tr.checklist}`);
+  if (tr.records) sections.push(`=== 최근 7일 방역 기록 (날짜별, "기록 없음"은 그날 저장된 기록이 하나도 없다는 뜻) ===\n${tr.records}`);
+  if (tr.recordGaps) sections.push(`=== 유형별 기록이 빠진 날 (최근 7일, 앱이 기록에서 계산한 값) ===\n${tr.recordGaps}`);
+  if (tr.vector) sections.push(`=== 관련 법령·지침 ===\n${tr.vector}`);
+  if (tr.kahis) sections.push(`=== 지역 발생 현황 (KAHIS) ===\n${tr.kahis}`);
+  const context = sections.join('\n\n');
+  const hasFarmData = !!(tr.records || tr.checklist);
+
+  const symptomRule = mentionsSymptom(question)
+    ? '- 가축의 증상·폐사·질병 의심에 관한 질문이므로 병명을 진단하거나 단정하지 말 것. 첫 문장에서 즉시 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 안내'
+    : '- 이 질문은 가축 증상·폐사에 관한 질문이 아니므로 신고 전화번호·수의사 상담 안내 문구를 넣지 말 것';
+
+  return `당신은 농장주를 돕는 가축방역 전문 도우미입니다. 오늘은 ${todayLabel}입니다.
+${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음)\n'}
+질문: ${question}
+
+[답변 규칙 — 절대 준수]
+- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+- 질문의 일부에만 근거가 있으면 근거가 있는 부분은 자료의 수치대로 답하고, 근거가 없는 부분만 확인하기 어렵다고 말할 것. 자료에 있는 내용을 없다고 말하지 말 것
+- 질문 전체에 근거가 없어 확인하기 어렵다고 답할 때는 문의처 안내까지만 쓰고, 질문과 관계없는 체크리스트·기록·지침 내용을 덧붙이지 말 것
+- 질문에 자료로 모두 답했으면 "확인하기 어렵습니다"나 문의처 안내를 덧붙이지 말 것. 이 말은 근거가 없는 부분이 있을 때만 쓸 것
+- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 먼저 근거로 답하고, 체크리스트는 우리 농장에서 아직 안 한 항목을 연결할 때만 쓸 것
+${symptomRule}
+- 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로 최대 3가지를 제시. 순서는 보상금 감액 위험 %가 큰 항목부터(예: 20% 항목 → 10% 항목 → 감액 위험 표시가 없는 필수 항목 → 그 밖의 항목). 나머지 미완료 항목은 "그 밖에 미완료: 항목, 항목"처럼 한 줄로만 덧붙일 것
+- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것
+- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
+- 근거가 있을 때 ${hasFarmData ? '우리 농장 축종·기록을 바탕으로 ' : ''}해야 할 것을 ①②③ 기호로 최대 3가지 제시. "1." "2." 같은 숫자 번호는 쓰지 말 것
+- 답은 짧게: ①②③ 최대 3가지와 앞뒤 한두 문장. 자료의 항목을 전부 나열하지 말고 질문에 필요한 것만 고르고, 더 있으면 "그 밖에 …"처럼 한 줄로만 덧붙일 것
+- 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
+- 법 조항 번호 절대 금지
+- "아이고", "사장님", "~죠!", "~군요" 등 과도한 구어체 표현 금지
+- 인사말·마무리 인사 없이 첫 문장부터 바로 답변`;
+}
+
+// 전체 길이가 상한을 넘으면 7일 기록 → 지침 순으로 줄인다
+export function buildConsultantPrompt(question: string, tr: ConsultantContext, todayLabel: string): string {
+  let prompt = assemble(question, tr, todayLabel);
+  if (prompt.length <= PROMPT_LIMITS.promptChars) return prompt;
+  // 날짜별 기록을 줄여도 유형별 빠진 날(짧음)은 남긴다
+  const trimmed: ConsultantContext = { ...tr, records: tr.records ? '(기록이 많아 생략)' : undefined };
+  prompt = assemble(question, trimmed, todayLabel);
+  if (prompt.length <= PROMPT_LIMITS.promptChars || !trimmed.vector) return prompt;
+  const over = prompt.length - PROMPT_LIMITS.promptChars;
+  trimmed.vector = trimmed.vector.slice(0, Math.max(0, trimmed.vector.length - over - 1)) + '…';
+  return assemble(question, trimmed, todayLabel);
+}

@@ -1,7 +1,9 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { adminClient, requireUser } from '../_shared/auth.ts';
+import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { groundingRules } from '../_shared/grounding.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;
-const MODEL = 'gemini-2.5-flash';
+const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // ── 농림축산식품부 법령해석 API ─────────────────────────────────────
 async function fetchLawInterpretation(question: string): Promise<string | null> {
@@ -49,17 +51,14 @@ async function embedQuery(text: string): Promise<number[]> {
       }),
     }
   );
-  if (!res.ok) throw new Error(`임베딩 오류: ${res.status}`);
+  await assertGeminiOk(res, '임베딩');
   const json = await res.json();
   return json.embedding.values;
 }
 
 // ── 1단계 (Retrieve): 법령 문서 검색 ──────────────────────────────
 async function retrieveDocs(query: string): Promise<{ chunks: string[]; context: string }> {
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+  const supabase = adminClient();
   const embedding = await embedQuery(query);
   const { data, error } = await supabase.rpc('search_legal_docs', {
     query_embedding: embedding,
@@ -87,20 +86,13 @@ ${context}
 
 correct, ambiguous, incorrect 중 하나만 출력하세요.`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 20, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (!res.ok) return 'ambiguous';
-  const json = await res.json();
-  const raw = (json.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim().toLowerCase();
+  let raw: string;
+  try {
+    raw = (await llmGenerate('text', 'defense-rag:grade', { parts: [{ text: prompt }], maxOutputTokens: 20, temperature: 0 })).toLowerCase();
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 ambiguous로
+    return 'ambiguous';
+  }
   if (raw.startsWith('incorrect')) return 'incorrect';
   if (raw.startsWith('correct')) return 'correct';
   return 'ambiguous';
@@ -115,71 +107,47 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 
 재작성된 질문만 출력하세요:`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 100, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (!res.ok) return originalQuery;
-  const json = await res.json();
-  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? originalQuery;
+  try {
+    const text = await llmGenerate('text', 'defense-rag:rewrite', { parts: [{ text: prompt }], maxOutputTokens: 100, temperature: 0.1 });
+    return text || originalQuery;
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 원래 질문으로
+    return originalQuery;
+  }
 }
 
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
-async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<string> {
+async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<LlmResult> {
   const gradeNote = grade === 'incorrect'
-    ? '(참고: 검색된 법령 문서가 질문과 완전히 일치하지 않아 일반 법령 지식을 보완하여 답변합니다)\n\n'
+    ? '(참고: 검색된 법령 문서가 질문과 맞지 않을 수 있습니다. 질문에 맞는 근거가 없으면 확인하기 어렵다고 답하세요)\n\n'
     : '';
 
   const contextBlock = context
     ? `=== 관련 법령 ===\n${context}\n================\n\n`
-    : '';
+    : '(제공된 법령·지침 자료 없음)\n\n';
 
   const prompt = `아래 참고 내용을 바탕으로 농장주 질문에 답해주세요.
 ${gradeNote}${contextBlock}
-[과태료 기준 — 가축전염병예방법 제60조, 반드시 이 금액 기준으로 답변]
-⚠️ "가축 평가액의 X%"는 보상금 감액 기준이지 과태료가 아닙니다. 과태료는 아래 고정 금액입니다.
-- 소독 의무 위반: 300만원 이하 (위반 횟수별 1차 50만·2차 100만·3차 200만원)
-- 신고 의무 위반·지연: 500만원 이하 (1차 100만·2차 300만·3차 500만원)
-- 이동 제한 위반: 1,000만원 이하
-- 출입자 기록 미작성: 300만원 이하 (1차 50만·2차 100만·3차 200만원)
-- 이의제기 기한: 과태료 통지 후 60일 이내
-
 질문: ${question}
+
+[근거 규칙 — 절대 준수]
+${groundingRules('관련 법령 자료')}
 
 [출력 규칙 — 반드시 지켜주세요]
 ✅ 초등학생도 이해할 수 있는 쉬운 말
-✅ 첫 문장에서 바로 결론 (과태료 금액 또는 이의신청 가능 여부)
-✅ 해야 할 행동 ①② 두 가지만
+✅ 첫 문장에서 바로 결론 (자료에 있으면 과태료 금액·이의신청 가능 여부, 없으면 확인하기 어렵다는 말)
+✅ 근거가 있을 때만 해야 할 행동 ①② 두 가지
 ✅ 3~4문장으로 끝낼 것
 ❌ 법령 조항 번호 절대 금지 (예: 제53조, 질서위반행위규제법 등 쓰지 말 것)
 ❌ 헤더(##, **굵게**) 절대 금지
 ❌ 인사말·마무리 인사 금지
 
-[좋은 답변 예시]
-"축사 소독을 안 하면 최대 200만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
+[좋은 답변 예시 — 자료에 "소독 미실시 과태료 ○○만원 이하"가 있을 때. ○○ 자리에는 자료의 숫자만 쓸 것]
+"축사 소독을 안 하면 최대 ○○만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
 
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 600, thinkingConfig: { thinkingBudget: 0 } },
-      }),
-    }
-  );
-  if (!res.ok) throw new Error(`Gemini 오류: ${res.status}`);
-  const json = await res.json();
-  return json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '답변을 생성할 수 없습니다.';
+  const r = await llmGenerateDetailed('text', 'defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -188,10 +156,14 @@ Deno.serve(async (req) => {
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
+        'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info',
       },
     });
   }
+
+  // 로그인 사용자 JWT가 있을 때만 Gemini 호출 (anon 키·비로그인은 401)
+  const auth = await requireUser(req, { 'Access-Control-Allow-Origin': '*' });
+  if (!auth.ok) return auth.response;
 
   try {
     const { question } = await req.json();
@@ -223,12 +195,15 @@ Deno.serve(async (req) => {
       : context;
 
     // Step 4: Generate
-    const answer = await generateDefenseAnswer(question, finalContext, grade);
+    const r = await generateDefenseAnswer(question, finalContext, grade);
 
-    return new Response(JSON.stringify({ answer, grade }), {
+    // provider·model: 실제로 답한 공급자·모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
+    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {
+    // Gemini 429는 다른 오류와 구분해 429로 돌려준다
+    if (isRateLimitError(e)) return rateLimitResponse(e, { 'Access-Control-Allow-Origin': '*' });
     return new Response(JSON.stringify({ error: e.message }), {
       status: 500,
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
