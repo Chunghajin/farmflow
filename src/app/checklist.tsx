@@ -330,7 +330,8 @@ export default function ChecklistScreen() {
               <View style={s.sectionHeader}>
                 <Text style={s.sectionIcon}>{meta.icon}</Text>
                 <Text style={s.sectionLabel}>{meta.label}</Text>
-                <Text style={s.sectionCount}>{items.filter(t => t.done).length}/{items.length}</Text>
+                {/* 자동 체크(기록)까지 센다. 예전에는 직접 체크만 세서 체크 표시와 0/2가 어긋났다(QA E, 2026-11-30) */}
+                <Text style={s.sectionCount}>{items.filter(t => isDone(t)).length}/{items.length}</Text>
               </View>
               {items.map(task => {
                 const auto = autoCheckedIds.includes(task.id);
