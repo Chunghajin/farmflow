@@ -251,12 +251,12 @@ GRANT  EXECUTE ON FUNCTION public.search_legal_docs(extensions.vector, integer) 
 
 
 -- ── Storage: quarantine-images ──────────────────────────────
--- db.ts uploadImage가 {userId}/{timestamp}.jpg로 올리고 getPublicUrl로 공개 URL을 쓴다.
--- ai-assist는 /storage/v1/object/public/quarantine-images/{userId}/ 경로만 받는다.
--- 공개 버킷이라 읽기는 URL만 알면 된다(정책 불필요). 쓰기는 본인 폴더만.
+-- db.ts uploadImage가 {userId}/{timestamp}.jpg로 올리고 그 저장소 경로를 records.image_url에 저장한다.
+-- 비공개 버킷(2026-11-29 015에서 전환, 새 프로젝트는 여기서 바로 비공개로 만든다).
+-- 읽기·쓰기 모두 본인 폴더만(아래 정책). 화면은 서명 URL, ai-assist·analyze-snapshot은 secret 키로 직접 받는다.
 -- [추측] 용량·형식 제한: 앱은 항상 image/jpeg로 올리고 ai-assist는 8MB까지 받는다.
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES ('quarantine-images', 'quarantine-images', true, 10485760,
+VALUES ('quarantine-images', 'quarantine-images', false, 10485760,
         ARRAY['image/jpeg', 'image/png', 'image/webp'])
 ON CONFLICT (id) DO UPDATE SET public = EXCLUDED.public;
 

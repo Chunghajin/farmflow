@@ -1,4 +1,4 @@
-// migration 000~014와 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
+// migration 000~015와 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
 //
 //   node scripts/test-migrations.mjs
 //
@@ -144,8 +144,8 @@ for (const f of files) {
 }
 if (allApplied) record(true, `migration ${files.length}개 순서대로 적용`, files.join(', '));
 
-// 재실행 가능 여부: 000·012·013·014는 다시 실행해도 에러가 없어야 한다
-for (const f of files.filter((f) => /^(000|012|013|014)_/.test(f))) {
+// 재실행 가능 여부: 000·012·013·014·015는 다시 실행해도 에러가 없어야 한다
+for (const f of files.filter((f) => /^(000|012|013|014|015)_/.test(f))) {
   const ok = await execFile(join(MIGRATIONS, f), `${f} 재실행`);
   if (ok) record(true, `${f} 다시 실행해도 에러 없음`);
 }
@@ -299,9 +299,9 @@ await expectOk('notifications: 본인 것만 보이고 읽음 처리 가능',
   (r) => (r.b === 0 && r.a.length === 1 && r.a[0].read === true ? null : JSON.stringify(r)));
 
 // ── 6. 스토리지 정책 ─────────────────────────────────────────────
-await expectOk('storage: quarantine-images 버킷이 public으로 생성됨',
+await expectOk('storage: quarantine-images 버킷이 비공개(015, 000도 비공개로 생성)',
   () => db.query(`SELECT public, file_size_limit FROM storage.buckets WHERE id = 'quarantine-images'`),
-  (r) => (r.rows[0]?.public === true ? null : JSON.stringify(r.rows)));
+  (r) => (r.rows[0]?.public === false ? null : JSON.stringify(r.rows)));
 await expectOk('storage: 본인 폴더({userId}/파일)에 업로드 가능',
   () => as('authenticated', A, (tx) => tx.query(
     `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('quarantine-images', $1, $2)`, [`${A}/1700000000000.jpg`, A])));
@@ -313,6 +313,14 @@ await expectError('storage: 폴더 없이 루트 업로드도 거절',
   () => as('authenticated', A, (tx) => tx.query(
     `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('quarantine-images', 'x.jpg', $1)`, [A])),
   /row-level security/);
+await expectOk('storage: 서명 URL 근거 — 본인 폴더 객체만 SELECT 가능(B에게 A의 사진은 안 보임)',
+  async () => {
+    const a = await as('authenticated', A, (tx) => tx.query(`SELECT name FROM storage.objects WHERE bucket_id = 'quarantine-images'`));
+    const b = await as('authenticated', B, (tx) => tx.query(`SELECT name FROM storage.objects WHERE bucket_id = 'quarantine-images'`));
+    const anon = await as('anon', null, (tx) => tx.query(`SELECT name FROM storage.objects WHERE bucket_id = 'quarantine-images'`));
+    return { a: a.rows.length, b: b.rows.length, anon: anon.rows.length };
+  },
+  (r) => (r.a === 1 && r.b === 0 && r.anon === 0 ? null : JSON.stringify(r)));
 await expectError('storage: anon 업로드는 거절',
   () => as('anon', null, (tx) => tx.query(
     `INSERT INTO storage.objects (bucket_id, name) VALUES ('quarantine-images', $1)`, [`${A}/y.jpg`])),

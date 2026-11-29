@@ -49,13 +49,15 @@ Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
 
 ## 2. DB 만들기 (migration 적용)
 
-`supabase/migrations/`의 SQL 14개를 **번호 순서대로** 실행합니다.
+`supabase/migrations/`의 SQL 16개를 **번호 순서대로** 실행합니다.
 
 ```
 000_base_schema.sql      ← 기본 테이블, RLS, 벡터 검색, 스토리지 버킷, 가입 트리거
 001_graph_rag.sql ~ 011_push_subscriptions.sql
 012_graph_rls.sql        ← 그래프 테이블 잠금
 013_revoke_api_grants.sql ← 서버 전용 테이블(graph_*, legal_docs)·트리거 함수의 anon/authenticated 권한 회수
+014_same_owner_links.sql  ← records·attachments가 다른 사용자의 축사·카메라·기록을 가리키지 못하게
+015_private_quarantine_images.sql ← 사진 버킷 비공개(새 프로젝트는 000에서 이미 비공개)
 ```
 
 ### 방법 A: Supabase CLI로 한 번에 (추천, DB 비밀번호 불필요)
@@ -65,7 +67,7 @@ Supabase CLI는 따로 설치하지 않고 `npx supabase ...`로 씁니다.
 ```bash
 npx supabase@latest link --project-ref <ref>
 npx supabase@latest db push --remote        # 적용할 migration 목록을 보여 주고 확인을 받음
-npx supabase@latest migration list --remote # Local·Remote 열이 000~013으로 같으면 완료
+npx supabase@latest migration list --remote # Local·Remote 열이 000~015로 같으면 완료
 ```
 
 - **`--remote`를 꼭 붙입니다.** 빼면 CLI가 로컬 Docker DB(127.0.0.1:54322)에 붙으려다 실패합니다(원격에는 아무것도 적용되지 않음).
@@ -108,7 +110,7 @@ where table_schema = 'public' order by 1;
 
 다음 11개가 보이면 됩니다: `attachments`, `barns`, `cameras`, `graph_edges`, `graph_nodes`, `legal_docs`, `notices`, `notifications`, `profiles`, `push_subscriptions`, `records`
 
-**Storage** 메뉴에 `quarantine-images` 버킷(Public)도 생겨 있어야 합니다.
+**Storage** 메뉴에 `quarantine-images` 버킷(비공개, Public 꺼짐)도 생겨 있어야 합니다. 앱은 서명 URL로 사진을 보여 줍니다(015, 2026-11-29).
 
 RLS와 권한도 확인합니다. 대시보드에서 "Enable RLS on new tables automatically"나 "Grant API access to new tables automatically"를 켰든 껐든 결과는 같아야 합니다.
 
@@ -130,7 +132,7 @@ order by 1;
 CLI로는 `npx supabase@latest db advisors --remote --type security`로 Supabase 보안 점검을 돌릴 수 있습니다. `get_subgraph`의 `function_search_path_mutable` 경고 하나만 남는 게 현재 정상입니다(실행 권한이 service_role뿐이라 위험도 낮음).
 
 > migration을 실제 프로젝트에 넣기 전에 로컬에서 먼저 돌려 볼 수 있습니다: `npm run test:db`
-> (PGlite라는 메모리 Postgres에 000~013과 seed를 적용하고 RLS를 점검합니다. 네트워크에 아무것도 보내지 않습니다.)
+> (PGlite라는 메모리 Postgres에 000~015와 seed를 적용하고 RLS를 점검합니다. 네트워크에 아무것도 보내지 않습니다.)
 
 ---
 
@@ -393,6 +395,7 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions**
 - [ ] 앱에서 새 아이디로 회원가입 → 바로 로그인됨 (안 되면 1-1의 Confirm email 확인)
 - [ ] 농장 설정 완료 → 홈 화면으로 넘어감 (`profiles.farm_setup_done`)
 - [ ] 축사 추가, 사진 찍어 방역 기록 저장 → Storage `quarantine-images/<UID>/`에 사진이 생김
+- [ ] 기록 목록·상세에서 사진이 보임(서명 URL). 로그아웃 상태에서 사진 주소를 열면 거절됨
 - [ ] 방역일지 자동 채우기(사진 분석) 동작 (`ai-assist`)
 - [ ] Q&A 5개 카테고리가 모두 답함. 법령·방역·컨설턴트 답변에 "참고한 지침"으로 5단계에서 넣은 문서 제목이 보임
 - [ ] 데모 계정으로 로그인 → 기록 7일치, 체크리스트 현황이 보임
