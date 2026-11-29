@@ -1776,17 +1776,17 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - 함수 9개 재배포
 
 #### 남은 문제
-- [ ] #1 Storage 비공개 버킷 전환(서명 URL)은 평가가 끝난 뒤에 한다. 지금은 공개 URL이라, 경로를 아는 사람은 사진을 볼 수 있다.
-- [ ] #11(Codex 검수) 소유자가 다른 행끼리 연결하는 것을 DB가 막지 않는다.
+- [x] #1 Storage 비공개 버킷 전환 → 아래 "Codex 검수 2차". 코드는 끝났고, migration 015는 앱 배포를 확인한 뒤 적용한다.
+- [x] #11(Codex 검수) 소유자가 다른 행끼리 연결하는 것을 DB가 막지 않는다. → migration 014(2차)
   - `records.barn_id`·`records.camera_id`, `attachments.record_id`가 다른 사용자의 축사·카메라·기록을 가리켜도 저장된다. RLS는 행의 `user_id`만 본다.
   - 할 일: migration 014에서 같은 사용자 소유일 때만 저장되게 막고, 다른 사용자 대상으로 연결하면 실패하는 DB 테스트를 추가한다.
   - 2026-11-29 운영 DB에는 어긋난 행이 0건이다(records↔barns 0, records↔cameras 0, attachments↔records 0).
-- [ ] #12(Codex 검수) ai-assist 사진 다운로드에 제한이 부족하다.
+- [x] #12(Codex 검수) ai-assist 사진 다운로드에 제한이 부족하다. → `_shared/image-fetch.ts`(2차)
   - 시간 제한이 없다.
   - 용량은 전부 받은 뒤에야 8MB를 확인한다.
   - MIME을 응답 헤더(`content-type`)로만 정한다.
   - 할 일: 시간 제한을 걸고, 읽는 도중 8MB를 넘으면 바로 끊고, 파일 앞부분(매직 바이트)으로 형식을 확인한다.
-- [ ] 확인서 QR 코드를 외부 서비스(`api.qrserver.com`)로 만든다. 기록 ID·시각·해시·GPS 위치가 그 서비스로 전송되므로, 앱 안에서 QR을 만들도록 바꿀지 검토한다(이번 검수 중 발견).
+- [x] 확인서 QR 코드를 외부 서비스(`api.qrserver.com`)로 만든다. → 앱 안에서 SVG로 생성(2차). 기록 ID·시각·해시·GPS 위치가 그 서비스로 전송되므로, 앱 안에서 QR을 만들도록 바꿀지 검토한다(이번 검수 중 발견).
 - [ ] consultant v3에서 q06처럼 지침으로 답한 뒤 미완료 체크리스트를 ①②③로 덧붙이는 경우가 있다. 바꾸면 재평가가 필요하다.
 
 ### PR #2 머지와 운영 배포
@@ -1795,3 +1795,84 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
   - **들어감**: `ff_chat_all_`, "방역 도우미가 답했어요", "이렇게 물어볼 수 있어요", 개인정보 안내, "기록 확인 코드" 10곳, "다시 계산한 값과 같아요", "저장하지 못했어요"
   - **없음**(0건): "블록체인 타임스탬프", "위변조되지 않았습니다", "앵커링", "무결성 보증", `sb_secret_`
 - defense 근거 자료(시행령 별표 과태료 부과기준, 질서위반행위규제법 이의제기)는 아직 `../sop-docs`에 없다. 들어오면 적재하고 확인한다(앱 코드 변경 없이 데이터만).
+
+### Codex 검수 2차: #9 뒷부분, #12, #11, QR, #1 비공개 버킷
+#### #9 뒷부분
+- send-push가 `'차량없음'` 기록도 차량 기록으로 인정한다. 앱 `notification-engine`과 같은 기준이다.
+- 실제 구독 기기로 알림이 가므로 운영에서는 부르지 않고 배포만 했다.
+
+#### #12 사진 다운로드 (`_shared/image-fetch.ts`)
+- 응답 헤더와 본문 읽기를 합쳐 10초 제한을 둔다.
+- 스트림으로 읽다가 8MB를 넘는 순간 끊는다. `Content-Length`가 크면 읽기 전에 거절한다.
+- 형식은 응답 헤더가 아니라 매직 바이트로 판별한다. 버킷이 받는 jpeg·png·webp만 허용한다.
+- ai-assist와 analyze-snapshot이 같이 쓴다. analyze-snapshot 상한은 10MB에서 8MB로 맞췄다.
+- 단위 테스트 8건
+  - Content-Length 없는 20MB 스트림을 9MB째에서 취소
+  - Content-Length 20MB면 본문을 읽지 않음
+  - 헤더가 jpeg인데 내용이 HTML이면 거절
+  - 헤더가 html이어도 내용이 PNG면 통과
+  - 응답이 늦을 때와 본문이 늦을 때 시간 초과
+  - 404
+- `npm run test:edge`(`_shared` 전체): 22/22
+- 운영(임시 사용자)
+  - 내용이 HTML인 "jpg"는 400
+  - 9MB 파일은 413
+
+#### #11 migration 014 (운영 적용 완료)
+- BEFORE INSERT/UPDATE 트리거로 같은 사용자 소유일 때만 저장되게 막는다.
+  - `records.barn_id`·`camera_id`는 같은 사용자의 축사·카메라만
+  - `attachments.record_id`는 같은 사용자의 기록만
+- 확인 함수는 SECURITY DEFINER(RLS와 무관하게 실제 소유자 확인)이고, anon·authenticated 실행 권한은 회수했다.
+- 복합 외래키 대신 트리거를 쓴 이유: 복합 외래키는 유니크 제약을 새로 만들어야 한다.
+- `test:db` 64/64
+  - 거절 5건: 남의 축사, 남의 카메라, update로 남의 축사, 남의 기록에 첨부, service_role도 거절
+  - 허용 1건, 실행 권한 1건
+  - 014를 빼고 돌리면 새 테스트 7건이 실패한다. 테스트가 실제로 014를 확인한다는 뜻이다.
+- 운영 적용 전 어긋난 행은 0건이었다. 적용 후 트리거 2개가 있는 것을 확인했다.
+
+#### 확인서 QR을 앱 안에서 생성
+- `api.qrserver.com`에 기록 ID·시각·해시·GPS 위치를 보내던 것을 `src/lib/qr-svg.ts`로 바꿨다.
+- qrcode 1.5.4(MIT)의 핵심 인코더만 쓴다. canvas·fs가 필요 없다.
+- 만든 SVG를 PNG로 렌더링해 jsQR로 읽었더니 원문(한글 포함)과 같았다.
+
+#### #1 quarantine-images 비공개 버킷
+- **DB**
+  - 새 기록·첨부·소독필증 사진은 공개 URL 대신 저장소 경로(`{userId}/….jpg`)를 저장한다(`uploadImage`).
+  - 예전 기록의 공개 URL 값은 바꾸지 않는다. 기록 확인 코드가 `image_url` 문자열로 계산돼 있어서, 바꾸면 확인서 일치 확인이 깨진다.
+- **해석**: `_shared/storage-ref.ts`의 `imageRefToPath`가 경로와 우리 프로젝트의 public·sign·authenticated URL을 모두 경로로 바꾼다. 클라이언트와 함수가 같이 쓴다.
+- **화면**: `src/lib/storage-image.ts`
+  - `useSignedImageUrls`: 서명 URL 10분. 화면에 들어올 때마다 새로 받는다(`useFocusEffect`). 사진이 안 열리면 한 번 다시 받는다.
+  - 적용한 곳: 기록 목록 썸네일(한 번에 서명), 기록 상세 사진·영수증, 영상
+  - 확인서 PDF: 열기 직전에 1시간짜리 서명 URL을 받는다(`signImageRef`).
+- **서버**
+  - ai-assist·analyze-snapshot은 `storageImagePath`로 본인 폴더인지 확인한다.
+  - 그다음 `_shared/storage-download.ts`(secret 키, `/object/authenticated/`)로 받는다. #12의 다운로드 제한을 그대로 쓴다.
+- **migration 015**: `public = false`. 000도 새 프로젝트에서는 비공개로 만든다.
+  - **운영에는 아직 적용하지 않았다.** 앱 배포를 운영에서 확인한 뒤 사용자에게 알리고 적용한다.
+- `test:db` 66/66: 비공개 버킷, 본인 폴더만 SELECT(B와 anon은 0행), 015 재실행
+- **운영 확인**(함수 배포 후, 버킷은 아직 공개, 임시 사용자 2명)
+
+| 확인 | 결과 |
+|---|---|
+| ai-assist에 저장소 경로 | 200 |
+| ai-assist에 예전 공개 URL | 200 |
+| B가 A의 경로로 ai-assist | 403 |
+| analyze-snapshot에 저장소 경로 | 200 |
+| analyze-snapshot에 외부 주소 | 403 |
+| 서명 URL 요청: 본인 | 200 |
+| 서명 URL 요청: 다른 사용자 | 400(not_found) |
+| 서명 URL로 받기 | 200 |
+| 정리 후 남은 객체·임시 사용자 | 0 |
+
+- **로컬 웹 확인**(데모 계정)
+  - 예전 공개 URL로 저장된 사진 1건이 목록과 상세에서 서명 URL로 보였다(480px 로드).
+  - 확인서에 "확인 코드가 다시 계산한 값과 같아요"가 나왔다.
+  - 확인서에 갔다가 돌아오면 서명 URL을 새로 받았다(토큰이 달라짐).
+  - 영수증을 올리면 `attachments.url`이 경로(`{uid}/….jpg`)로 저장됐다. 확인 후 행과 객체를 지웠다.
+- **남은 공개 URL 흔적**
+  - `getPublicUrl`: 0곳
+  - `storage/v1/object/public`: `_shared/urls_test.ts`(예전 URL 해석 테스트)와 `_shared/storage-ref.ts` 주석뿐이다. seed와 앱 코드에는 없다.
+- **QR·PDF 안의 사진 주소**
+  - QR 내용은 ID·유형·시각·해시·위치뿐이다.
+  - 확인서 PDF의 `<img>`만 1시간 서명 URL을 쓴다. 인쇄물에는 주소가 글자로 찍히지 않는다.
+  - 방역일지·기록 목록·감사 문서 PDF에는 사진이 없다.
