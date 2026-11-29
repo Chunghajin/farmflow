@@ -17,7 +17,11 @@ export interface CheckTaskDef {
   title: string;
   desc: string;
   mandatory: boolean;
+  // 보상금 감액 (가축전염병 예방법 시행령 [별표 2] 2026.4.21 개정 기준, 2026-11-29 정리)
+  // 그 항목을 하지 않은 것이 별표 2의 감액 사유에 직접 해당할 때만 둔다. 범위면 '-10~60%'(정렬은 가장 낮은 값)
   penalty?: string;
+  penaltyBasis?: string;   // 별표 2 근거 (예: '제2호파목 소독 미실시')
+  penaltyNote?: string;    // 감액 %를 뺀 항목의 화면 안내 (예전에 %가 붙어 있던 항목)
   link?: string;
   species?: Species[];   // 해당 축종 전용 항목. 없으면 모든 축종 공통
 }
@@ -44,21 +48,33 @@ export const CATEGORY_LABELS: Record<CheckCategory, string> = {
   education:    '교육',
 };
 
+// 감액 비율(정렬·합계용): penalty의 가장 낮은 값. 없으면 0 ('-10~60%' → 10)
+// consultant-rag의 미완료 정렬, 체크리스트 화면 합계, scripts/check-regression.mjs가 같은 값을 쓴다
+export function penaltyMinPct(t: Pick<CheckTaskDef, 'penalty'>): number {
+  const m = t.penalty?.match(/(\d+)/);
+  return m ? Number(m[1]) : 0;
+}
+
+// 우선순위: 감액 % 큰 것 → 감액 없는 필수 → 그 밖 (같으면 원래 순서). Array.sort는 안정 정렬
+export function byPenaltyPriority(a: CheckTaskDef, b: CheckTaskDef): number {
+  return (penaltyMinPct(b) - penaltyMinPct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory));
+}
+
 export const CHECK_TASKS: CheckTaskDef[] = [
   // ── 일간 ──────────────────────────────────────────────────────────────────
-  { id: 'h1', freq: 'daily', category: 'health',       title: '가축 건강 일일 점검',        desc: '폐사·이상 행동·발열·기침·설사 여부 확인',           mandatory: true,  penalty: '-10%', link: '/health-check' },
-  { id: 'h2', freq: 'daily', category: 'health',       title: '폐사 개체 기록 및 신고',      desc: '폐사 발생 시 개체 수·처리 방법·시각 기록',          mandatory: true,                  link: '/health-check' },
-  { id: 'd1', freq: 'daily', category: 'disinfection', title: '소독조 소독액 농도 확인',      desc: '적정 희석 배수 (제조사 권고 기준)',                 mandatory: true,  penalty: '-20%', link: '/camera' },
+  { id: 'h1', freq: 'daily', category: 'health',       title: '가축 건강 일일 점검',        desc: '폐사·이상 행동·발열·기침·설사 여부 확인',           mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/health-check' },
+  { id: 'h2', freq: 'daily', category: 'health',       title: '폐사 개체 기록 및 신고',      desc: '폐사 발생 시 개체 수·처리 방법·시각 기록',          mandatory: true,  penalty: '-10~60%', penaltyBasis: '제2호자목 신고 지연(다음날 10%~4일 이후 40%)·미신고 60%', link: '/health-check' },
+  { id: 'd1', freq: 'daily', category: 'disinfection', title: '소독조 소독액 농도 확인',      desc: '적정 희석 배수 (제조사 권고 기준)',                 mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'd2', freq: 'daily', category: 'disinfection', title: '출입구 소독시설 가동 기록',    desc: '가동 시작·종료 시각 및 소독액 교체 기록',           mandatory: true,                  link: '/camera' },
-  { id: 'd3', freq: 'daily', category: 'disinfection', title: '전실(前室) 소독 현황 점검',    desc: '전실 내 보호복·장화 비치 및 상태 확인',             mandatory: true,  penalty: '-20%', link: '/camera' },
-  { id: 'd4', freq: 'daily', category: 'disinfection', title: '축사 내부 분무 소독',          desc: '매일 1회 이상 내부 소독 실시',                     mandatory: false,                 link: '/camera' },
-  { id: 'v1', freq: 'daily', category: 'vehicle',      title: '사료 차량 출입 기록',          desc: '차량번호, 기사명, 방문 목적, 출입 시각',           mandatory: true,  penalty: '-10%', link: '/camera' },
-  { id: 'v2', freq: 'daily', category: 'vehicle',      title: '차량 하부 소독 실시',          desc: '소독조 통과 또는 직접 분무 후 진입',               mandatory: true,                  link: '/camera' },
+  { id: 'd3', freq: 'daily', category: 'disinfection', title: '전실(前室) 소독 현황 점검',    desc: '전실 내 보호복·장화 비치 및 상태 확인',             mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
+  { id: 'd4', freq: 'daily', category: 'disinfection', title: '축사 내부 분무 소독',          desc: '매일 1회 이상 내부 소독 실시',                     mandatory: false, penalty: '-5%', penaltyBasis: '제2호파목 소독 미실시', link: '/camera' },
+  { id: 'v1', freq: 'daily', category: 'vehicle',      title: '사료 차량 출입 기록',          desc: '차량번호, 기사명, 방문 목적, 출입 시각',           mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
+  { id: 'v2', freq: 'daily', category: 'vehicle',      title: '차량 하부 소독 실시',          desc: '소독조 통과 또는 직접 분무 후 진입',               mandatory: true,  penalty: '-5%', penaltyBasis: '제2호파목 소독 미실시', link: '/camera' },
   { id: 'v3', freq: 'daily', category: 'vehicle',      title: '수의사·외부 방문자 기록',      desc: '방문자 성명, 연락처, 방문 목적, 방역복 착용 여부', mandatory: false,                 link: '/camera' },
   { id: 'f1', freq: 'daily', category: 'facility',     title: 'CCTV 정상 작동 확인',          desc: '출입구·소독시설 촬영 구역 영상 점검',               mandatory: true,                  link: '/(tabs)/cctv' },
   { id: 'f5', freq: 'daily', category: 'facility',     title: '분뇨 적치 상태 확인',          desc: '분뇨 넘침, 유출 등 위생 상태 점검',               mandatory: false,                 link: '/camera' },
   { id: 'f6', freq: 'daily', category: 'facility',     title: '사료 유출·야생동물 흔적 확인',  desc: '사료 보관 상태 및 설치류·야생동물 침입 흔적',       mandatory: false,                 link: '/camera' },
-  { id: 'r1', freq: 'daily', category: 'record',       title: '일일 예찰 기록 작성',          desc: '가축 행동 이상, 사료 섭취량, 폐사 여부 등',         mandatory: true,  penalty: '-10%', link: '/health-check' },
+  { id: 'r1', freq: 'daily', category: 'record',       title: '일일 예찰 기록 작성',          desc: '가축 행동 이상, 사료 섭취량, 폐사 여부 등',         mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/health-check' },
   { id: 'r2', freq: 'daily', category: 'record',       title: '소독 일지 작성',               desc: '소독 약품명, 희석 농도, 실시 시각 기록',           mandatory: true,                  link: '/camera' },
   { id: 'w1', freq: 'daily', category: 'worker',       title: '외국인 근로자 입장 확인',       desc: '신규 입장 여부 및 교육 이수 상태 확인',             mandatory: false,                 link: '/workers' },
   { id: 'w2', freq: 'daily', category: 'worker',       title: '방역수칙 준수 여부 확인',       desc: '방역복 착용, 소독 절차 이행 여부',                 mandatory: false,                 link: '/workers' },
@@ -66,13 +82,13 @@ export const CHECK_TASKS: CheckTaskDef[] = [
   // ── 주간 ──────────────────────────────────────────────────────────────────
   { id: 'f2', freq: 'weekly', category: 'facility', title: '울타리·방조망 파손 여부 확인',   desc: '외부 야생동물 침입 차단 시설 점검',       mandatory: false,                 link: '/camera' },
   { id: 'f3', freq: 'weekly', category: 'facility', title: '오폐수 처리시설 점검',           desc: '누수, 악취, 처리 용량 이상 여부 확인',   mandatory: false,                 link: '/camera' },
-  { id: 'f4', freq: 'weekly', category: 'facility', title: '신발소독조·대인소독시설 점검',   desc: '소독액 교체 및 시설 정상 작동 여부',     mandatory: true,  penalty: '-10%', link: '/camera' },
+  { id: 'f4', freq: 'weekly', category: 'facility', title: '신발소독조·대인소독시설 점검',   desc: '소독액 교체 및 시설 정상 작동 여부',     mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'f7', freq: 'weekly', category: 'facility', title: '차량소독시설 상태 점검',         desc: '소독 분무 노즐·압력·소독액 교체 확인',   mandatory: true,                  link: '/camera' },
-  { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penalty: '-20%', link: '/camera', species: ['소'] },
-  { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false,                 link: '/camera', species: ['소'] },
+  { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera', species: ['소'] },
+  { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false, penalty: '-5%', penaltyBasis: '제2호파목 곤충 미제거', link: '/camera', species: ['소'] },
   // p3: 모든 축종 공통이라 'LSD 방제'(소 전용) 대신 시설 점검
-  { id: 'p3', freq: 'weekly', category: 'facility', title: '쥐약·포획 장치 점검',            desc: '설치류 먹이통 상태 및 포획 여부 확인',   mandatory: false,                 link: '/camera' },
-  { id: 'w3', freq: 'weekly', category: 'worker',   title: '외국인 근로자 방역교육 실시',      desc: '주간 방역수칙 재교육 및 이해도 점검',     mandatory: false,                 link: '/education' },
+  { id: 'p3', freq: 'weekly', category: 'facility', title: '쥐약·포획 장치 점검',            desc: '설치류 먹이통 상태 및 포획 여부 확인',   mandatory: false, penalty: '-5%', penaltyBasis: '제2호파목 쥐 미제거', link: '/camera' },
+  { id: 'w3', freq: 'weekly', category: 'worker',   title: '외국인 근로자 방역교육 실시',      desc: '주간 방역수칙 재교육 및 이해도 점검',     mandatory: false, penalty: '-10%', penaltyBasis: '제2호바목1) 외국인 근로자 예방 교육 미이행', link: '/education' },
 
   // ── 월간 ──────────────────────────────────────────────────────────────────
   { id: 'e1', freq: 'monthly', category: 'education', title: '방역교육 실시',          desc: '월 1회 이상 방역 관련 교육 기록 필수',       mandatory: false, link: '/education' },

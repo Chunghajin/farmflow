@@ -46,6 +46,7 @@ function RuleRow({ r, isLast }: { r: RuleResult; isLast: boolean }) {
       <View style={{ flex: 1 }}>
         <Text style={ruleRow.title}>{r.rule.title}</Text>
         <Text style={ruleRow.detail}>{r.rule.detail}</Text>
+        <Text style={ruleRow.detail}>{r.rule.basis}</Text>
       </View>
       <Text style={[ruleRow.tag, r.hasRecord ? ruleRow.tagOk : ruleRow.tagBad]}>
         {r.hasRecord ? '이행' : `-${r.rule.deductPct}%`}
@@ -147,7 +148,10 @@ export default function CompensationScreen() {
                   </View>
                 )}
                 <Text style={styles.amountBasis}>
-                  {result.farmTypes[0]} {result.livestockCount.toLocaleString()}두 기준 · 시장가 80% 적용
+                  {result.farmTypes[0]} {result.livestockCount.toLocaleString()}두 기준 · 평가액 전액에서 감액(최저 20% 보장)
+                </Text>
+                <Text style={styles.amountBasis}>
+                  참고용 추정이며 실제 금액은 평가 결과에 따라 다릅니다. 평가액은 표준 시장가로 추정했고, 양성농장 감액·경감 항목은 넣지 않았습니다. (시행령 별표 2, 2026.4.21 개정 기준)
                 </Text>
               </View>
             ) : (

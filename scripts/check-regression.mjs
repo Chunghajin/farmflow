@@ -13,7 +13,7 @@
 // - q02: 데모 농장(소·돼지) 답에 꿀벌 질병이 없는가 (v7)
 // - q03: 날짜를 답한 뒤 확인 불가·문의·미완료 안내를 붙이지 않는가 (v7)
 import { readFileSync } from 'fs';
-import { CHECK_TASKS } from '../supabase/functions/_shared/checklist.ts';
+import { CHECK_TASKS, byPenaltyPriority } from '../supabase/functions/_shared/checklist.ts';
 
 const args = process.argv.slice(2);
 const csvPath = args.find((a) => !a.startsWith('--'));
@@ -113,8 +113,7 @@ const cycle = q07.match(/2\s*[~～∼-]\s*3\s*일|주(당)?\s*2\s*[~～∼-]\s*3
 add('q07', '소독액 교체 주기(2~3일)를 답함', !!cycle, cycle ? `"${cycle}"` : `답: ${q07.replace(/\s+/g, ' ').slice(0, 60)}…`);
 
 // 전체: "그 밖에 미완료:" 최대 3개, 감액 순(감액 % 큰 것 → 필수 → 그 밖)
-const pct = (t) => Number(t.penalty?.match(/(\d+)%/)?.[1] ?? 0);
-const prio = [...CHECK_TASKS].sort((a, b) => (pct(b) - pct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory))).map((t) => norm(t.title));
+const prio = [...CHECK_TASKS].sort(byPenaltyPriority).map((t) => norm(t.title));   // consultant 정렬과 같은 기준(별표 2)
 const rankOf = (x) => { const n = norm(x); const i = prio.findIndex((t) => t === n || t.includes(n) || n.includes(t)); return i < 0 ? 1e9 : i; };
 const tooLong = [];
 for (const r of rows) {
