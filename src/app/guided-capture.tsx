@@ -265,6 +265,7 @@ export default function GuidedCaptureScreen() {
   const [shooting, setShooting] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lon: number } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [linkWarning, setLinkWarning] = useState<string | null>(null);
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(barnId ?? null);
   const [barns, setBarns] = useState<Barn[]>([]);
   const [barnPickerVisible, setBarnPickerVisible] = useState(false);
@@ -359,6 +360,8 @@ export default function GuidedCaptureScreen() {
     if (!userId) return;
     setPhase('saving');
     setSaveError(null);
+    setLinkWarning(null);
+    let linkFailed = 0;
     try {
       const loc = await getLocation();
       for (const cs of completed) {
@@ -374,9 +377,14 @@ export default function GuidedCaptureScreen() {
         });
         const stepDef = situation.steps.find(st => st.id === cs.stepId);
         if (stepDef?.checklistItemId) {
-          saveRecordFormData(record.id, { checklist_item: stepDef.checklistItemId }).catch(() => {});
+          // 연결 실패는 기록 자체는 저장된 상태라 다시 저장하게 하지 않고(중복 방지) 완료 화면에 알린다
+          await saveRecordFormData(record.id, { checklist_item: stepDef.checklistItemId })
+            .catch(() => { linkFailed++; });
         }
         stampTxHash(record).catch(() => {});
+      }
+      if (linkFailed > 0) {
+        setLinkWarning(`${linkFailed}건은 체크리스트 항목 연결에 실패했어요. 체크리스트에서 직접 확인해 주세요.`);
       }
       setPhase('done');
     } catch (e: any) {
@@ -665,6 +673,9 @@ export default function GuidedCaptureScreen() {
           </View>
           <Text style={s.doneTitle}>방역 기록 저장 완료!</Text>
           <Text style={s.doneSub}>{completed.length}건의 방역 기록이 저장되었습니다</Text>
+          {linkWarning && (
+            <Text style={[s.doneSub, { color: Semantic.statusDanger }]}>{linkWarning}</Text>
+          )}
           <TouchableOpacity
             style={s.doneBtn}
             onPress={() => router.replace('/(tabs)/records' as any)}
