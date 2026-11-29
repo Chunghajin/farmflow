@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, StatusBar, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -21,6 +21,12 @@ export default function CameraScreen() {
   const [shooting, setShooting] = useState(false);
   // 찍은 사진은 방역일지 자동 채우기에서 AI로 전송된다 → 처음 한 번 안내 확인
   const consent = useAiMediaConsent();
+  // 허용하기를 눌렀는데도 권한이 없으면(거부됨·카메라 없음) 설정 방법을 보여 준다(QA D, 2026-11-30)
+  const [permBlocked, setPermBlocked] = useState(false);
+  const handleAllow = async () => {
+    const r = await requestPermission();
+    if (!r.granted) setPermBlocked(true);
+  };
 
   // iOS PWA는 매 실행마다 카메라 권한 초기화 → 마운트 시 자동 요청
   useEffect(() => {
@@ -64,9 +70,16 @@ export default function CameraScreen() {
 
   if (!permission) return <View style={styles.root} />;
 
+  // 권한이 없어도 갤러리에서 고르기는 쓸 수 있게 한다. 예전에는 이 화면에 "허용하기"만 있어서
+  // 카메라를 쓸 수 없는 환경(거부, PC 등)에서는 사진을 올릴 방법이 없었다
   if (!permission.granted) {
     return (
       <View style={styles.root}>
+        <AiMediaConsentModal
+          visible={consent.ready && !consent.consented}
+          onConfirm={consent.confirm}
+          onCancel={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
+        />
         <SafeAreaView edges={['top']} style={styles.topBar}>
           <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={28} color="#fff" />
@@ -78,9 +91,24 @@ export default function CameraScreen() {
           <Ionicons name="camera-outline" size={64} color="#fff" />
           <Text style={styles.permText}>카메라 권한이 필요합니다</Text>
           <Text style={styles.permSub}>아이폰 홈 화면 앱은 열 때마다{'\n'}카메라 허용이 필요해요 (iOS 정책)</Text>
-          <TouchableOpacity style={styles.permBtn} onPress={requestPermission}>
+          <DemoAccountNotice dark style={{ alignSelf: 'stretch' }} />
+          <TouchableOpacity style={styles.permBtn} onPress={handleAllow} accessibilityRole="button">
             <Text style={styles.permBtnText}>허용하기</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.permGalleryBtn} onPress={pickFromGallery} accessibilityRole="button">
+            <Ionicons name="images" size={20} color="#fff" />
+            <Text style={styles.permGalleryText}>갤러리에서 사진 고르기</Text>
+          </TouchableOpacity>
+          {permBlocked && (
+            <View style={styles.permGuide} accessibilityRole="alert">
+              <Text style={styles.permGuideTitle}>카메라를 쓸 수 없어요</Text>
+              <Text style={styles.permGuideText}>
+                {Platform.OS === 'web'
+                  ? '· 아이폰: 설정 → Safari(홈 화면 앱이면 설정 → 팜플) → 카메라 → 허용\n· 안드로이드: 주소창 왼쪽 자물쇠(또는 ⋮ → 설정 → 사이트 설정) → 카메라 → 허용\n· 카메라가 없는 PC라면 위의 "갤러리에서 사진 고르기"를 써 주세요'
+                  : '휴대폰 설정 → 애플리케이션 → 팜플(또는 Expo Go) → 권한 → 카메라를 허용해 주세요. 그동안은 "갤러리에서 사진 고르기"를 쓸 수 있어요.'}
+              </Text>
+            </View>
+          )}
         </View>
       </View>
     );
@@ -154,6 +182,14 @@ const styles = StyleSheet.create({
   permSub: { fontSize: 13, color: 'rgba(255,255,255,0.6)', textAlign: 'center', lineHeight: 20 },
   permBtn: { backgroundColor: BLUE, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 14 },
   permBtnText: { fontSize: 18, fontWeight: '700', color: '#fff' },
+  permGalleryBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 12, paddingHorizontal: 22, paddingVertical: 12,
+  },
+  permGalleryText: { fontSize: 16, fontWeight: '700', color: '#fff' },
+  permGuide: { alignSelf: 'stretch', backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 12, padding: 14, gap: 6 },
+  permGuideTitle: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  permGuideText: { fontSize: 14, color: 'rgba(255,255,255,0.85)', lineHeight: 21 },
   guideBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 20,

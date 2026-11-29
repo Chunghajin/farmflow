@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, Image, StatusBar, Animated, Modal,
+  ActivityIndicator, Image, StatusBar, Animated, Modal, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -274,6 +274,7 @@ export default function GuidedCaptureScreen() {
   const [shooting, setShooting] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lon: number } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [permBlocked, setPermBlocked] = useState(false);   // 허용을 눌러도 권한이 없을 때 설정 안내
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(barnId ?? null);
   const [barns, setBarns] = useState<Barn[]>([]);
   const [barnPickerVisible, setBarnPickerVisible] = useState(false);
@@ -418,9 +419,21 @@ export default function GuidedCaptureScreen() {
         <View style={s.permBox}>
           <Ionicons name="camera-outline" size={64} color="#fff" />
           <Text style={s.permText}>카메라 권한이 필요합니다</Text>
-          <TouchableOpacity style={s.permBtn} onPress={requestPermission}>
+          <TouchableOpacity style={s.permBtn} onPress={async () => { const r = await requestPermission(); if (!r.granted) setPermBlocked(true); }}>
             <Text style={s.permBtnText}>권한 허용하기</Text>
           </TouchableOpacity>
+          {/* 가이드 촬영은 단계마다 카메라로 찍는다. 카메라를 쓸 수 없으면 일반 촬영 화면의 "갤러리에서 사진 고르기"로(QA D) */}
+          <TouchableOpacity style={s.permAltBtn} onPress={() => router.replace('/camera' as any)}>
+            <Ionicons name="images" size={18} color="#fff" />
+            <Text style={s.permAltText}>갤러리 사진 올리기 화면으로</Text>
+          </TouchableOpacity>
+          {permBlocked && (
+            <Text style={s.permGuideText}>
+              {Platform.OS === 'web'
+                ? '카메라를 쓸 수 없어요.\n· 아이폰: 설정 → Safari(홈 화면 앱이면 설정 → 팜플) → 카메라 → 허용\n· 안드로이드: 주소창 왼쪽 자물쇠 → 카메라 → 허용'
+                : '카메라를 쓸 수 없어요. 휴대폰 설정 → 애플리케이션 → 권한 → 카메라를 허용해 주세요.'}
+            </Text>
+          )}
         </View>
       </View>
     );
@@ -870,6 +883,12 @@ const s = StyleSheet.create({
   permText: { fontSize: 18, color: '#fff', textAlign: 'center' },
   permBtn: { backgroundColor: BLUE, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 14 },
   permBtnText: { fontSize: 18, fontWeight: '700', color: '#fff' },
+  permAltBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 12, paddingHorizontal: 20, paddingVertical: 12,
+  },
+  permAltText: { fontSize: 16, fontWeight: '700', color: '#fff' },
+  permGuideText: { fontSize: 14, color: 'rgba(255,255,255,0.85)', lineHeight: 21, paddingHorizontal: 24, textAlign: 'center' },
 
   demoNotice: { position: 'absolute', top: 96, left: 16, right: 16 },
   stepDots: {
