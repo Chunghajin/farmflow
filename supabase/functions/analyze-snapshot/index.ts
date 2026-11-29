@@ -2,9 +2,10 @@ import { adminClient, getUserId, timingSafeEqual } from '../_shared/auth.ts';
 import { isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
 import { llmGenerate } from '../_shared/llm.ts';
 import { storageImageUrl } from '../_shared/urls.ts';
+import { bytesToBase64, fetchImage } from '../_shared/image-fetch.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;   // ai-assist와 같은 상한
 
 // ── 호출자 확인 ──────────────────────────────────────────────
 // 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
@@ -25,15 +26,9 @@ const DIGIT_TO_TYPE: Record<string, string> = {
 async function urlToBase64(imageUrl: string, ownerId: string): Promise<{ data: string; mimeType: string }> {
   const target = storageImageUrl(imageUrl, SUPABASE_URL, ownerId);
   if (!target) throw new Error('허용되지 않은 스냅샷 주소');
-  const res = await fetch(target, { redirect: 'error' });
-  if (!res.ok) throw new Error(`이미지 fetch 실패: ${res.status}`);
-  const buffer = await res.arrayBuffer();
-  if (buffer.byteLength > MAX_IMAGE_BYTES) throw new Error('이미지 용량 초과');
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  const data = btoa(binary);
-  const mimeType = res.headers.get('content-type') ?? 'image/jpeg';
+  // 10초 제한, 읽는 도중 8MB 넘으면 끊기, 형식은 파일 앞부분으로 (_shared/image-fetch.ts)
+  const { bytes, mimeType } = await fetchImage(target, { maxBytes: MAX_IMAGE_BYTES });
+  const data = bytesToBase64(bytes);
   return { data, mimeType };
 }
 
