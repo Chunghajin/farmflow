@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { kstDateString } from '../lib/kst';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ActivityIndicator, Modal, TextInput, FlatList, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -80,7 +81,7 @@ export default function CapturedScreen() {
   const [count, setCount] = useState(3);
   const [error, setError] = useState<string | null>(null);
   // 소독필증 (차량 타입 전용)
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = kstDateString();   // 한국 시간 기준 오늘
   const [recordedAt, setRecordedAt] = useState(todayStr);
   const [certStatus, setCertStatus] = useState<'confirmed' | 'no_photo' | 'unconfirmed' | null>(null);
   const [vehicleNum, setVehicleNum] = useState('');
