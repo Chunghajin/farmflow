@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Animated } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Animated, Modal } from 'react-native';
 import { useScaledStyles } from '../lib/font-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -13,7 +13,7 @@ import { useNotifStore } from '../lib/notification-store';
 // 항목 정의·완료 판정·축종 필터는 consultant-rag와 공유 (단일 소스)
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, isTaskVisible, penaltyMinPct, resolveFarmKinds,
-  MANUAL_CHECK_IDS, savedManualCheckedIds,
+  MANUAL_CHECK_IDS, RESULT_REQUIRED_IDS, savedManualResults, type ManualResult,
   type CheckTaskDef, type CheckCategory, type Freq,
 } from '../../supabase/functions/_shared/checklist';
 
@@ -89,6 +89,10 @@ export default function ChecklistScreen() {
   const [hasWorkers, setHasWorkers] = useState<boolean | null>(null);
   const [vehicleNone, setVehicleNone] = useState(false);
   const [autoCheckedIds, setAutoCheckedIds] = useState<string[]>([]);
+  // 직접 체크하는 항목의 정상/이상 결과. 결과를 골라야 완료다(2026-11-30: 결과 없이 체크·저장되던 문제)
+  const [results, setResults] = useState<Record<string, ManualResult>>({});
+  const [pickingId, setPickingId] = useState<string | null>(null);     // 결과를 고르는 중인 항목
+  const [confirmIncomplete, setConfirmIncomplete] = useState<number | null>(null);   // "미완료 N개" 확인 창
   const [hasCctv, setHasCctv] = useState<boolean | null>(null);
   // 사용자 농장의 축종 집합. null이면 아직 모르거나 정보가 없음 → 전체 항목 표시
   const [farmKinds, setFarmKinds] = useState<Set<string> | null>(null);
@@ -113,9 +117,10 @@ export default function ChecklistScreen() {
         // 기기 시간대 기준 오늘/이번 주(월요일~)/이번 달
         const ids = computeAutoCheckedIds(records, now, -now.getTimezoneOffset());
         setAutoCheckedIds([...ids]);
-        // 직접 체크하고 저장한 항목을 되살린다(예전에는 새로고침하면 풀렸다). 직접 체크라서 다시 풀 수 있다
-        const manual = savedManualCheckedIds(records, now, -now.getTimezoneOffset());
-        setTasks(prev => prev.map(t => MANUAL_CHECK_IDS.includes(t.id) ? { ...t, done: manual.has(t.id) } : t));
+        // 직접 체크하고 저장한 항목을 결과(정상/이상)와 함께 되살린다. 결과 없이 저장된 예전 기록은 미완료로 본다
+        const saved = savedManualResults(records, now, -now.getTimezoneOffset());
+        setResults(Object.fromEntries(saved));
+        setTasks(prev => prev.map(t => MANUAL_CHECK_IDS.includes(t.id) ? { ...t, done: saved.has(t.id) } : t));
       }).catch(() => {});
     }
   }, [userId]));
@@ -144,10 +149,25 @@ export default function ChecklistScreen() {
   const toggle = (id: string) => {
     if (!MANUAL_CHECK_IDS.includes(id)) return; // f1(CCTV 정상 작동 확인)만 수동 체크 허용
     if (autoCheckedIds.includes(id)) return;
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: !t.done } : t));
+    const task = tasks.find(t => t.id === id);
+    if (task?.done) {
+      // 다시 누르면 체크와 결과를 함께 푼다
+      setTasks(prev => prev.map(t => t.id === id ? { ...t, done: false } : t));
+      setResults(prev => { const next = { ...prev }; delete next[id]; return next; });
+      return;
+    }
+    if (RESULT_REQUIRED_IDS.includes(id)) { setPickingId(id); return; }   // 정상/이상을 골라야 완료
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: true } : t));
+  };
+  const pickResult = (id: string, r: ManualResult) => {
+    setResults(prev => ({ ...prev, [id]: r }));
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: true } : t));
+    setPickingId(null);
+    setSavedFreq(null);
   };
 
-  const isDone = (task: CheckTask) => task.done || autoCheckedIds.includes(task.id);
+  const isDone = (task: CheckTask) => autoCheckedIds.includes(task.id)
+    || (task.done && (!RESULT_REQUIRED_IDS.includes(task.id) || !!results[task.id]));
 
   const isVisible = (t: CheckTask) => isTaskVisible(t, { hasWorkers, vehicleNone, farmKinds });
 
@@ -218,13 +238,25 @@ export default function ChecklistScreen() {
     monthly: '월간 체크리스트',
   };
 
-  const handleSave = async () => {
+  // 저장: 중간 저장은 허용하되, 미완료가 있으면 한 번 묻는다(웹에서는 Alert가 안 떠 화면 안 창으로)
+  const handleSave = () => {
+    if (!userId || saving) return;
+    const remaining = total - done;
+    if (remaining > 0) { setConfirmIncomplete(remaining); return; }
+    doSave();
+  };
+
+  const doSave = async () => {
+    setConfirmIncomplete(null);
     if (!userId || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
       const now = new Date();
+      // 결과가 필요한 항목은 결과를 고른 경우에만 완료로 저장한다(isDone이 이미 결과를 요구)
       const completedIds = tabTasks.filter(t => isDone(t)).map(t => t.id);
+      const savedResults = Object.fromEntries(
+        Object.entries(results).filter(([id]) => completedIds.includes(id) && !autoCheckedIds.includes(id)));
       // 기록과 세부 정보를 한 번에 저장(#10). 실패하면 "저장되었습니다" 대신 아래 오류 안내
       const record = await createRecord(userId, {
         barn_id: null,
@@ -242,6 +274,7 @@ export default function ChecklistScreen() {
           mandatoryTotal: mandTotal,
           mandatoryDone: mandDone,
           completedIds,
+          results: savedResults,   // 직접 체크 항목의 정상/이상
         }),
       });
       stampTxHash(record).catch(() => {});
@@ -347,8 +380,11 @@ export default function ChecklistScreen() {
                   <View key={task.id} style={[s.taskRow, Shadow.sm, done && s.taskRowDone]}>
                     <TouchableOpacity
                       onPress={() => toggle(task.id)}
-                      activeOpacity={(task.id === 'f1' && !auto) ? 0.75 : 1}
-                      disabled={task.id !== 'f1' || auto}
+                      activeOpacity={(MANUAL_CHECK_IDS.includes(task.id) && !auto) ? 0.75 : 1}
+                      disabled={!MANUAL_CHECK_IDS.includes(task.id) || auto}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: done }}
+                      accessibilityLabel={`${task.title} 체크`}
                     >
                       <View style={[s.check, done && (auto ? s.checkAuto : s.checkDone)]}>
                         {done && <Ionicons name="checkmark" size={18} color="#fff" />}
@@ -374,6 +410,30 @@ export default function ChecklistScreen() {
                         )}
                       </View>
                       <Text style={s.taskDesc}>{task.desc}</Text>
+                      {/* 정상/이상 결과 */}
+                      {done && !auto && results[task.id] && (
+                        <View style={[s.resultBadge, results[task.id] === 'abnormal' && s.resultBadgeBad]}>
+                          <Text style={[s.resultBadgeText, results[task.id] === 'abnormal' && s.resultBadgeTextBad]}>
+                            {results[task.id] === 'normal' ? '정상' : '이상 — 설치 업체나 관리자에게 점검을 요청하세요'}
+                          </Text>
+                        </View>
+                      )}
+                      {pickingId === task.id && !done && (
+                        <View style={s.resultPicker}>
+                          <Text style={s.resultPickerLabel}>확인 결과를 골라 주세요</Text>
+                          <View style={s.resultPickerRow}>
+                            <TouchableOpacity style={[s.resultBtn, s.resultBtnOk]} onPress={() => pickResult(task.id, 'normal')} accessibilityRole="button">
+                              <Text style={s.resultBtnOkText}>정상</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={[s.resultBtn, s.resultBtnBad]} onPress={() => pickResult(task.id, 'abnormal')} accessibilityRole="button">
+                              <Text style={s.resultBtnBadText}>이상</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={s.resultCancel} onPress={() => setPickingId(null)} accessibilityRole="button">
+                              <Text style={s.resultCancelText}>취소</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      )}
                       {noCctv && !done && (
                         <Text style={s.cctvOffHint}>CCTV가 연동되지 않았습니다. 화면 사진으로 증빙을 남겨주세요.</Text>
                       )}
@@ -479,6 +539,23 @@ export default function ChecklistScreen() {
 
         <Text style={s.disclaimer}>체크리스트는 가축전염병 예방법 기준을 참고한 보조 도구입니다</Text>
       </ScrollView>
+
+      {/* 미완료가 있을 때 저장 확인 (중간 저장은 허용) */}
+      <Modal visible={confirmIncomplete !== null} transparent animationType="fade" onRequestClose={() => setConfirmIncomplete(null)}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.confirmCard} accessibilityRole="alert">
+            <Text style={s.confirmText}>미완료 {confirmIncomplete}개가 남아 있어요. 그래도 저장할까요?</Text>
+            <View style={s.confirmRow}>
+              <TouchableOpacity style={[s.confirmBtn, s.confirmBtnGhost]} onPress={() => setConfirmIncomplete(null)} accessibilityRole="button">
+                <Text style={s.confirmBtnGhostText}>취소</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.confirmBtn, s.confirmBtnPrimary]} onPress={doSave} accessibilityRole="button">
+                <Text style={s.confirmBtnPrimaryText}>그래도 저장</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* 마일스톤 토스트 */}
       {activeMilestone !== null && (
@@ -611,6 +688,29 @@ const baseS = StyleSheet.create({
   mandatoryText: { fontSize: 12, fontWeight: '700', color: Semantic.statusCaution },
 
   // 저장
+  resultBadge: { alignSelf: 'flex-start', marginTop: 6, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
+  resultBadgeBad: { backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.md },
+  resultBadgeText: { fontSize: 13, fontWeight: '700', color: Semantic.colorBrand },
+  resultBadgeTextBad: { color: Semantic.statusDanger },
+  resultPicker: { marginTop: 8, gap: 6 },
+  resultPickerLabel: { fontSize: 13, fontWeight: '700', color: Semantic.fgDefault },
+  resultPickerRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  resultBtn: { paddingHorizontal: 18, paddingVertical: 8, borderRadius: Radius.md },
+  resultBtnOk: { backgroundColor: Semantic.colorBrand },
+  resultBtnOkText: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  resultBtnBad: { backgroundColor: Semantic.statusDanger },
+  resultBtnBadText: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  resultCancel: { paddingHorizontal: 8, paddingVertical: 8 },
+  resultCancelText: { color: Semantic.fgSubtle, fontWeight: '600', fontSize: 14 },
+  confirmBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center', padding: Spacing.s5 },
+  confirmCard: { width: '100%', maxWidth: 360, backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s5, gap: Spacing.s4 },
+  confirmText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault, lineHeight: 26 },
+  confirmRow: { flexDirection: 'row', gap: Spacing.s2 },
+  confirmBtn: { flex: 1, paddingVertical: 12, borderRadius: Radius.md, alignItems: 'center' },
+  confirmBtnGhost: { backgroundColor: Semantic.bgSubtle },
+  confirmBtnGhostText: { fontSize: 16, fontWeight: '700', color: Semantic.fgDefault },
+  confirmBtnPrimary: { backgroundColor: Semantic.colorBrand },
+  confirmBtnPrimaryText: { fontSize: 16, fontWeight: '800', color: '#fff' },
   saveBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,

@@ -1,6 +1,6 @@
 // _shared/checklist.ts 감액 % 테스트 (시행령 [별표 2] 2026.4.21 기준, 2026-11-29)
 //   deno test supabase/functions/_shared/checklist_test.ts
-import { byPenaltyPriority, CHECK_TASKS, KST_OFFSET_MIN, penaltyMinPct, savedManualCheckedIds } from './checklist.ts';
+import { byPenaltyPriority, CHECK_TASKS, KST_OFFSET_MIN, penaltyMinPct, savedManualCheckedIds, savedManualResults } from './checklist.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 
@@ -54,4 +54,25 @@ Deno.test('savedManualCheckedIds: 어제(KST) 저장, 다른 주기, 깨진 note
     { type: '소독', created_at: '2026-11-30T01:30:00Z', form_data: { notes: JSON.stringify({ freq: 'daily', completedIds: ['f1'] }) } },
   ], NOW, KST_OFFSET_MIN);
   if (ids.size !== 0) throw new Error(JSON.stringify([...ids]));
+});
+
+// 정상/이상 결과 (2026-11-30)
+const saveRes = (iso: string, completedIds: string[], results?: Record<string, string>) =>
+  ({ type: '체크리스트', created_at: iso, form_data: { notes: JSON.stringify({ freq: 'daily', completedIds, ...(results ? { results } : {}) }) } });
+
+Deno.test('savedManualResults: 결과가 있는 저장만 복원(정상·이상)', () => {
+  const a = savedManualResults([saveRes('2026-11-30T01:00:00Z', ['f1'], { f1: 'abnormal' })], NOW, KST_OFFSET_MIN);
+  if (a.get('f1') !== 'abnormal') throw new Error(JSON.stringify([...a]));
+  const b = savedManualResults([saveRes('2026-11-30T01:00:00Z', ['f1'], { f1: 'normal' })], NOW, KST_OFFSET_MIN);
+  if (b.get('f1') !== 'normal') throw new Error(JSON.stringify([...b]));
+});
+
+Deno.test('savedManualResults: 결과 없는 예전 저장·이상한 값·최신 저장에 없음은 미완료', () => {
+  if (savedManualResults([saveRes('2026-11-30T01:00:00Z', ['f1'])], NOW, KST_OFFSET_MIN).size !== 0) throw new Error('결과 없는 저장이 복원됨');
+  if (savedManualResults([saveRes('2026-11-30T01:00:00Z', ['f1'], { f1: 'yes' })], NOW, KST_OFFSET_MIN).size !== 0) throw new Error('이상한 값');
+  const later = savedManualResults([
+    saveRes('2026-11-30T01:00:00Z', ['f1'], { f1: 'normal' }),
+    saveRes('2026-11-30T02:00:00Z', ['h1'], {}),
+  ], NOW, KST_OFFSET_MIN);
+  if (later.size !== 0) throw new Error('최신 저장에서 푼 체크가 복원됨');
 });

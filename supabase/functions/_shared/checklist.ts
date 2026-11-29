@@ -217,6 +217,47 @@ export function savedManualCheckedIds(
   return out;
 }
 
+// 직접 체크하는 항목은 정상/이상 결과를 골라야 완료다(2026-11-30). 저장 기록 notes.results에 { 항목 id: 'normal' | 'abnormal' }.
+// 화면은 이 결과로 체크를 되살리고, 결과가 없는 예전 저장은 미완료로 본다. 앱은 결과를 고른 항목만 completedIds에 넣으므로
+// savedManualCheckedIds(consultant-rag가 쓰는 판정)와 어긋나지 않는다
+export type ManualResult = 'normal' | 'abnormal';
+export const RESULT_REQUIRED_IDS: readonly string[] = ['f1'];
+
+export function savedManualResults(
+  records: ChecklistRecord[],
+  now: Date,
+  utcOffsetMinutes: number,
+): Map<string, ManualResult> {
+  const p = periodStarts(now, utcOffsetMinutes);
+  const latest: Partial<Record<Freq, { t: number; results: Record<string, unknown>; ids: string[] }>> = {};
+  for (const r of records) {
+    if (r.type !== '체크리스트') continue;
+    const t = new Date(r.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const notes = (r.form_data as { notes?: unknown } | null | undefined)?.notes;
+    if (typeof notes !== 'string' || !notes) continue;
+    let parsed: { freq?: unknown; completedIds?: unknown; results?: unknown };
+    try { parsed = JSON.parse(notes); } catch { continue; }
+    const freq = parsed?.freq;
+    if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly') continue;
+    if (!inPeriod(freq, t, p)) continue;
+    const prev = latest[freq];
+    if (!prev || t > prev.t) {
+      const results = parsed.results && typeof parsed.results === 'object' ? parsed.results as Record<string, unknown> : {};
+      const ids = Array.isArray(parsed.completedIds) ? parsed.completedIds.filter((x): x is string => typeof x === 'string') : [];
+      latest[freq] = { t, results, ids };
+    }
+  }
+  const out = new Map<string, ManualResult>();
+  for (const id of RESULT_REQUIRED_IDS) {
+    const task = CHECK_TASKS.find(x => x.id === id);
+    const saved = task ? latest[task.freq] : undefined;
+    const v = saved?.results[id];
+    if (saved && saved.ids.includes(id) && (v === 'normal' || v === 'abnormal')) out.set(id, v);
+  }
+  return out;
+}
+
 // 오늘 '차량없음' 기록이 있으면 차량 항목을 숨긴다(클라이언트의 "오늘 차량 출입 없음" 토글이 만드는 기록)
 export function hasVehicleNoneToday(records: ChecklistRecord[], now: Date, utcOffsetMinutes: number): boolean {
   const p = periodStarts(now, utcOffsetMinutes);
