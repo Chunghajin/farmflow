@@ -36,9 +36,11 @@ export default function SettingsScreen() {
     }, [])
   );
 
-  const handleReplayOnboarding = async () => {
-    await AsyncStorage.removeItem('onboarding_done');
-    router.replace('/onboarding' as any);
+  // 소개 슬라이드는 feature-intro에 있다(onboarding은 로고와 "시작하기"만 있는 첫 화면).
+  // 예전에는 onboarding_done을 지우고 /onboarding으로 보내서 슬라이드 없이 "시작하기" → 로그인 → 홈으로 갔다.
+  // 저장값은 건드리지 않고 다시 보기 모드(replay=1)로 연다. 끝나면 이 화면으로 돌아온다
+  const handleReplayOnboarding = () => {
+    router.push('/feature-intro?replay=1' as any);
   };
 
   return (

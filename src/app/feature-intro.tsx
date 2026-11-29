@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Semantic, Typography, Spacing, Radius, Size } from '../lib/theme';
 
@@ -50,6 +50,10 @@ const SLIDES: Slide[] = [
 
 export default function FeatureIntroScreen() {
   const router = useRouter();
+  // replay=1: 설정 → "앱 소개 다시 보기". 저장값을 바꾸지 않고, 끝나면(시작하기·건너뛰기) 설정으로 돌아간다.
+  // 처음 가입한 사용자(파라미터 없음)는 예전처럼 feature_intro_done을 저장하고 농장 설정으로 간다
+  const { replay } = useLocalSearchParams<{ replay?: string }>();
+  const isReplay = replay === '1';
   const scrollRef = useRef<ScrollView>(null);
   const [current, setCurrent] = useState(0);
 
@@ -64,6 +68,11 @@ export default function FeatureIntroScreen() {
   };
 
   const finish = async () => {
+    if (isReplay) {
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)/settings' as any);   // 새로고침 등으로 기록이 없을 때
+      return;
+    }
     await AsyncStorage.setItem('feature_intro_done', '1');
     router.replace('/farm-setup');
   };

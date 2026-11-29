@@ -1,4 +1,4 @@
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, View, Text, StyleSheet, Dimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -46,6 +46,9 @@ function NavigationGuard() {
   const { isLoggedIn, isLoading, farmSetupDone } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  // 설정 → "앱 소개 다시 보기"는 /feature-intro?replay=1로 연다. 이때는 소개를 이미 본 사용자도 홈으로 돌려보내지 않는다
+  const { replay } = useGlobalSearchParams<{ replay?: string }>();
+  const replaying = replay === '1';
 
   useEffect(() => {
     if (isLoading || !segments.length) return;
@@ -66,11 +69,11 @@ function NavigationGuard() {
         router.replace('/feature-intro' as any);
       } else if (onboardingDone && isLoggedIn && featureIntroDone && !farmSetupDone && !inFarmSetup) {
         router.replace('/farm-setup');
-      } else if (onboardingDone && isLoggedIn && featureIntroDone && farmSetupDone && (inLogin || inFarmSetup || inFeatureIntro)) {
+      } else if (onboardingDone && isLoggedIn && featureIntroDone && farmSetupDone && (inLogin || inFarmSetup || (inFeatureIntro && !replaying))) {
         router.replace('/(tabs)');
       }
     });
-  }, [segments[0], isLoggedIn, isLoading, farmSetupDone]);
+  }, [segments[0], isLoggedIn, isLoading, farmSetupDone, replaying]);
 
   return null;
 }
