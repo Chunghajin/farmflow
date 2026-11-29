@@ -8,6 +8,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Semantic, Typography, Spacing, Radius, Shadow, Size } from '../lib/theme';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
 
 const KEY_NAME  = 'family_name';
 const KEY_PHONE = 'family_phone';
@@ -55,6 +56,7 @@ export default function FamilyConnectScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.content}>
+          <DemoAccountNotice />
           <View style={[styles.card, Shadow.sm]}>
             <Text style={styles.cardDesc}>
               방역 기록을 함께 확인할 가족 구성원을 등록해 두세요. 긴급 상황 시 바로 연락할 수 있어요.

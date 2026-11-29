@@ -9,5 +9,11 @@ export const DEMO_ACCOUNT = {
   password: 'farmflow2026',
 };
 
+// 데모 계정 로그인 이메일. 공개 계정이라 위치(GPS)를 저장하지 않고, 사진·연락처 화면에 안내를 띄운다(2026-11-30)
+export const DEMO_EMAIL = `${DEMO_ACCOUNT.id}@farmflow.local`;
+export const isDemoEmail = (email?: string | null): boolean =>
+  !!email && DEMO_ACCOUNT.id.trim() !== '' && email.trim().toLowerCase() === DEMO_EMAIL;
+export const DEMO_NO_LOCATION = '데모 계정은 위치를 저장하지 않아요';
+
 export const hasDemoAccount = (): boolean =>
   DEMO_ACCOUNT.id.trim() !== '' && DEMO_ACCOUNT.password !== '';

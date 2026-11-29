@@ -8,6 +8,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Semantic, Typography, Spacing, Radius, Shadow, Size } from '../lib/theme';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
 
 const KEY_NAME  = 'emergency_name';
 const KEY_PHONE = 'emergency_phone';
@@ -55,6 +56,7 @@ export default function EmergencyContactScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.content}>
+          <DemoAccountNotice />
           <View style={[styles.card, Shadow.sm]}>
             <Text style={styles.cardDesc}>
               긴급 상황 시 연락할 수의사, 담당 공무원, 가족의 연락처를 저장해 두세요.

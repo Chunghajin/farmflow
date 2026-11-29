@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
 
 const STORAGE_KEY = 'contacts_v1';
 
@@ -81,6 +82,7 @@ export default function ContactsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <DemoAccountNotice />
 
         {/* 추가 폼 */}
         {showForm && (

@@ -8,6 +8,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../lib/theme';
 import { setCaptureUri, setCaptureBase64, setCaptureChecklistItem } from '../lib/capture-store';
 import { AiMediaConsentModal, useAiMediaConsent } from '../components/common/AiMediaConsent';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
 
 export default function CameraScreen() {
   const router = useRouter();
@@ -110,6 +111,7 @@ export default function CameraScreen() {
       </SafeAreaView>
 
       <View style={styles.viewfinder}>
+        <DemoAccountNotice dark style={styles.demoNotice} />
         <View style={styles.target}>
           <View style={[styles.corner, { top: 0,    left: 0,  borderTopWidth: 4,    borderLeftWidth: 4  }]} />
           <View style={[styles.corner, { top: 0,    right: 0, borderTopWidth: 4,    borderRightWidth: 4 }]} />
@@ -157,6 +159,7 @@ const styles = StyleSheet.create({
   },
   guideBtnText: { fontSize: 13, fontWeight: '700', color: '#fff' },
   viewfinder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  demoNotice: { position: 'absolute', top: 8, left: 16, right: 16 },
   target: { width: 260, height: 260, alignItems: 'center', justifyContent: 'center' },
   corner: { position: 'absolute', width: 40, height: 40, borderColor: BLUE, borderWidth: 0 },
   circle: { width: 228, height: 228, borderRadius: 114, borderWidth: 3, borderColor: BLUE },

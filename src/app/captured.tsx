@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../lib/auth';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
 import { uploadImage, createRecord, stampTxHash, fetchBarns, type RecordFormData } from '../lib/db';
 import { useNotifStore } from '../lib/notification-store';
 import { getCaptureUri, getCaptureBase64, getCaptureBarnId, getCaptureChecklistItem, clearCaptureUri } from '../lib/capture-store';
@@ -63,7 +64,7 @@ const TYPE_TO_ITEMS: Partial<Record<TypeKey, string[]>> = {
 
 export default function CapturedScreen() {
   const router = useRouter();
-  const { userId } = useAuth();
+  const { userId, isDemo } = useAuth();
   const upsertNotif = useNotifStore(s => s.upsertNotif);
   const [uri] = useState<string | null>(() => getCaptureUri());
   const [base64] = useState<string | null>(() => getCaptureBase64());
@@ -117,6 +118,7 @@ export default function CapturedScreen() {
 
   const getLocation = (): Promise<{ lat: number; lon: number } | null> =>
     new Promise(resolve => {
+      if (isDemo) return resolve(null);   // 공개 데모 계정은 위치를 묻지도 저장하지도 않는다
       if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve(null);
       navigator.geolocation.getCurrentPosition(
         pos => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
@@ -216,6 +218,7 @@ export default function CapturedScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <DemoAccountNotice />
         {/* 체크리스트 컨텍스트 배너 */}
         {checklistItem && ITEM_LABELS[checklistItem] && (
           <View style={styles.checklistBanner}>
