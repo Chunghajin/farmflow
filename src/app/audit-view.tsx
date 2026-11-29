@@ -84,7 +84,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
           <td>${fd(d?.chemical ?? (r.type === '차량' ? d?.vehicleChemical : null))}</td>
           <td>${fd(d?.area)}</td>
           <td>${fd(d?.performer)}</td>
-          <td>${r.tx_hash ? `<span class="hash-chip">✓ 인증</span>` : '-'}</td>
+          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '-'}</td>
         </tr>`;
       }).join('');
 
@@ -101,7 +101,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
           <td>${fd(d?.barnHeadCount)}</td>
           <td>${fd(d?.injectionMethod)}</td>
           <td>${fd(d?.performer)}</td>
-          <td>${r.tx_hash ? `<span class="hash-chip">✓ 인증</span>` : '-'}</td>
+          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '-'}</td>
         </tr>`;
       }).join('');
 
@@ -116,7 +116,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
           <td>${fd(d?.inspectionResult)}</td>
           <td>${fd(d?.defects)}</td>
           <td>${fd(d?.performer)}</td>
-          <td>${r.tx_hash ? `<span class="hash-chip">✓ 인증</span>` : '-'}</td>
+          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '-'}</td>
         </tr>`;
       }).join('');
 
@@ -144,7 +144,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
       <tr>
         <th>날짜</th><th>시각</th><th>구분</th><th>소독 대상</th>
         <th>소독 방법</th><th>소독 약품</th><th>면적(㎡)</th>
-        <th>실시자</th><th>블록체인</th>
+        <th>실시자</th><th>확인 코드</th>
       </tr>
     </thead>
     <tbody>${form6rows}</tbody>
@@ -156,7 +156,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
     <thead>
       <tr>
         <th>접종일</th><th>접종 항목</th><th>백신 종류</th><th>로트번호</th>
-        <th>두수</th><th>접종 방법</th><th>실시자</th><th>블록체인</th>
+        <th>두수</th><th>접종 방법</th><th>실시자</th><th>확인 코드</th>
       </tr>
     </thead>
     <tbody>${form4rows}</tbody>
@@ -168,7 +168,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
     <thead>
       <tr>
         <th>점검일</th><th>점검 항목</th><th>점검 결과</th>
-        <th>불량 사항</th><th>점검자</th><th>블록체인</th>
+        <th>불량 사항</th><th>점검자</th><th>확인 코드</th>
       </tr>
     </thead>
     <tbody>${form7rows}</tbody>
@@ -177,7 +177,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
   <div class="footer">
     본 문서는 FarmFlow 앱(AI 가축방역 관리 플랫폼)에서 자동 생성한 감사용 방역 기록 확인서입니다.<br/>
     가축전염병예방법 시행규칙 제20조 제9항에 따라 전자적 방법으로 기록·보관되었으며, 최종 기재일로부터 1년간 보관 의무가 있습니다.<br/>
-    ✓ 표시 기록은 SHA-256 해시 타임스탬프로 위변조 방지가 검증되었습니다.
+    ✓ 표시는 기록 확인 코드(기록 ID·저장 시각·사진 주소의 SHA-256)가 저장된 기록입니다. 사진 파일과 기록 내용은 계산에 들어가지 않아 기록 전체가 바뀌지 않았다는 보증은 아니며, 외부 기관 인증이나 블록체인 기록이 아닙니다.
   </div>
 </div>
 </body></html>`;
@@ -297,20 +297,20 @@ export default function AuditViewScreen() {
           ))}
         </View>
 
-        {/* 블록체인 인증 현황 */}
+        {/* 기록 확인 코드 현황 */}
         <View style={[styles.card, Shadow.sm]}>
-          <Text style={styles.cardTitle}>블록체인 인증 현황</Text>
+          <Text style={styles.cardTitle}>기록 확인 코드 현황</Text>
           <View style={styles.hashRow}>
             <View style={styles.hashStat}>
               <Text style={styles.hashNum}>{records.filter(r => r.tx_hash).length}</Text>
-              <Text style={styles.hashLabel}>인증 완료</Text>
+              <Text style={styles.hashLabel}>코드 있음</Text>
             </View>
             <View style={styles.hashDivider} />
             <View style={styles.hashStat}>
               <Text style={[styles.hashNum, { color: Semantic.fgSubtle }]}>
                 {records.filter(r => !r.tx_hash).length}
               </Text>
-              <Text style={styles.hashLabel}>대기 중</Text>
+              <Text style={styles.hashLabel}>코드 없음</Text>
             </View>
             <View style={styles.hashDivider} />
             <View style={styles.hashStat}>

@@ -183,7 +183,7 @@ export default function RecordDetailScreen() {
           </View>
         </View>
 
-        {/* 블록체인 해시 배지 */}
+        {/* 기록 확인 코드 (SHA-256: 기록 ID·저장 시각·사진 주소. 블록체인·외부 인증 아님) */}
         <View style={[styles.hashCard, Shadow.sm]}>
           <Ionicons
             name={record.tx_hash ? 'shield-checkmark' : 'shield-outline'}
@@ -193,19 +193,19 @@ export default function RecordDetailScreen() {
           <View style={styles.hashText}>
             {record.tx_hash ? (
               <>
-                <Text style={styles.hashTitle}>블록체인 타임스탬프 앵커링 완료</Text>
+                <Text style={styles.hashTitle}>기록 확인 코드 저장됨</Text>
                 <Text style={styles.hashSub} numberOfLines={1}>
-                  {record.tx_hash.slice(0, 6)}...{record.tx_hash.slice(-4)} · SHA-256 해시 검증
+                  {record.tx_hash.slice(0, 6)}...{record.tx_hash.slice(-4)} · SHA-256(기록 ID·저장 시각·사진 주소)
                 </Text>
               </>
             ) : (
-              <Text style={[styles.hashTitle, { color: Semantic.fgSubtle }]}>블록체인 앵커링 대기 중</Text>
+              <Text style={[styles.hashTitle, { color: Semantic.fgSubtle }]}>기록 확인 코드 없음</Text>
             )}
           </View>
           {record.tx_hash && <Ionicons name="open-outline" size={18} color={Semantic.colorGov} />}
         </View>
 
-        {/* 진본성 증명서 버튼 */}
+        {/* 기록 확인서 버튼 */}
         <TouchableOpacity
           style={[styles.certBtn, Shadow.sm]}
           onPress={() => router.push(`/authenticity-report?id=${record.id}` as any)}
@@ -213,9 +213,9 @@ export default function RecordDetailScreen() {
         >
           <Ionicons name="shield-checkmark" size={20} color="#fff" />
           <View style={{ flex: 1 }}>
-            <Text style={styles.certBtnTitle}>기록 위변조 확인서 발급</Text>
+            <Text style={styles.certBtnTitle}>기록 확인서 발급</Text>
             <Text style={styles.certBtnSub}>
-              {record.tx_hash ? '봉인 완료 · 공무원 제시용 문서 바로 출력' : '사진 + GPS + QR코드 포함 문서'}
+              {record.tx_hash ? '확인 코드 저장됨 · 공무원 제시용 문서 바로 출력' : '사진 + GPS + QR코드 포함 문서'}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,.7)" />

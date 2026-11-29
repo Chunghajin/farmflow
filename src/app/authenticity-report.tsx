@@ -6,9 +6,17 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { fetchRecord, stampTxHash, updateRecordLocation, type DbRecord } from '../lib/db';
+import { computeTxHash, fetchRecord, stampTxHash, updateRecordLocation, type DbRecord } from '../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { PdfViewer } from '../components/common/PdfViewer';
+
+// 기록 확인 코드(tx_hash)가 실제로 확인하는 것 (Codex 검수 #4, 2026-11-29)
+//   SHA-256(기록 ID | 저장 시각 | 사진 URL). 앱이 저장 직후 계산해 records.tx_hash에 넣는다.
+//   이 화면은 같은 방식으로 다시 계산해 저장된 값과 같은지만 보여 준다.
+//   사진 파일 내용, 기록 종류·메모·양식 내용은 계산에 들어가지 않고, 블록체인·외부 기관 인증도 아니다.
+//   그래서 "위변조되지 않았다"고 말하지 않는다.
+const HASH_SCOPE = '기록 ID·저장 시각·사진 주소';
+const HASH_LIMITS = '사진 파일 내용과 기록 종류·메모·양식 내용은 계산에 들어가지 않으므로, 이 값만으로 기록 전체가 바뀌지 않았다고 보증할 수는 없습니다. 외부 기관 인증이나 블록체인 기록이 아닙니다.';
 
 // ─── HTML 생성 ─────────────────────────────────────────────────────────────
 
@@ -16,7 +24,7 @@ function qrUrl(data: string) {
   return `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&data=${encodeURIComponent(data)}`;
 }
 
-function buildCertHtml(record: DbRecord): string {
+function buildCertHtml(record: DbRecord, hashMatch: boolean | null): string {
   const issueDate = new Date().toLocaleString('ko-KR', {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -35,7 +43,7 @@ function buildCertHtml(record: DbRecord): string {
     : '위치 정보 없음';
 
   const qrData = [
-    `[팜플 방역기록 진본성 증명]`,
+    `[팜플 방역기록 확인]`,
     `ID: ${record.id}`,
     `유형: ${record.type}`,
     `시각: ${record.created_at}`,
@@ -112,19 +120,19 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
 
   return `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>방역기록 진본성 증명서 — ${shortId}</title>
+<title>방역기록 확인서 — ${shortId}</title>
 <style>${css}</style></head>
 <body>
 <div class="print-bar no-print">
   <button class="print-btn" onclick="window.print()">🖨️ 인쇄 / PDF 저장</button>
-  <span>진본성 증명서 · 문서번호 FF-${shortId}</span>
+  <span>방역기록 확인서 · 문서번호 FF-${shortId}</span>
 </div>
 
 <div class="cert">
   <!-- 헤더 -->
   <div class="cert-header">
     <div>
-      <div class="cert-title-ko">방역기록 진본성 증명서</div>
+      <div class="cert-title-ko">방역기록 확인서</div>
       <div class="cert-title-en">FARMFLOW QUARANTINE RECORD AUTHENTICITY CERTIFICATE</div>
     </div>
     <div class="cert-no">
@@ -149,17 +157,20 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
           <span class="kv-val">${recDate}</span>
           <span class="kv-key">촬영 위치</span>
           <span class="kv-val">${locationStr}</span>
-          <span class="kv-key">증명서 발급</span>
+          <span class="kv-key">확인서 발급</span>
           <span class="kv-val">${issueDate}</span>
         </div>
       </div>
 
       <div class="section">
-        <div class="section-title">무결성 검증 (SHA-256)</div>
+        <div class="section-title">기록 확인 코드 (SHA-256)</div>
         <div class="hash-box">${hashDisplay}</div>
         <div style="margin-top:8px; font-size:10px; color:#666; line-height:1.6;">
-          위 해시는 <strong>기록 ID + 저장 시각 + 이미지 URL</strong>을 SHA-256으로 계산한 값입니다.<br/>
-          동일한 입력값에서 항상 동일한 해시가 생성되므로, 해시값이 일치하면 기록이 변조되지 않았음을 증명합니다.
+          위 값은 <strong>기록 ID + 저장 시각 + 사진 URL</strong>을 SHA-256으로 계산한 값입니다.<br/>
+          ${hashMatch === true ? '확인서 발급 때 같은 방식으로 다시 계산한 값과 <strong>일치</strong>했습니다.<br/>'
+            : hashMatch === false ? '확인서 발급 때 다시 계산한 값과 <strong>일치하지 않았습니다</strong>(코드 저장 뒤 기록 ID·시각·사진 주소 중 하나가 바뀜).<br/>'
+            : ''}
+          ${HASH_LIMITS}
         </div>
       </div>
 
@@ -185,16 +196,15 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
       }
       <div class="qr-wrap">
         <img src="${qrUrl(qrData)}" width="160" height="160" alt="QR코드"/>
-        <div class="qr-label">QR 스캔 시 기록 정보 확인<br/>(오프라인 독립 검증 가능)</div>
+        <div class="qr-label">QR 스캔 시 기록 정보 확인</div>
       </div>
     </div>
   </div>
 
   <!-- 푸터 -->
   <div class="cert-footer">
-    본 증명서는 <strong>FarmFlow (팜플) AI 가축방역 관리 플랫폼</strong>에서 발급한 방역기록 진본성 증명 문서입니다.<br/>
-    SHA-256 해시는 기록 생성 시점에 자동 계산되어 저장되었으며, 해시값 검증을 통해 위·변조 여부를 독립적으로 확인할 수 있습니다.<br/>
-    <strong>가축전염병예방법 시행규칙 제20조 제9항</strong>에 따라 전자적 방법으로 기록된 이 문서는 종이 장부와 동일한 법적 효력을 가집니다.
+    본 문서는 <strong>FarmFlow (팜플) AI 가축방역 관리 플랫폼</strong>에서 발급한 방역기록 확인 문서입니다.<br/>
+    기록 확인 코드는 기록 저장 직후 앱이 ${HASH_SCOPE}로 계산해 저장한 SHA-256 값입니다.
   </div>
 </div>
 </body></html>`;
@@ -240,6 +250,17 @@ export default function AuthenticityReportScreen() {
     }
   };
 
+  // 저장된 확인 코드를 같은 방식으로 다시 계산해 비교 (이 화면이 실제로 확인하는 유일한 것)
+  const [hashMatch, setHashMatch] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!record?.tx_hash) { setHashMatch(null); return; }
+    let alive = true;
+    computeTxHash(record.id, record.created_at, record.image_url)
+      .then(h => { if (alive) setHashMatch(h === record.tx_hash); })
+      .catch(() => { if (alive) setHashMatch(null); });
+    return () => { alive = false; };
+  }, [record?.id, record?.created_at, record?.image_url, record?.tx_hash]);
+
   const handleStamp = async () => {
     if (!record || record.tx_hash) return;
     setStamping(true);
@@ -253,7 +274,7 @@ export default function AuthenticityReportScreen() {
 
   const handleOpen = () => {
     if (!record) return;
-    const html = buildCertHtml(record);
+    const html = buildCertHtml(record, hashMatch);
     if (Platform.OS === 'web') { setPdfHtml(html); return; }
   };
 
@@ -295,19 +316,22 @@ export default function AuthenticityReportScreen() {
           />
           <View style={{ flex: 1 }}>
             <Text style={[styles.bannerTitle, !hasHash && { color: Semantic.statusCaution }]}>
-              {hasHash ? '이 기록은 위변조되지 않았습니다' : '아직 봉인되지 않은 기록이에요'}
+              {!hasHash ? '아직 확인 코드가 없는 기록이에요'
+                : hashMatch === false ? '저장된 확인 코드와 다시 계산한 값이 달라요'
+                : hashMatch === true ? '확인 코드가 다시 계산한 값과 같아요'
+                : '확인 코드를 확인하고 있어요'}
             </Text>
             <Text style={[styles.bannerSub, !hasHash && { color: Semantic.statusCaution }]}>
               {hasHash
-                ? `봉인 코드: ${record.tx_hash!.slice(0, 10)}…${record.tx_hash!.slice(-6)}`
-                : '최근 기록은 저장 시 자동으로 봉인됩니다.\n이전 기록은 오른쪽 버튼을 눌러주세요.'}
+                ? `확인 코드: ${record.tx_hash!.slice(0, 10)}…${record.tx_hash!.slice(-6)}\n${HASH_SCOPE} 기준`
+                : '최근 기록은 저장할 때 확인 코드가 자동으로 만들어집니다.\n이전 기록은 오른쪽 버튼을 눌러주세요.'}
             </Text>
           </View>
           {!hasHash && (
             <TouchableOpacity style={styles.stampBtn} onPress={handleStamp} disabled={stamping}>
               {stamping
                 ? <ActivityIndicator size="small" color="#fff" />
-                : <Text style={styles.stampBtnText}>봉인하기</Text>}
+                : <Text style={styles.stampBtnText}>코드 만들기</Text>}
             </TouchableOpacity>
           )}
         </View>
@@ -317,7 +341,7 @@ export default function AuthenticityReportScreen() {
           <Text style={styles.cardTitle}>문서에 담기는 내용</Text>
           {[
             { ok: true,           icon: 'document-text', label: '기록 종류 · 날짜 · 시각' },
-            { ok: hasHash,        icon: 'lock-closed',   label: '위변조 방지 봉인 코드' },
+            { ok: hasHash,        icon: 'finger-print',  label: '기록 확인 코드 (SHA-256)' },
             { ok: hasLoc,         icon: 'location',      label: hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: true },
             { ok: true,           icon: 'qr-code',       label: 'QR코드 (스캔하면 기록 내용 확인)' },
             { ok: !!record.image_url, icon: 'camera',    label: '방역 사진' },
@@ -362,16 +386,14 @@ export default function AuthenticityReportScreen() {
         {/* 해시 전체 표시 */}
         {hasHash && (
           <View style={[styles.hashCard, Shadow.sm]}>
-            <Text style={styles.cardTitle}>위변조 방지 봉인 코드</Text>
+            <Text style={styles.cardTitle}>기록 확인 코드 (SHA-256)</Text>
             <View style={styles.hashBox}>
               <Text style={styles.hashText}>{record.tx_hash}</Text>
             </View>
             <Text style={styles.hashDesc}>
-              이 코드는 기록이 처음 저장될 때 자동으로 만들어집니다.
+              기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요. 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
             </Text>
-            <Text style={styles.hashDesc}>
-              나중에 이 코드가 달라져 있다면, 누군가 기록을 몰래 바꿨다는 증거가 됩니다. 코드가 같으면 기록이 그대로라는 뜻이에요.
-            </Text>
+            <Text style={styles.hashDesc}>{HASH_LIMITS}</Text>
           </View>
         )}
 
@@ -386,7 +408,7 @@ export default function AuthenticityReportScreen() {
           <View>
             <Text style={styles.openBtnTitle}>공무원 제시용 문서 열기</Text>
             <Text style={styles.openBtnSub}>
-              {hasHash ? '인쇄하거나 화면으로 바로 보여주세요' : '봉인 코드를 먼저 만들어야 해요'}
+              {hasHash ? '인쇄하거나 화면으로 바로 보여주세요' : '확인 코드를 먼저 만들어야 해요'}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,.7)" />
@@ -407,7 +429,7 @@ function Header({ onBack }: { onBack: () => void }) {
         <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
       </TouchableOpacity>
       <View style={{ flex: 1 }}>
-        <Text style={styles.headerTitle}>기록 위변조 확인서</Text>
+        <Text style={styles.headerTitle}>기록 확인서</Text>
         <Text style={styles.headerSub}>공무원 제시 · 인쇄 가능</Text>
       </View>
       <View style={{ width: 48 }} />

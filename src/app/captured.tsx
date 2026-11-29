@@ -193,7 +193,7 @@ export default function CapturedScreen() {
           <Text style={styles.successSub}>방역 기록이 저장되었습니다.</Text>
           <View style={styles.hashBadge}>
             <Ionicons name="shield-checkmark" size={18} color={Semantic.colorGov} />
-            <Text style={styles.hashBadgeText}>SHA-256 무결성 해시 저장 완료</Text>
+            <Text style={styles.hashBadgeText}>기록 확인 코드(SHA-256) 저장됨</Text>
           </View>
           <TouchableOpacity style={styles.homeBtn} onPress={() => router.replace('/(tabs)')} activeOpacity={0.85}>
             <Text style={styles.homeBtnText}>홈으로 이동 ({count}초 후)</Text>
