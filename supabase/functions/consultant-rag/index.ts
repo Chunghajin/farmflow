@@ -1,7 +1,6 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
-import { summarizeKahisOutbreaks, type KahisRow } from './kahis.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
@@ -23,27 +22,37 @@ type Source = { source: string; chunk: string };
 type RecordRow = { type: string; title: string; created_at: string; form_data: unknown };
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
-// 최신 50건을 조회한다. 키가 없는 경우와 조회 실패, 빈 결과를 구분한다.
-async function loadKahisOutbreaks(): Promise<KahisRow[] | 'failed' | null> {
+// 최신 50건에서 질문에 나온 지역(region)을 찾는다. 지역 자료와 전국 자료는 따로 돌려준다
+// (예전에는 지역 자료가 없으면 전국 자료를 같은 "지역 발생 현황" 섹션에 넣었다).
+// 키가 없으면 null(섹션 없음), 조회에 실패하면 national에 "조회 실패"를 적는다.
+type KahisResult = { local?: string; national?: string };
+async function toolMafraOutbreakRisk(region: string): Promise<KahisResult | null> {
   const apiKey = Deno.env.get('MAFRA_API_KEY');
   if (!apiKey) return null;
+  const failed: KahisResult = { national: '(KAHIS 조회 실패: 발생 정보를 확인할 수 없음. 발생이 없다는 뜻이 아님)' };
   try {
     const BASE = `http://211.237.50.150:7080/openapi/${apiKey}/json/Grid_20151204000000000316_1`;
     const r1 = await fetch(`${BASE}/1/1`, { signal: AbortSignal.timeout(5000) });
-    if (!r1.ok) return 'failed';
+    if (!r1.ok) return failed;
     const j1 = await r1.json();
-    const count = j1.Grid_20151204000000000316_1?.totalCnt;
-    const total = typeof count === 'string' && /^\d+$/.test(count) ? Number(count) : count;
-    if (!Number.isInteger(total) || total < 0) return 'failed';
-    if (total === 0) return [];
-    const start = Math.max(1, total - 49);
+    const total: number = j1.Grid_20151204000000000316_1?.totalCnt ?? 0;
+    if (total === 0) return { national: '전국 발생 기록 0건' };
+    const start = Math.max(1, total - 49); // 최신 50건에서 지역 필터
     const r2 = await fetch(`${BASE}/${start}/${total}`, { signal: AbortSignal.timeout(5000) });
-    if (!r2.ok) return 'failed';
+    if (!r2.ok) return failed;
     const j2 = await r2.json();
-    const rows = j2.Grid_20151204000000000316_1?.row;
-    return Array.isArray(rows) ? rows : 'failed';
+    const rows: any[] = j2.Grid_20151204000000000316_1?.row ?? [];
+    if (rows.length === 0) return { national: '전국 발생 기록 0건' };
+    const line = (r: any) => `${r.OCCRRNC_DE} ${r.LKNTS_NM} 발생 (${r.FARM_LOCPLC}, ${r.LVSTCKSPC_NM})`;
+    const recent = (list: any[]) => list.slice(-5).reverse().map(line).join('\n');
+    const result: KahisResult = { national: recent(rows) };
+    if (region) {
+      const local = rows.filter((r: any) => r.FARM_LOCPLC?.includes(region));
+      result.local = local.length > 0 ? recent(local) : `최근 전국 발생 ${rows.length}건 중 ${region} 발생 없음`;
+    }
+    return result;
   } catch {
-    return 'failed';
+    return failed;
   }
 }
 
@@ -358,11 +367,10 @@ Deno.serve(async (req) => {
     // 농장 정보(축종·두수)는 항상 넣는다.
     const aboutFarm = asksAboutFarm(question);
     const useRecords = planResult.useRecords && aboutFarm;
-    const farmProfile = toolFarmProfile(userId);
     const farmTask = (async () => {
       const [rows, farm] = await Promise.all([
         aboutFarm ? loadUserRecords(userId, now) : Promise.resolve([] as RecordRow[]),
-        farmProfile,
+        toolFarmProfile(userId),
       ]);
       toolResults.farm = farm.text;
       if (!aboutFarm) return;
@@ -389,15 +397,9 @@ Deno.serve(async (req) => {
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
     }
     if (planResult.useKahis) {
-      promises.push(Promise.all([loadKahisOutbreaks(), farmProfile]).then(([rows, farm]) => {
-        if (rows === null) return;
-        if (rows === 'failed') {
-          toolResults.kahisNational = '(KAHIS 조회 실패: 발생 정보를 확인할 수 없음. 발생이 없다는 뜻이 아님)';
-          return;
-        }
-        const { local, national } = summarizeKahisOutbreaks(rows, planResult.region, farm.kinds);
-        if (local) toolResults.kahisLocal = local;
-        if (national) toolResults.kahisNational = national;
+      promises.push(toolMafraOutbreakRisk(planResult.region).then(r => {
+        if (r?.local) toolResults.kahisLocal = r.local;
+        if (r?.national) toolResults.kahisNational = r.national;
       }));
     }
 
