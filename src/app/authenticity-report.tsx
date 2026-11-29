@@ -9,6 +9,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { computeTxHash, fetchRecord, stampTxHash, updateRecordLocation, type DbRecord } from '../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { PdfViewer } from '../components/common/PdfViewer';
+import { qrSvg } from '../lib/qr-svg';
 
 // 기록 확인 코드(tx_hash)가 실제로 확인하는 것 (Codex 검수 #4, 2026-11-29)
 //   SHA-256(기록 ID | 저장 시각 | 사진 URL). 앱이 저장 직후 계산해 records.tx_hash에 넣는다.
@@ -20,9 +21,7 @@ const HASH_LIMITS = '사진 파일 내용과 기록 종류·메모·양식 내�
 
 // ─── HTML 생성 ─────────────────────────────────────────────────────────────
 
-function qrUrl(data: string) {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&data=${encodeURIComponent(data)}`;
-}
+// QR은 앱 안에서 SVG로 만든다(src/lib/qr-svg.ts). 예전에는 api.qrserver.com에 QR 내용(기록 ID·시각·해시·위치)을 보냈다
 
 function buildCertHtml(record: DbRecord, hashMatch: boolean | null): string {
   const issueDate = new Date().toLocaleString('ko-KR', {
@@ -195,7 +194,7 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
         : `<div class="photo-none"><span style="font-size:28px">📷</span><span>사진 없음</span></div>`
       }
       <div class="qr-wrap">
-        <img src="${qrUrl(qrData)}" width="160" height="160" alt="QR코드"/>
+        ${qrSvg(qrData, { size: 160 })}
         <div class="qr-label">QR 스캔 시 기록 정보 확인</div>
       </div>
     </div>
