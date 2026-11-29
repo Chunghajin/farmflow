@@ -3,18 +3,13 @@ import { supabase } from './supabase';
 // 감액 사유·계산은 compensation-calc.ts(순수 함수, 시행령 [별표 2] 2026.4.21 개정 기준).
 // 여기서는 농장 정보와 "판단을 돕는 기록 안내"만 불러온다. 감액 여부는 사용자가 행위로 고른다
 // (예전에는 소독·차량·예찰·접종 "기록 없음"을 감액으로 계산했다. 2026-11-29 체크리스트와 같은 원칙으로 바꿈).
-import { PENALTY_ACTS } from './compensation-calc';
-export { PENALTY_ACTS, MIN_COMPENSATION_PCT, computeCompensation, type PenaltyAct, type CompensationCalc } from './compensation-calc';
+import { PENALTY_ACTS, estimateAppraisal, type AppraisalEstimate } from './compensation-calc';
+export {
+  PENALTY_ACTS, MIN_COMPENSATION_PCT, OUTBREAK_DEDUCT_PCT, computeCompensation, estimateAppraisal,
+  type PenaltyAct, type CompensationCalc, type OutbreakStatus, type AppraisalEstimate,
+} from './compensation-calc';
 
-// ─── 가축별 표준 시장가 (원/두·마리) ─────────────────────────
-const ANIMAL_UNIT_PRICE: Record<string, number> = {
-  '소':     4_000_000,
-  '돼지':     500_000,
-  '닭':         8_000,
-  '오리':      15_000,
-  '염소·양':  300_000,
-  '기타':     100_000,
-};
+// 가축별 표준 시장가와 축종별 평가액 계산은 compensation-calc.ts(ANIMAL_UNIT_PRICE, estimateAppraisal)
 
 // 살처분 가축 보상의 기준: 가축평가액의 전액 (별표 2 제1호마목). 예전에는 시장가의 80%로 계산했다.
 // 평가액은 실제로는 살처분한 날을 기준으로 평가하므로, 여기서는 표준 시장가로 추정한다
@@ -28,7 +23,8 @@ export interface RecordHint {
 }
 
 export interface CompensationData {
-  appraisal: number | null;        // 추정 가축평가액(원), 사육두수·축종 없으면 null
+  appraisal: number | null;        // 추정 가축평가액(원), 축종별 두수를 모르면 null
+  estimate: AppraisalEstimate;     // 축종별 내역과 계산 근거(축사/프로필)
   hints: RecordHint[];
   livestockCount: number;
   farmTypes: string[];
@@ -40,7 +36,7 @@ export async function fetchCompensationData(userId: string): Promise<Compensatio
   const since = new Date(now);
   since.setDate(since.getDate() - 365);   // 안내에 쓰는 가장 긴 기간
 
-  const [recordsRes, profileRes] = await Promise.all([
+  const [recordsRes, profileRes, barnsRes] = await Promise.all([
     supabase
       .from('records')
       .select('type, created_at')
@@ -51,6 +47,10 @@ export async function fetchCompensationData(userId: string): Promise<Compensatio
       .select('livestock_count, farm_types')
       .eq('id', userId)
       .single(),
+    supabase
+      .from('barns')
+      .select('kind, head_count')
+      .eq('user_id', userId),
   ]);
   if (recordsRes.error) throw recordsRes.error;
 
@@ -65,12 +65,9 @@ export async function fetchCompensationData(userId: string): Promise<Compensatio
     return { actId: a.id, label: a.hint!.label, hasRecord: matching.length > 0, recordCount: matching.length };
   });
 
-  let appraisal: number | null = null;
-  if (livestock_count > 0 && farm_types.length > 0) {
-    const unitPrice = ANIMAL_UNIT_PRICE[farm_types[0]] ?? ANIMAL_UNIT_PRICE['기타'];
-    appraisal = unitPrice * livestock_count;
-  }
-  return { appraisal, hints, livestockCount: livestock_count, farmTypes: farm_types };
+  // 축종별로 따로 계산해 합친다(축사 두수 우선). 축사 조회가 실패하면 프로필로
+  const estimate = estimateAppraisal(barnsRes.error ? [] : (barnsRes.data ?? []), { farmTypes: farm_types, livestockCount: livestock_count });
+  return { appraisal: estimate.total, estimate, hints, livestockCount: livestock_count, farmTypes: farm_types };
 }
 
 // ─── 금액 포맷 헬퍼 ──────────────────────────────────────────

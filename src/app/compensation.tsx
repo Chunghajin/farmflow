@@ -10,8 +10,10 @@ import {
   fetchCompensationData,
   formatKRW,
   MIN_COMPENSATION_PCT,
+  OUTBREAK_DEDUCT_PCT,
   PENALTY_ACTS,
   type CompensationData,
+  type OutbreakStatus,
   type PenaltyAct,
   type RecordHint,
 } from '../lib/compensation';
@@ -38,10 +40,26 @@ function RateGauge({ rate }: { rate: number }) {
 }
 
 // 감액 사유 한 줄: 행위를 고르면 감액에 들어간다(기본은 해당 없음). 기록이 없으면 안내만 붙인다
-function ActRow({ act, on, hint, onToggle, isLast }: {
-  act: PenaltyAct; on: boolean; hint?: RecordHint; onToggle: () => void; isLast: boolean;
+// excluded: "발생하지 않았어요"를 고르면 제2호 단서로 이 감액은 적용되지 않는다(고를 수 없음)
+function ActRow({ act, on, hint, onToggle, isLast, excluded }: {
+  act: PenaltyAct; on: boolean; hint?: RecordHint; onToggle: () => void; isLast: boolean; excluded: boolean;
 }) {
   const tag = act.deduct === 'all' ? '보상금 전액 감액' : `-${act.deduct}%`;
+  if (excluded) {
+    return (
+      <View style={[ruleRow.row, !isLast && ruleRow.border, { opacity: 0.6 }]}>
+        <View style={[ruleRow.icon, { backgroundColor: Semantic.bgSubtle }]}>
+          <Ionicons name="remove" size={16} color={Semantic.fgPlaceholder} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={ruleRow.title}>{act.title}</Text>
+          <Text style={ruleRow.detail}>{act.basis}</Text>
+          <Text style={ruleRow.detail}>발생하지 않은 농장은 이 감액이 적용되지 않아요(별표 2 제2호 단서)</Text>
+        </View>
+        <Text style={[ruleRow.tag, ruleRow.tagOff]}>적용 안 됨</Text>
+      </View>
+    );
+  }
   return (
     <TouchableOpacity
       style={[ruleRow.row, !isLast && ruleRow.border]}
@@ -73,6 +91,7 @@ export default function CompensationScreen() {
   const { userId } = useAuth();
   const [data, setData] = useState<CompensationData | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [outbreak, setOutbreak] = useState<OutbreakStatus>('unknown');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,7 +109,10 @@ export default function CompensationScreen() {
     return next;
   });
 
-  const calc = computeCompensation(selected, data?.appraisal ?? null);
+  const calc = computeCompensation(selected, data?.appraisal ?? null, outbreak);
+  const pickOutbreak = (v: OutbreakStatus) => setOutbreak(prev => prev === v ? 'unknown' : v);
+  const est = data?.estimate;
+  const basisText = est?.lines.map(l => `${l.kind} ${l.heads.toLocaleString()}두`).join(' + ') ?? '';
   const rate = calc.compensationRate;
   const rateColor =
     rate >= 80 ? Semantic.colorBrand :
@@ -153,6 +175,11 @@ export default function CompensationScreen() {
             </View>
 
             <RateGauge rate={rate} />
+            {calc.outbreakDeduct > 0 && (
+              <Text style={styles.amountBasis}>
+                발생 농가 -{calc.outbreakDeduct}% (별표 2 제2호나목) 포함
+              </Text>
+            )}
             {calc.minApplied && (
               <Text style={styles.amountBasis}>
                 {calc.fullDeduction ? '전액 감액 사유가 있지만, ' : '감액 합계가 커도 '}
@@ -177,10 +204,10 @@ export default function CompensationScreen() {
                   </View>
                 )}
                 <Text style={styles.amountBasis}>
-                  {data?.farmTypes[0]} {data?.livestockCount.toLocaleString()}두 기준 · 평가액 전액에서 감액(최저 {MIN_COMPENSATION_PCT}% 보장)
+                  {basisText} 기준({est?.source === 'barns' ? '축사별 두수' : '농장 정보'}, 축종별 표준 시장가로 따로 계산해 합침) · 평가액 전액에서 감액(최저 {MIN_COMPENSATION_PCT}% 보장)
                 </Text>
                 <Text style={styles.amountBasis}>
-                  참고용 추정이며 실제 금액은 평가 결과에 따라 다릅니다. 평가액은 표준 시장가로 추정했고, 양성농장 감액·경감 항목은 넣지 않았습니다.
+                  참고용 추정이며 실제 금액은 평가 결과에 따라 다릅니다. 경감(제3호)은 넣지 않았습니다.
                 </Text>
               </View>
             ) : (
@@ -191,11 +218,49 @@ export default function CompensationScreen() {
               >
                 <Ionicons name="information-circle-outline" size={18} color={Semantic.statusInfo} />
                 <Text style={styles.setupPromptText}>
-                  농장 정보(사육두수)를 입력하면 예상 금액도 계산해드려요
+                  {est?.reason === 'mixed-without-barns'
+                    ? '축종이 여럿이라 축종별 두수가 필요해요. 축사를 등록하고 축사마다 두수를 입력하면 예상 금액도 계산해드려요'
+                    : '농장 정보(사육두수)를 입력하면 예상 금액도 계산해드려요'}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={Semantic.statusInfo} />
               </TouchableOpacity>
             )}
+          </View>
+
+          {/* ── 발생 여부 (제2호나목·단서) ── */}
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>우리 농장에서 발생했나요?</Text>
+            <Text style={styles.sectionSub}>병성감정 결과 기준</Text>
+          </View>
+          <View style={[styles.ruleCard, Shadow.sm, { padding: Spacing.s4, gap: Spacing.s3 }]}>
+            <View style={styles.choiceRow}>
+              {([
+                ['outbreak', '발생했어요', `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}%`],
+                ['none', '발생하지 않았어요', '예방적 살처분 등'],
+              ] as const).map(([v, label, sub]) => {
+                const on = outbreak === v;
+                return (
+                  <TouchableOpacity
+                    key={v}
+                    style={[styles.choiceBtn, on && styles.choiceBtnOn]}
+                    onPress={() => pickOutbreak(v)}
+                    activeOpacity={0.85}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                  >
+                    <Text style={[styles.choiceLabel, on && styles.choiceLabelOn]}>{label}</Text>
+                    <Text style={[styles.choiceSub, on && styles.choiceLabelOn]}>{sub}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.choiceNote}>
+              {outbreak === 'outbreak'
+                ? `구제역·럼피스킨병·고병원성 조류인플루엔자·아프리카돼지열병·돼지열병·브루셀라병(소)·뉴캣슬병 감염가축이 발견된 농장은 가축평가액의 ${OUTBREAK_DEDUCT_PCT}%를 감액해요(별표 2 제2호나목). 구제역 농장에서 감염되지 않은 가축을 살처분했고, 검출된 항원이 백신접종 대상 항원이며 백신 항체양성률이 고시 기준 이상이면 그 가축은 감액하지 않을 수 있어요(나목 단서, 이 계산에는 넣지 않았어요).`
+                : outbreak === 'none'
+                  ? '감염가축이 발견되지 않은 농장은 발생 농가 감액(나목)이 없고, 아래 위반 행위 감액(바목~버목)도 적용되지 않아요(별표 2 제2호 단서).'
+                  : '고르지 않으면 발생 농가 감액(-20%)을 넣지 않고 아래에서 고른 행위만 계산해요.'}
+            </Text>
           </View>
 
           {/* ── 감액 사유 고르기 ── */}
@@ -212,6 +277,7 @@ export default function CompensationScreen() {
                 hint={data?.hints.find(h => h.actId === act.id)}
                 onToggle={() => toggle(act.id)}
                 isLast={i === PENALTY_ACTS.length - 1}
+                excluded={outbreak === 'none' && act.outbreakOnly}
               />
             ))}
           </View>
@@ -225,7 +291,7 @@ export default function CompensationScreen() {
           <View style={styles.lawBanner}>
             <Ionicons name="information-circle" size={20} color={Semantic.colorGov} />
             <Text style={styles.lawText}>
-              가축전염병 예방법 시행령 [별표 2] 보상금의 지급 및 감액 기준(2026.4.21 개정)에서 앱으로 고를 수 있는 일부 항목만 계산합니다. 병성감정 결과 감염가축이 발견되지 않으면(예방적 살처분 등) 이 감액은 적용되지 않습니다(제2호 단서). 실제 감액은 가축방역기관의 평가로 정해집니다.
+              가축전염병 예방법 시행령 [별표 2] 보상금의 지급 및 감액 기준(2026.4.21 개정)에서 앱으로 고를 수 있는 일부 항목만 계산합니다(발생 농가 감액 제2호나목, 위반 행위 파목·카목, 최저 보장 제4호). 실제 감액은 가축방역기관의 평가로 정해집니다.
             </Text>
           </View>
         </ScrollView>
@@ -273,6 +339,7 @@ const ruleRow = StyleSheet.create({
   },
   tagOk:  { color: Semantic.statusSuccess, backgroundColor: Semantic.statusSuccessBg },
   tagBad: { color: Semantic.statusDanger,  backgroundColor: Semantic.statusDangerBg },
+  tagOff: { color: Semantic.fgSubtle, backgroundColor: Semantic.bgSubtle },
 });
 
 // ── 화면 스타일 ──
@@ -338,6 +405,18 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: 'row', alignItems: 'baseline', gap: 8, paddingHorizontal: Spacing.s1 },
   sectionTitle: { fontSize: Typography.bodyLgSize - 1, fontWeight: '700', color: Semantic.fgDefault },
   sectionSub: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
+
+  /* 발생 여부 */
+  choiceRow: { flexDirection: 'row', gap: Spacing.s2 },
+  choiceBtn: {
+    flex: 1, borderWidth: 1.5, borderColor: Semantic.hairline, borderRadius: Radius.md,
+    paddingVertical: Spacing.s3, paddingHorizontal: Spacing.s2, alignItems: 'center', gap: 2,
+  },
+  choiceBtnOn: { borderColor: Semantic.colorBrand, backgroundColor: Semantic.colorBrandSoft },
+  choiceLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
+  choiceLabelOn: { color: Semantic.colorBrand },
+  choiceSub: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
+  choiceNote: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 20 },
 
   /* 규칙 카드 */
   ruleCard: { borderRadius: Radius.lg, overflow: 'hidden', backgroundColor: Semantic.bgSurface },
