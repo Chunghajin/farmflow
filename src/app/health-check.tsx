@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../lib/auth';
-import { createRecord, saveRecordFormData, stampTxHash, fetchBarns } from '../lib/db';
+import { createRecord, stampTxHash, fetchBarns } from '../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import type { Barn } from '../lib/supabase';
 
@@ -71,6 +71,7 @@ export default function HealthCheckScreen() {
       const now = new Date();
       const recDate = now.toLocaleDateString('ko-KR');
       const recTime = now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+      // 기록과 세부 정보를 한 번에 저장(#10). 실패하면 아래 catch에서 오류를 보여 주고 완료 화면으로 가지 않는다
       const record = await createRecord(userId, {
         barn_id: selectedBarnId,
         type: '건강',
@@ -79,8 +80,7 @@ export default function HealthCheckScreen() {
         tx_hash: null,
         lat: null,
         lon: null,
-      });
-      await saveRecordFormData(record.id, {
+      }, undefined, {
         barnName: selectedBarn?.name ?? '',
         barnKind: selectedBarn?.kind ?? '',
         barnHeadCount: selectedBarn?.head_count ? String(selectedBarn.head_count) : '',

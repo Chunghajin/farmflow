@@ -1,9 +1,18 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { groundingRules } from '../_shared/grounding.ts';
+import { groundingRules, normalizeLawText } from '../_shared/grounding.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
+
+// 요청 전체 시간 예산 (Codex 검수 #7, 2026-11-29 — consultant-rag와 같은 60초)
+//   생성 모델은 요청 시작 후 60초 안에서만 부른다(_shared/llm.ts deadline: 남은 시간이 5초 미만이면 다음 공급자를 안 부름).
+//   임베딩 호출은 10초 제한. 법령해석 API는 원래 5초 제한.
+const REQUEST_BUDGET_MS = 60_000;
+const EMBED_TIMEOUT_MS = 10_000;
+// defense-rag는 관련성 판정·질문 재작성(보조 단계)까지 LLM을 최대 4번 부른다.
+// 보조 단계는 시작 후 30초까지만 하고, 넘으면 그때까지 찾은 자료로 바로 답한다(최종 답변 시간 확보)
+const AUX_BUDGET_MS = 30_000;
 
 // ── 농림축산식품부 법령해석 API ─────────────────────────────────────
 async function fetchLawInterpretation(question: string): Promise<string | null> {
@@ -49,6 +58,7 @@ async function embedQuery(text: string): Promise<number[]> {
         content: { parts: [{ text }] },
         outputDimensionality: 768,
       }),
+      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
     }
   );
   await assertGeminiOk(res, '임베딩');
@@ -66,12 +76,23 @@ async function retrieveDocs(query: string): Promise<{ chunks: string[]; context:
   });
   if (error) throw new Error(`검색 오류: ${error.message}`);
   if (!data || data.length === 0) return { chunks: [], context: '' };
-  const chunks = (data as any[]).map((row, i) => `[${i + 1}] (출처: ${row.source})\n${row.chunk}`);
+  const chunks = (data as any[]).map((row, i) => `[${i + 1}] (출처: ${row.source})\n${normalizeLawText(String(row.chunk ?? ''))}`);
   return { chunks, context: chunks.join('\n\n') };
 }
 
+// 검색 실패(임베딩 시간 초과·오류)는 자료 없음으로. 한도 초과(429)는 그대로 던져 429로 돌려준다
+async function retrieveDocsSafe(query: string): Promise<{ chunks: string[]; context: string }> {
+  try {
+    return await retrieveDocs(query);
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;
+    console.error(`[defense-rag] 검색 실패, 자료 없이 진행: ${(e as Error)?.message ?? e}`);
+    return { chunks: [], context: '' };
+  }
+}
+
 // ── 2단계 (Grade): 문서 관련성 채점 ───────────────────────────────
-async function gradeRelevance(question: string, context: string): Promise<'correct' | 'ambiguous' | 'incorrect'> {
+async function gradeRelevance(question: string, context: string, deadline: number): Promise<'correct' | 'ambiguous' | 'incorrect'> {
   const prompt = `다음 질문에 대해 제공된 법령 문서가 얼마나 관련 있는지 평가하세요.
 
 질문: ${question}
@@ -88,7 +109,7 @@ correct, ambiguous, incorrect 중 하나만 출력하세요.`;
 
   let raw: string;
   try {
-    raw = (await llmGenerate('text', 'defense-rag:grade', { parts: [{ text: prompt }], maxOutputTokens: 20, temperature: 0 })).toLowerCase();
+    raw = (await llmGenerate('text', 'defense-rag:grade', { parts: [{ text: prompt }], maxOutputTokens: 20, temperature: 0, deadline })).toLowerCase();
   } catch (e) {
     if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 ambiguous로
     return 'ambiguous';
@@ -99,7 +120,7 @@ correct, ambiguous, incorrect 중 하나만 출력하세요.`;
 }
 
 // ── 3단계 (Rewrite): 쿼리 재작성 ──────────────────────────────────
-async function rewriteQuery(originalQuery: string): Promise<string> {
+async function rewriteQuery(originalQuery: string, deadline: number): Promise<string> {
   const prompt = `다음 질문을 가축전염병예방법 조항 검색에 최적화된 형태로 재작성하세요.
 과태료, 살처분, 보상금, 소독, 신고 의무 등 법령 키워드를 포함하여 간결하게 작성하세요.
 
@@ -108,7 +129,7 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 재작성된 질문만 출력하세요:`;
 
   try {
-    const text = await llmGenerate('text', 'defense-rag:rewrite', { parts: [{ text: prompt }], maxOutputTokens: 100, temperature: 0.1 });
+    const text = await llmGenerate('text', 'defense-rag:rewrite', { parts: [{ text: prompt }], maxOutputTokens: 100, temperature: 0.1, deadline });
     return text || originalQuery;
   } catch (e) {
     if (isRateLimitError(e)) throw e;   // 한도 초과는 중단, 그 밖의 실패는 원래 질문으로
@@ -117,7 +138,7 @@ async function rewriteQuery(originalQuery: string): Promise<string> {
 }
 
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
-async function generateDefenseAnswer(question: string, context: string, grade: string): Promise<LlmResult> {
+async function generateDefenseAnswer(question: string, context: string, grade: string, deadline: number): Promise<LlmResult> {
   const gradeNote = grade === 'incorrect'
     ? '(참고: 검색된 법령 문서가 질문과 맞지 않을 수 있습니다. 질문에 맞는 근거가 없으면 확인하기 어렵다고 답하세요)\n\n'
     : '';
@@ -138,15 +159,17 @@ ${groundingRules('관련 법령 자료')}
 ✅ 첫 문장에서 바로 결론 (자료에 있으면 과태료 금액·이의신청 가능 여부, 없으면 확인하기 어렵다는 말)
 ✅ 근거가 있을 때만 해야 할 행동 ①② 두 가지
 ✅ 3~4문장으로 끝낼 것
+✅ 과태료 금액을 물을 때만: 질문한 사람은 가축을 기르는 농장주다(과태료 표의 "가축사육시설을 갖추고 있는 소유자등"). 자료에 대상자별 금액이 나뉘어 있으면 한 대상자 행의 금액만 1회·2회·3회 이상 위반 순서대로 쓰고, 금액 앞에 어느 대상자 기준인지 밝힐 것(예: "가축을 기르는 농장 기준"). 질문이 차량·운반처럼 다른 대상자의 의무를 묻는 것이면 그 대상자 행을 쓴다. 여러 대상자 금액을 섞지 말 것
+✅ 이의신청·절차를 물을 때는 자료의 기한·방법을 그대로 첫 문장에 쓸 것
 ❌ 법령 조항 번호 절대 금지 (예: 제53조, 질서위반행위규제법 등 쓰지 말 것)
 ❌ 헤더(##, **굵게**) 절대 금지
 ❌ 인사말·마무리 인사 금지
 
-[좋은 답변 예시 — 자료에 "소독 미실시 과태료 ○○만원 이하"가 있을 때. ○○ 자리에는 자료의 숫자만 쓸 것]
-"축사 소독을 안 하면 최대 ○○만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
+[좋은 답변 예시 — 자료에 가축사육시설 소유자등의 소독 미실시 과태료가 "1회 ○만원, 2회 △만원, 3회 이상 □만원"으로 있을 때. 기호 자리에는 자료의 숫자만 쓸 것]
+"축사 소독을 안 하면 1회 위반 ○만원, 2회 위반 △만원, 3회 이상 위반 □만원의 과태료가 부과될 수 있어요. ① 앞으로는 소독을 꼼꼼히 하고 ② 소독 날짜·약품·농도를 기록으로 남겨두세요."`;
 
 
-  const r = await llmGenerateDetailed('text', 'defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  const r = await llmGenerateDetailed('text', 'defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1, deadline });
   return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
 }
 
@@ -165,37 +188,44 @@ Deno.serve(async (req) => {
   const auth = await requireUser(req, { 'Access-Control-Allow-Origin': '*' });
   if (!auth.ok) return auth.response;
 
+  const startedAt = Date.now();
+  const deadline = startedAt + REQUEST_BUDGET_MS;
+  const auxDeadline = startedAt + AUX_BUDGET_MS;
+  const auxLeft = () => Date.now() < auxDeadline;
   try {
     const { question } = await req.json();
     if (!question) throw new Error('질문이 없습니다.');
 
-    // Step 1: Retrieve
-    let { context } = await retrieveDocs(question);
+    // 법령해석 API는 검색과 함께 시작해 둔다(5초 제한)
+    const lawInterpTask = fetchLawInterpretation(question);
+
+    // Step 1: Retrieve (임베딩·검색이 실패하면 자료 없이 답한다. 한도 초과는 중단)
+    let { context } = await retrieveDocsSafe(question);
     let grade: 'correct' | 'ambiguous' | 'incorrect' = 'incorrect';
 
-    if (context) {
+    if (context && auxLeft()) {
       // Step 2: Grade
-      grade = await gradeRelevance(question, context);
+      grade = await gradeRelevance(question, context, auxDeadline);
 
-      // Step 3: If ambiguous → rewrite and re-retrieve
-      if (grade === 'ambiguous') {
-        const rewritten = await rewriteQuery(question);
-        const retry = await retrieveDocs(rewritten);
-        if (retry.context) {
+      // Step 3: If ambiguous → rewrite and re-retrieve (보조 예산 안에서만)
+      if (grade === 'ambiguous' && auxLeft()) {
+        const rewritten = await rewriteQuery(question, auxDeadline);
+        const retry = auxLeft() ? await retrieveDocsSafe(rewritten) : { context: '' };
+        if (retry.context && auxLeft()) {
           context = retry.context;
-          grade = await gradeRelevance(question, retry.context);
+          grade = await gradeRelevance(question, retry.context, auxDeadline);
         }
       }
     }
+    if (!auxLeft()) console.error(`[defense-rag] 보조 단계가 ${AUX_BUDGET_MS}ms를 넘어 지금까지 찾은 자료로 답함(grade=${grade})`);
 
-    // 법령해석 API — 병렬로 조회
-    const lawInterp = await fetchLawInterpretation(question);
+    const lawInterp = await lawInterpTask;
     const finalContext = lawInterp
       ? `${context}\n\n=== 농식품부 법령해석 ===\n${lawInterp}`
       : context;
 
     // Step 4: Generate
-    const r = await generateDefenseAnswer(question, finalContext, grade);
+    const r = await generateDefenseAnswer(question, finalContext, grade, deadline);
 
     // provider·model: 실제로 답한 공급자·모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
     return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade }), {

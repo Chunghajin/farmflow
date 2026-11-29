@@ -10,7 +10,7 @@
 // - --sections 쪽 범위 계산: pageOffset, 경계 쪽 포함 규칙, 같은 쪽에서 시작하는 절
 // - 분당 한도 조절(pacer): 최근 60초 토큰·요청이 예산을 넘으면 기다림 (가짜 시계)
 import {
-  syncDocument, makeRatePacer, estimateTokens, EMBED_LIMITS, stripControl, cleanPdfPages, sectionPageRanges, chunkText, detectPrintedPage, findDocConfig, loadSectionsConfig,
+  syncDocument, chunkLines, makeRatePacer, estimateTokens, EMBED_LIMITS, stripControl, cleanPdfPages, sectionPageRanges, chunkText, detectPrintedPage, findDocConfig, loadSectionsConfig,
 } from './ingest-legal.mjs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -181,6 +181,18 @@ const sync = (o) => syncDocument({ delayMs: 0, ...o });
   const chunks = Array.from({ length: 120 }, (_, i) => `${i}`.padEnd(500, '가'));
   const r = await sync({ source: 'P', chunks, store: fakeStore(), embedBatch: emb.embedBatch, batchSize: 20, pacer: p4 });
   check('sync + pacer: 20개씩 6번 요청, 분당 예산 때문에 1번 대기', emb.calls === 6 && r.inserted === 120 && s4.length === 1, JSON.stringify({ calls: emb.calls, sleeps: s4 }));
+}
+
+// ── --by-line: 줄을 자르지 않고 묶기 ─────────────────────────────
+{
+  const row = (i) => `퍼. 소독을 하지 않은 경우 — ${i}) 대상자${'가'.repeat(120)}: 1회 위반 50만원, 2회 위반 200만원, 3회 이상 위반 300만원`;
+  const text = Array.from({ length: 7 }, (_, i) => row(i + 1)).join('\n');
+  const chunks = chunkLines(text, 500);
+  const allRows = chunks.flatMap((c) => c.split('\n'));
+  check('by-line: 어떤 줄도 청크 사이에서 잘리지 않음', allRows.length === 7 && allRows.every((r) => r.endsWith('300만원')), JSON.stringify(chunks.map((c) => c.length)));
+  check('by-line: 청크는 500자 이하(한 줄이 더 길 때만 예외)', chunks.every((c) => c.length <= 500));
+  const long = chunkLines('짧은 줄 하나는 충분히 길게 씁니다 '.repeat(2) + '\n' + '긴'.repeat(700), 500);
+  check('by-line: 500자보다 긴 줄은 자르지 않고 그 줄 하나가 청크', long.some((c) => c.length === 700));
 }
 
 // ── 10. 제어 문자 제거 (Postgres는 NUL을 저장하지 못함) ──────────────

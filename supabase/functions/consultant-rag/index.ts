@@ -1,9 +1,10 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { normalizeLawText } from '../_shared/grounding.ts';
 import {
-  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
+  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
@@ -209,23 +210,20 @@ function toolChecklist(rows: RecordRow[], kinds: Set<string> | null, now: Date):
   const visible = CHECK_TASKS.filter(t => isTaskVisible(t, { hasWorkers: false, vehicleNone, farmKinds: kinds }));
 
   const label: Record<Freq, string> = { daily: '일간(오늘)', weekly: '주간(이번 주 월요일부터)', monthly: '월간(이번 달)' };
-  const penaltyPct = (t: typeof CHECK_TASKS[number]) => Number(t.penalty?.match(/(\d+)%/)?.[1] ?? 0);
   const fmt = (t: typeof CHECK_TASKS[number]) => {
     const tags = [CATEGORY_LABELS[t.category]];
     if (t.mandatory) tags.push('필수');
-    const pen = penaltyPct(t);
-    if (pen) tags.push(`미이행 시 보상금 감액 위험 ${pen}%`);
+    // 감액 %는 별표 2(2026.4.21)에 직접 해당하는 항목만 있다(_shared/checklist.ts). 범위면 그대로(예: 10~60%)
+    if (t.penalty) tags.push(`미이행 시 보상금 감액 위험 ${t.penalty.replace(/^-/, '')}`);
     return `${t.title}(${tags.join(', ')})`;
   };
   // 미완료는 우선순위 순으로 넣는다: 감액 % 큰 항목 → 감액 표시 없는 필수 항목 → 그 밖의 항목 (같으면 원래 순서)
   // 모델이 "감액 %가 큰 순서"를 스스로 고르지 못한 경우가 있어(2026-11-28 solar) 코드에서 정렬한다
-  const byPriority = (a: typeof CHECK_TASKS[number], b: typeof CHECK_TASKS[number]) =>
-    (penaltyPct(b) - penaltyPct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory));
 
   const blocks = (['daily', 'weekly', 'monthly'] as Freq[]).map(f => {
     const items = visible.filter(t => t.freq === f);
     const ok = items.filter(t => done.has(t.id));
-    const todo = items.filter(t => !done.has(t.id)).sort(byPriority);   // Array.sort는 안정 정렬
+    const todo = items.filter(t => !done.has(t.id)).sort(byPenaltyPriority);   // Array.sort는 안정 정렬. %가 없는 항목은 뒤로
     return `[${label[f]}] 완료 ${ok.length}/${items.length}
 미완료: ${todo.length ? todo.map(fmt).join('; ') : '없음'}
 완료: ${ok.length ? ok.map(t => t.title).join('; ') : '없음'}`;
@@ -248,11 +246,20 @@ function minSimilarity(): number {
   return Number.isFinite(n) && n > 0 && n < 1 ? n : DEFAULT_MIN_SIMILARITY;
 }
 
+// 체크리스트 항목 이름을 우선순위 순으로: 감액 % 큰 것 → 감액 표시 없는 필수 → 그 밖 (같으면 원래 순서)
+// toolChecklist의 미완료 정렬과 같은 기준. 답의 "그 밖에 미완료:" 목록을 자를 때 쓴다(limitOtherIncomplete)
+const PRIORITY_TITLES = [...CHECK_TASKS]
+  .sort(byPenaltyPriority)
+  .map(t => t.title);
+
+// v6: 3 → 5. q07 정답 청크(구제역 SOP 2.10.6 소독조 2~3일 교체)가 상위 3개 밖이었다(2026-11-29). 기준값 거름은 그대로
+const VECTOR_MATCH_COUNT = 5;
+
 async function toolVectorSearch(query: string): Promise<{ text: string; sources: Source[] }> {
   const embedding = await embedQuery(query);
   const { data, error } = await adminClient().rpc('search_legal_docs', {
     query_embedding: embedding,
-    match_count: 3,
+    match_count: VECTOR_MATCH_COUNT,
   });
   if (error || !data || data.length === 0) return { text: '', sources: [] };
   const threshold = minSimilarity();
@@ -267,7 +274,7 @@ async function toolVectorSearch(query: string): Promise<{ text: string; sources:
     source: String(row.source ?? ''),
     chunk: String(row.chunk ?? ''),
   }));
-  const text = sources.map((s, i) => `[${i + 1}] ${s.chunk}`).join('\n\n');
+  const text = sources.map((s, i) => `[${i + 1}] ${normalizeLawText(s.chunk)}`).join('\n\n');
   return { text, sources };
 }
 
@@ -307,9 +314,13 @@ async function generateConsultantAnswer(
   deadline?: number,
 ): Promise<LlmResult> {
   const prompt = buildConsultantPrompt(question, toolResults, todayLabel);
+  // 프롬프트 길이 로그 (대체 모델 gemma-4-31b-it 분당 16K 토큰 한도 확인용)
+  console.log(JSON.stringify({ consultant_prompt: { chars: prompt.length, estTokens: estimateTokens(prompt), version: CONSULTANT_PROMPT_VERSION } }));
 
   const r = await callModelText(prompt, temperature, deadline);
-  const text = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
+  const greetingless = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
+  // v6: "그 밖에 미완료:" 목록은 감액 비율이 큰 순으로 최대 3개 (모델이 길게 써도 코드에서 자른다)
+  const text = limitOtherIncomplete(greetingless, PRIORITY_TITLES);
   return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
 

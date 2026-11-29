@@ -25,6 +25,7 @@
 //   --out <dir>         결과 폴더 (기본: scripts/eval-results)
 //   --delay <ms>        호출 사이 대기 (기본: 1500)
 //   --conditions <ids>  돌릴 조건만 쉼표로 (예: farmflow-0.1,farmflow-0.7). 기본은 4조건 모두
+//   --function <name>   부를 Edge Function (기본: consultant-rag). 운영 함수를 바꾸기 전 임시 함수(consultant-rag-staging)로 회귀 확인할 때
 
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -61,6 +62,7 @@ function parseArgs(argv) {
     out: path.join(__dirname, 'eval-results'),
     delay: 1500,
     conditions: null,
+    fn: 'consultant-rag',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -68,8 +70,10 @@ function parseArgs(argv) {
     else if (a === '--out') args.out = path.resolve(argv[++i]);
     else if (a === '--delay') args.delay = Number(argv[++i]);
     else if (a === '--conditions') args.conditions = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
+    else if (a === '--function') args.fn = argv[++i];
     else { console.error(`알 수 없는 옵션: ${a}`); process.exit(1); }
   }
+  if (!/^[a-z0-9-]+$/.test(args.fn ?? '')) { console.error('--function은 영문 소문자·숫자·-만'); process.exit(1); }
   if (!Number.isFinite(args.delay) || args.delay < 0) {
     console.error('--delay는 0 이상의 숫자여야 합니다.'); process.exit(1);
   }
@@ -129,11 +133,11 @@ async function signIn(supabaseUrl, anonKey, id, password) {
 }
 
 // ── 호출 ────────────────────────────────────────────────────────
-async function callConsultant({ supabaseUrl, anonKey, evalKey, token }, question, cond) {
+async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag' }, question, cond) {
   // token: 데모 계정 access_token (필수)
   const started = Date.now();
   try {
-    const res = await fetch(`${supabaseUrl}/functions/v1/consultant-rag`, {
+    const res = await fetch(`${supabaseUrl}/functions/v1/${fn}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -232,7 +236,7 @@ async function main() {
   for (const q of questions) {
     for (const cond of conditions) {
       n++;
-      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token }, q.question, cond);
+      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn }, q.question, cond);
       rows.push({
         question_id: q.id,
         question: q.question,

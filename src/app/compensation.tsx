@@ -6,10 +6,14 @@ import { useRouter } from 'expo-router';
 import { Colors, Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
 import {
+  computeCompensation,
   fetchCompensationData,
   formatKRW,
-  type CompensationResult,
-  type RuleResult,
+  MIN_COMPENSATION_PCT,
+  PENALTY_ACTS,
+  type CompensationData,
+  type PenaltyAct,
+  type RecordHint,
 } from '../lib/compensation';
 
 function RateGauge({ rate }: { rate: number }) {
@@ -33,54 +37,73 @@ function RateGauge({ rate }: { rate: number }) {
   );
 }
 
-function RuleRow({ r, isLast }: { r: RuleResult; isLast: boolean }) {
+// 감액 사유 한 줄: 행위를 고르면 감액에 들어간다(기본은 해당 없음). 기록이 없으면 안내만 붙인다
+function ActRow({ act, on, hint, onToggle, isLast }: {
+  act: PenaltyAct; on: boolean; hint?: RecordHint; onToggle: () => void; isLast: boolean;
+}) {
+  const tag = act.deduct === 'all' ? '보상금 전액 감액' : `-${act.deduct}%`;
   return (
-    <View style={[ruleRow.row, !isLast && ruleRow.border]}>
-      <View style={[ruleRow.icon, r.hasRecord ? ruleRow.iconOk : ruleRow.iconBad]}>
-        <Ionicons
-          name={r.hasRecord ? 'checkmark' : 'close'}
-          size={16}
-          color={r.hasRecord ? Semantic.statusSuccess : Semantic.statusDanger}
-        />
+    <TouchableOpacity
+      style={[ruleRow.row, !isLast && ruleRow.border]}
+      onPress={onToggle}
+      activeOpacity={0.8}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+    >
+      <View style={[ruleRow.icon, on ? ruleRow.iconBad : ruleRow.iconOk]}>
+        <Ionicons name={on ? 'close' : 'checkmark'} size={16} color={on ? Semantic.statusDanger : Semantic.statusSuccess} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={ruleRow.title}>{r.rule.title}</Text>
-        <Text style={ruleRow.detail}>{r.rule.detail}</Text>
+        <Text style={ruleRow.title}>{act.title}</Text>
+        <Text style={ruleRow.detail}>{act.detail}</Text>
+        <Text style={ruleRow.detail}>{act.basis}</Text>
+        {hint && !hint.hasRecord && (
+          <Text style={ruleRow.hint}>
+            {hint.label}이 없어요. 방역 기록이 없으면 실제 평가에서 미실시로 판단될 수 있어요.
+          </Text>
+        )}
       </View>
-      <Text style={[ruleRow.tag, r.hasRecord ? ruleRow.tagOk : ruleRow.tagBad]}>
-        {r.hasRecord ? '이행' : `-${r.rule.deductPct}%`}
-      </Text>
-    </View>
+      <Text style={[ruleRow.tag, on ? ruleRow.tagBad : ruleRow.tagOk]}>{on ? tag : '해당 없음'}</Text>
+    </TouchableOpacity>
   );
 }
 
 export default function CompensationScreen() {
   const router = useRouter();
   const { userId } = useAuth();
-  const [result, setResult] = useState<CompensationResult | null>(null);
+  const [data, setData] = useState<CompensationData | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!userId) return;
     fetchCompensationData(userId)
-      .then(setResult)
+      .then(setData)
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
   }, [userId]);
 
-  const rate = result?.compensationRate ?? 100;
+  const toggle = (id: string) => setSelected(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const calc = computeCompensation(selected, data?.appraisal ?? null);
+  const rate = calc.compensationRate;
   const rateColor =
     rate >= 80 ? Semantic.colorBrand :
     rate >= 60 ? Semantic.statusCaution :
     Semantic.statusDanger;
 
   const rateLabel =
-    rate === 100 ? '최대 보상' :
+    rate === 100 ? '감액 없음' :
+    calc.minApplied ? '최저 보장' :
     rate >= 80   ? '양호' :
     rate >= 60   ? '주의' : '위험';
 
-  const missingRules = result?.rules.filter(r => !r.hasRecord) ?? [];
+  const missingHints = data?.hints.filter(h => !h.hasRecord) ?? [];
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -98,7 +121,7 @@ export default function CompensationScreen() {
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={Semantic.colorBrand} />
-          <Text style={styles.loadingText}>기록 분석 중...</Text>
+          <Text style={styles.loadingText}>농장 정보 불러오는 중...</Text>
         </View>
       ) : error ? (
         <View style={styles.center}>
@@ -111,11 +134,11 @@ export default function CompensationScreen() {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          {/* ── 현재 보상 비율 카드 ── */}
+          {/* ── 예상 보상 비율 카드 ── */}
           <View style={[styles.mainCard, Shadow.sm]}>
             <View style={styles.mainCardTop}>
               <View>
-                <Text style={styles.mainLabel}>현재 예상 보상 비율</Text>
+                <Text style={styles.mainLabel}>예상 보상 비율 (가축평가액 기준)</Text>
                 <View style={styles.rateRow}>
                   <Text style={[styles.rateNum, { color: rateColor }]}>{rate}</Text>
                   <Text style={[styles.rateSign, { color: rateColor }]}>%</Text>
@@ -130,24 +153,34 @@ export default function CompensationScreen() {
             </View>
 
             <RateGauge rate={rate} />
+            {calc.minApplied && (
+              <Text style={styles.amountBasis}>
+                {calc.fullDeduction ? '전액 감액 사유가 있지만, ' : '감액 합계가 커도 '}
+                별표 2 제4호에 따라 가축평가액의 {MIN_COMPENSATION_PCT}%는 보상돼요.
+                별표 2 제4호 문언에 따른 계산이며 실제 지급은 지자체 평가로 정해집니다.
+              </Text>
+            )}
 
             {/* 예상 금액 */}
-            {result?.estimatedAmount != null ? (
+            {calc.estimatedAmount != null ? (
               <View style={styles.amountBox}>
                 <View style={styles.amountRow}>
                   <Text style={styles.amountLabel}>예상 수령액</Text>
                   <Text style={[styles.amountValue, { color: rateColor }]}>
-                    {formatKRW(result.estimatedAmount)}
+                    {formatKRW(calc.estimatedAmount)}
                   </Text>
                 </View>
-                {result.maxAmount != null && rate < 100 && (
+                {calc.maxAmount != null && rate < 100 && (
                   <View style={styles.amountRow}>
-                    <Text style={styles.amountLabel}>기록 완비 시</Text>
-                    <Text style={styles.amountMax}>{formatKRW(result.maxAmount)}</Text>
+                    <Text style={styles.amountLabel}>감액이 없을 때</Text>
+                    <Text style={styles.amountMax}>{formatKRW(calc.maxAmount)}</Text>
                   </View>
                 )}
                 <Text style={styles.amountBasis}>
-                  {result.farmTypes[0]} {result.livestockCount.toLocaleString()}두 기준 · 시장가 80% 적용
+                  {data?.farmTypes[0]} {data?.livestockCount.toLocaleString()}두 기준 · 평가액 전액에서 감액(최저 {MIN_COMPENSATION_PCT}% 보장)
+                </Text>
+                <Text style={styles.amountBasis}>
+                  참고용 추정이며 실제 금액은 평가 결과에 따라 다릅니다. 평가액은 표준 시장가로 추정했고, 양성농장 감액·경감 항목은 넣지 않았습니다.
                 </Text>
               </View>
             ) : (
@@ -165,60 +198,34 @@ export default function CompensationScreen() {
             )}
           </View>
 
-          {/* ── 항목별 이행 현황 ── */}
+          {/* ── 감액 사유 고르기 ── */}
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>방역 이행 현황</Text>
-            <Text style={styles.sectionSub}>실제 기록 기반 분석</Text>
+            <Text style={styles.sectionTitle}>해당하는 위반 행위를 골라 보세요</Text>
+            <Text style={styles.sectionSub}>시행령 별표 2 기준</Text>
           </View>
           <View style={[styles.ruleCard, Shadow.sm]}>
-            {(result?.rules ?? []).map((r, i) => (
-              <RuleRow
-                key={r.rule.id}
-                r={r}
-                isLast={i === (result?.rules.length ?? 0) - 1}
+            {PENALTY_ACTS.map((act, i) => (
+              <ActRow
+                key={act.id}
+                act={act}
+                on={selected.has(act.id)}
+                hint={data?.hints.find(h => h.actId === act.id)}
+                onToggle={() => toggle(act.id)}
+                isLast={i === PENALTY_ACTS.length - 1}
               />
             ))}
           </View>
-
-          {/* ── 개선 안내 ── */}
-          {missingRules.length > 0 && (
-            <>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>지금 기록하면 회복돼요</Text>
-              </View>
-              <View style={[styles.tipCard, Shadow.sm]}>
-                {missingRules.map((r, i) => (
-                  <View
-                    key={r.rule.id}
-                    style={[styles.tipRow, i < missingRules.length - 1 && styles.tipBorder]}
-                  >
-                    <View style={styles.tipIcon}>
-                      <Ionicons name="arrow-up-circle" size={22} color={Semantic.colorBrand} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.tipTitle}>
-                        {r.rule.recordType} 기록 +{r.rule.deductPct}% 회복
-                      </Text>
-                      <Text style={styles.tipDetail}>{r.rule.detail}</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.tipBtn}
-                      onPress={() => router.push('/record-video' as any)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.tipBtnText}>기록</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              </View>
-            </>
+          {missingHints.length > 0 && (
+            <Text style={styles.amountBasis}>
+              방역 기록이 없으면 실제 평가에서 미실시로 판단될 수 있어요. 한 일은 그때그때 기록으로 남겨 두세요.
+            </Text>
           )}
 
           {/* ── 법령 근거 ── */}
           <View style={styles.lawBanner}>
             <Ionicons name="information-circle" size={20} color={Semantic.colorGov} />
             <Text style={styles.lawText}>
-              가축전염병예방법 시행규칙 별표에 따라 소독·차량·예찰·접종 기록 미비 시 보상금이 최대 50% 감액될 수 있습니다.
+              가축전염병 예방법 시행령 [별표 2] 보상금의 지급 및 감액 기준(2026.4.21 개정)에서 앱으로 고를 수 있는 일부 항목만 계산합니다. 병성감정 결과 감염가축이 발견되지 않으면(예방적 살처분 등) 이 감액은 적용되지 않습니다(제2호 단서). 실제 감액은 가축방역기관의 평가로 정해집니다.
             </Text>
           </View>
         </ScrollView>
@@ -254,6 +261,7 @@ const ruleRow = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   iconOk:  { backgroundColor: Semantic.statusSuccessBg },
+  hint: { fontSize: 12, color: Semantic.statusCaution, marginTop: 4, lineHeight: 17 },
   iconBad: { backgroundColor: Semantic.statusDangerBg },
   title:  { fontSize: Typography.bodySize - 1, fontWeight: '600', color: Semantic.fgDefault },
   detail: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginTop: 2 },

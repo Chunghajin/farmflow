@@ -7,9 +7,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { AiMediaConsentModal, useAiMediaConsent } from '../components/common/AiMediaConsent';
 import { Colors, Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { GUIDED_SITUATIONS, GuidedSituation, GuidedStep } from '../lib/guided-situations';
-import { uploadImage, createRecord, saveRecordFormData, stampTxHash, fetchBarns } from '../lib/db';
+import { uploadImage, createRecord, stampTxHash, fetchBarns } from '../lib/db';
 import type { Barn } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 
@@ -257,6 +258,12 @@ export default function GuidedCaptureScreen() {
   const beta = useDeviceTilt();
 
   const [phase, setPhase] = useState<Phase>('select');
+  // 찍은 사진은 방역일지 자동 채우기에서 AI로 전송된다 → 처음 한 번 안내 확인
+  const consent = useAiMediaConsent();
+  const goBackSafe = () => router.canGoBack() ? router.back() : router.replace('/(tabs)' as any);
+  const consentModal = (
+    <AiMediaConsentModal visible={consent.ready && !consent.consented} onConfirm={consent.confirm} onCancel={goBackSafe} />
+  );
   const [sitIdx, setSitIdx] = useState(0);
   const [stepIdx, setStepIdx] = useState(0);
   const [completed, setCompleted] = useState<CompletedStep[]>([]);
@@ -265,7 +272,6 @@ export default function GuidedCaptureScreen() {
   const [shooting, setShooting] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lon: number } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [linkWarning, setLinkWarning] = useState<string | null>(null);
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(barnId ?? null);
   const [barns, setBarns] = useState<Barn[]>([]);
   const [barnPickerVisible, setBarnPickerVisible] = useState(false);
@@ -360,12 +366,13 @@ export default function GuidedCaptureScreen() {
     if (!userId) return;
     setPhase('saving');
     setSaveError(null);
-    setLinkWarning(null);
-    let linkFailed = 0;
+    const savedStepIds: string[] = [];
     try {
       const loc = await getLocation();
       for (const cs of completed) {
         const imageUrl = await uploadImage(cs.uri, userId, cs.base64);
+        const stepDef = situation.steps.find(st => st.id === cs.stepId);
+        // 체크리스트 항목 연결(form_data)을 기록과 한 번에 저장(#10)
         const record = await createRecord(userId, {
           barn_id: selectedBarnId,
           type: situation.recordType,
@@ -374,21 +381,19 @@ export default function GuidedCaptureScreen() {
           tx_hash: null,
           lat: loc?.lat ?? null,
           lon: loc?.lon ?? null,
-        });
-        const stepDef = situation.steps.find(st => st.id === cs.stepId);
-        if (stepDef?.checklistItemId) {
-          // 연결 실패는 기록 자체는 저장된 상태라 다시 저장하게 하지 않고(중복 방지) 완료 화면에 알린다
-          await saveRecordFormData(record.id, { checklist_item: stepDef.checklistItemId })
-            .catch(() => { linkFailed++; });
-        }
+        }, undefined, stepDef?.checklistItemId ? { checklist_item: stepDef.checklistItemId } : undefined);
+        savedStepIds.push(cs.stepId);
         stampTxHash(record).catch(() => {});
-      }
-      if (linkFailed > 0) {
-        setLinkWarning(`${linkFailed}건은 체크리스트 항목 연결에 실패했어요. 체크리스트에서 직접 확인해 주세요.`);
       }
       setPhase('done');
     } catch (e: any) {
-      setSaveError(e?.message ?? '저장 중 오류가 발생했습니다.');
+      // 중간에 실패하면 완료 화면 대신 요약 화면에 실패를 보여 준다. 이미 저장된 장은 목록에서 빼서
+      // 다시 저장해도 중복되지 않게 한다
+      if (savedStepIds.length > 0) {
+        setCompleted(prev => prev.filter(c => !savedStepIds.includes(c.stepId)));
+      }
+      const head = savedStepIds.length > 0 ? `${savedStepIds.length}장은 저장됐고 나머지를 저장하지 못했어요. ` : '';
+      setSaveError(head + (e?.message ?? '저장 중 오류가 발생했습니다.'));
       setPhase('summary');
     }
   };
@@ -421,6 +426,7 @@ export default function GuidedCaptureScreen() {
   if (phase === 'select') {
     return (
       <SafeAreaView style={s.selectRoot} edges={['top', 'bottom']}>
+        {consentModal}
         <View style={s.selectHeader}>
           <TouchableOpacity onPress={goBack} style={s.backBtnDark}>
             <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
@@ -475,6 +481,7 @@ export default function GuidedCaptureScreen() {
       <View style={s.root}>
         <StatusBar barStyle="light-content" backgroundColor="#000" />
         <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" />
+        {consentModal}
 
         {/* Situation overlay */}
         <SituationOverlay step={step} beta={beta} gps={gps} />
@@ -673,9 +680,7 @@ export default function GuidedCaptureScreen() {
           </View>
           <Text style={s.doneTitle}>방역 기록 저장 완료!</Text>
           <Text style={s.doneSub}>{completed.length}건의 방역 기록이 저장되었습니다</Text>
-          {linkWarning && (
-            <Text style={[s.doneSub, { color: Semantic.statusDanger }]}>{linkWarning}</Text>
-          )}
+
           <TouchableOpacity
             style={s.doneBtn}
             onPress={() => router.replace('/(tabs)/records' as any)}

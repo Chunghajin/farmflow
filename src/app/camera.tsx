@@ -7,6 +7,7 @@ import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../lib/theme';
 import { setCaptureUri, setCaptureBase64, setCaptureChecklistItem } from '../lib/capture-store';
+import { AiMediaConsentModal, useAiMediaConsent } from '../components/common/AiMediaConsent';
 
 export default function CameraScreen() {
   const router = useRouter();
@@ -15,6 +16,8 @@ export default function CameraScreen() {
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>('back');
   const [shooting, setShooting] = useState(false);
+  // 찍은 사진은 방역일지 자동 채우기에서 AI로 전송된다 → 처음 한 번 안내 확인
+  const consent = useAiMediaConsent();
 
   // iOS PWA는 매 실행마다 카메라 권한 초기화 → 마운트 시 자동 요청
   useEffect(() => {
@@ -85,6 +88,11 @@ export default function CameraScreen() {
       <StatusBar barStyle="light-content" backgroundColor="#000" />
 
       <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
+      <AiMediaConsentModal
+        visible={consent.ready && !consent.consented}
+        onConfirm={consent.confirm}
+        onCancel={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
+      />
 
       <SafeAreaView edges={['top']} style={styles.topBar}>
         <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn} accessibilityLabel="뒤로">

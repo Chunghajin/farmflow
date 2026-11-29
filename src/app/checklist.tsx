@@ -6,12 +6,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
-import { createRecord, saveRecordFormData, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
+import { createRecord, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
 import { supabase } from '../lib/supabase';
 import { useNotifStore } from '../lib/notification-store';
 // 항목 정의·완료 판정·축종 필터는 consultant-rag와 공유 (단일 소스)
 import {
-  CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, isTaskVisible, resolveFarmKinds,
+  CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, isTaskVisible, penaltyMinPct, resolveFarmKinds,
   type CheckTaskDef, type CheckCategory, type Freq,
 } from '../../supabase/functions/_shared/checklist';
 
@@ -198,9 +198,11 @@ export default function ChecklistScreen() {
     }
   }, [activeMilestone]);
 
+  // 미완료 항목 중 별표 2(2026.4.21) 감액 사유에 직접 해당하는 것의 비율 합(범위는 가장 낮은 값).
+  // 예전에는 % 없는 필수 항목에 5%를 임의로 더했다(2026-11-29 제거)
   const riskPct = tabTasks
-    .filter(t => t.mandatory && !isDone(t))
-    .reduce((acc, t) => { const m = t.penalty?.match(/-(\d+)%/); return acc + (m ? Number(m[1]) : 5); }, 0);
+    .filter(t => !isDone(t))
+    .reduce((acc, t) => acc + penaltyMinPct(t), 0);
 
   const categories = [...new Set(tabTasks.map(t => t.category))] as CheckCategory[];
 
@@ -217,13 +219,13 @@ export default function ChecklistScreen() {
     try {
       const now = new Date();
       const completedIds = tabTasks.filter(t => isDone(t)).map(t => t.id);
+      // 기록과 세부 정보를 한 번에 저장(#10). 실패하면 "저장되었습니다" 대신 아래 오류 안내
       const record = await createRecord(userId, {
         barn_id: null,
         type: '체크리스트',
         title: FREQ_TITLES[activeFreq],
         image_url: null, tx_hash: null, lat: null, lon: null,
-      });
-      await saveRecordFormData(record.id, {
+      }, undefined, {
         recDate: now.toLocaleDateString('ko-KR'),
         recTime: now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
         notes: JSON.stringify({
@@ -310,7 +312,7 @@ export default function ChecklistScreen() {
           {riskPct > 0 && (
             <View style={s.riskRow}>
               <Ionicons name="warning" size={16} color={Semantic.statusCaution} />
-              <Text style={s.riskText}>미완료 시 보상금 최대 {riskPct}% 감액 위험</Text>
+              <Text style={s.riskText}>미완료 항목 중 보상금 감액 사유 합계 {riskPct}% 이상 (시행령 별표 2 기준)</Text>
             </View>
           )}
         </View>
@@ -369,7 +371,12 @@ export default function ChecklistScreen() {
                         <Text style={s.cctvOffHint}>CCTV가 연동되지 않았습니다. 화면 사진으로 증빙을 남겨주세요.</Text>
                       )}
                       {task.penalty && !done && (
-                        <Text style={s.penaltyText}>{task.penalty} 감액 위험</Text>
+                        <Text style={s.penaltyText}>
+                          {task.penalty} 감액 위험{task.penaltyBasis ? ` · 별표 2 ${task.penaltyBasis}` : ''}
+                        </Text>
+                      )}
+                      {!task.penalty && task.penaltyNote && !done && (
+                        <Text style={s.penaltyNoteText}>{task.penaltyNote}</Text>
                       )}
                       {effectiveLink && !done && (
                         <TouchableOpacity
@@ -581,6 +588,7 @@ const s = StyleSheet.create({
   taskTitleDone: { textDecorationLine: 'line-through', color: Semantic.fgSubtle },
   taskDesc:     { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: Typography.captionLine },
   penaltyText:  { fontSize: 13, color: Semantic.statusDanger, fontWeight: '600' },
+  penaltyNoteText: { fontSize: 12, color: Semantic.fgSubtle },
   taskLink: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     alignSelf: 'flex-start', marginTop: 2,

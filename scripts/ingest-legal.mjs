@@ -20,6 +20,9 @@
 //   --rpm <n>            분당 임베딩 요청 예산 (기본 90). 청크 하나를 요청 하나로 센다(보수적으로).
 //   --append             새 청크만 추가하고, 이번 결과에 없는 기존 청크(같은 source)를 지우지 않는다.
 //   --dry-run            텍스트 추출·청크 나누기까지만 하고 결과를 보여 준다. 키가 없어도 되고 DB·Gemini를 부르지 않는다.
+//   --by-line            줄을 자르지 않고 줄 단위로 500자까지 묶는다(txt·md 전용, 겹침 없음). 한 줄이 한 항목인 문서용:
+//                        과태료 부과기준처럼 "위반행위 — 대상자: 1회 …만원"을 한 줄로 정리한 표, 조·항이 한 줄인 법 조문.
+//                        글자 수로 자르면 한 행의 금액이 위반행위와 다른 청크로 갈라진다(2026-11-29).
 //
 // 저장 방식 (중간에 실패해도 이어서 넣기)
 //   1. 같은 source로 이미 DB에 있는 청크를 읽는다.
@@ -60,7 +63,7 @@ const MAX_RETRIES       = 6;
 
 // ── 인자 파싱 ────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const opts = { title: null, sections: null, batchSize: DEFAULT_BATCH, tpm: DEFAULT_TPM, rpm: DEFAULT_RPM, append: false, dryRun: false, files: [] };
+  const opts = { title: null, sections: null, batchSize: DEFAULT_BATCH, tpm: DEFAULT_TPM, rpm: DEFAULT_RPM, append: false, dryRun: false, byLine: false, files: [] };
   const takeValue = (i, name) => {
     const v = argv[i + 1];
     if (!v || v.startsWith('--')) fail(`${name} 뒤에 값을 적어 주세요.`);
@@ -76,6 +79,7 @@ function parseArgs(argv) {
     else if (a === '--rpm') opts.rpm = Number(takeValue(i++, '--rpm'));
     else if (a === '--append') opts.append = true;
     else if (a === '--dry-run') opts.dryRun = true;
+    else if (a === '--by-line') opts.byLine = true;
     else if (a === '-h' || a === '--help') { printUsage(); process.exit(0); }
     else if (a.startsWith('--')) fail(`알 수 없는 옵션: ${a}`);
     else opts.files.push(a);
@@ -291,6 +295,19 @@ export function sectionPageRanges(doc, totalPages) {
 
 // ── 5. 텍스트 → 청크 ─────────────────────────────────────────────
 // label이 있으면 각 청크 앞에 "[절 이름]" 한 줄을 붙인다 (어느 절의 내용인지 검색·답변에 남기기 위함).
+// 줄 단위로 묶기: 줄을 자르지 않고 size까지 모은다. size보다 긴 줄은 그 줄 하나가 한 청크(자르지 않음)
+export function chunkLines(text, size = CHUNK_SIZE) {
+  const lines = stripControl(text).replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+  const chunks = [];
+  let cur = '';
+  for (const line of lines) {
+    if (cur && cur.length + 1 + line.length > size) { chunks.push(cur); cur = ''; }
+    cur = cur ? `${cur}\n${line}` : line;
+  }
+  if (cur) chunks.push(cur);
+  return chunks.filter((c) => c.length > MIN_CHUNK);
+}
+
 export function chunkText(text, label = null, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP) {
   text = stripControl(text);   // txt·docx 경로도 같은 정리
   const normalized = text.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -306,10 +323,12 @@ export function chunkText(text, label = null, size = CHUNK_SIZE, overlap = CHUNK
 }
 
 // 파일 하나 → { units: [{ name, include, printed, chunks }], chunks(포함분), notes }
-export function buildDocumentChunks({ rawPages, text }, doc) {
+export function buildDocumentChunks({ rawPages, text }, doc, { byLine = false } = {}) {
   const notes = [];
+  if (byLine && rawPages) notes.push('--by-line은 txt·md 전용이라 PDF에는 쓰지 않습니다.');
   if (!rawPages) {
-    const chunks = chunkText(text);
+    const chunks = byLine ? chunkLines(text) : chunkText(text);
+    if (byLine) notes.push('줄 단위로 묶음(--by-line)');
     if (doc?.sections) notes.push('PDF가 아니라서 sections 설정을 무시하고 전체를 넣습니다.');
     return { units: [{ name: '(전체)', include: true, chunks, chars: text.length }], chunks, notes };
   }
@@ -544,7 +563,7 @@ async function main() {
         throw new Error('추출된 글자가 거의 없습니다. 스캔(이미지) PDF로 보입니다. 글자를 선택할 수 있는 PDF를 받거나 OCR 후 넣어 주세요.');
       }
 
-      const built = buildDocumentChunks(extracted, doc);
+      const built = buildDocumentChunks(extracted, doc, { byLine: opts.byLine });
       const unique = [...new Set(built.chunks)];
       const included = built.units.filter((u) => u.include);
       const chars = included.reduce((n, u) => n + u.chars, 0);

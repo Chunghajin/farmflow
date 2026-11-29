@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../lib/auth';
-import { createRecord, saveRecordFormData, stampTxHash } from '../lib/db';
+import { createRecord, stampTxHash } from '../lib/db';
 import { setCaptureBarnId } from '../lib/capture-store';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 
@@ -50,13 +50,13 @@ export default function EducationScreen() {
     setSaving(true);
     setError(null);
     try {
+      // 기록과 세부 정보를 한 번에 저장(#10)
       const record = await createRecord(userId, {
         barn_id: null,
         type: '교육',
         title: eduType,
         image_url: null, tx_hash: null, lat: null, lon: null,
-      });
-      await saveRecordFormData(record.id, {
+      }, undefined, {
         recDate: educationDate,
         recTime: educationTime,
         performer: userName ?? '',

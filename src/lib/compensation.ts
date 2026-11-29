@@ -1,49 +1,10 @@
 import { supabase } from './supabase';
 
-// ─── 감액 규칙 (가축전염병예방법 시행규칙 별표) ─────────────────
-export interface PenaltyRule {
-  id: string;
-  title: string;
-  detail: string;
-  recordType: string;   // records.type 값
-  windowDays: number;   // 최근 몇 일 이내 기록이 있어야 OK
-  deductPct: number;    // 없을 때 감액 %
-}
-
-export const PENALTY_RULES: PenaltyRule[] = [
-  {
-    id: 'disinfect',
-    title: '소독 기록',
-    detail: '최근 7일 내 소독 실시 기록',
-    recordType: '소독',
-    windowDays: 7,
-    deductPct: 20,
-  },
-  {
-    id: 'vehicle',
-    title: '차량 출입 기록',
-    detail: '최근 30일 내 차량 출입 기록',
-    recordType: '차량',
-    windowDays: 30,
-    deductPct: 10,
-  },
-  {
-    id: 'inspection',
-    title: '예찰(일일 점검) 기록',
-    detail: '최근 7일 내 점검 기록',
-    recordType: '점검',
-    windowDays: 7,
-    deductPct: 10,
-  },
-  {
-    id: 'vaccination',
-    title: '정기 접종 기록',
-    detail: '최근 1년 내 접종 기록',
-    recordType: '접종',
-    windowDays: 365,
-    deductPct: 10,
-  },
-];
+// 감액 사유·계산은 compensation-calc.ts(순수 함수, 시행령 [별표 2] 2026.4.21 개정 기준).
+// 여기서는 농장 정보와 "판단을 돕는 기록 안내"만 불러온다. 감액 여부는 사용자가 행위로 고른다
+// (예전에는 소독·차량·예찰·접종 "기록 없음"을 감액으로 계산했다. 2026-11-29 체크리스트와 같은 원칙으로 바꿈).
+import { PENALTY_ACTS } from './compensation-calc';
+export { PENALTY_ACTS, MIN_COMPENSATION_PCT, computeCompensation, type PenaltyAct, type CompensationCalc } from './compensation-calc';
 
 // ─── 가축별 표준 시장가 (원/두·마리) ─────────────────────────
 const ANIMAL_UNIT_PRICE: Record<string, number> = {
@@ -55,33 +16,29 @@ const ANIMAL_UNIT_PRICE: Record<string, number> = {
   '기타':     100_000,
 };
 
-// 정부 보상율 기준: 시장가의 80%
-const GOV_RATE = 0.8;
+// 살처분 가축 보상의 기준: 가축평가액의 전액 (별표 2 제1호마목). 예전에는 시장가의 80%로 계산했다.
+// 평가액은 실제로는 살처분한 날을 기준으로 평가하므로, 여기서는 표준 시장가로 추정한다
 
 // ─── 타입 ───────────────────────────────────────────────────
-export interface RuleResult {
-  rule: PenaltyRule;
-  hasRecord: boolean;   // 기록 있으면 true
+export interface RecordHint {
+  actId: string;
+  label: string;        // 예: '최근 7일 소독 기록'
+  hasRecord: boolean;
   recordCount: number;
 }
 
-export interface CompensationResult {
-  compensationRate: number;        // 0–100
-  deductTotal: number;             // 감액 합계 %
-  rules: RuleResult[];
-  estimatedAmount: number | null;  // 예상 수령액 (원), 프로필 없으면 null
-  maxAmount: number | null;        // 100%일 때 수령액
+export interface CompensationData {
+  appraisal: number | null;        // 추정 가축평가액(원), 사육두수·축종 없으면 null
+  hints: RecordHint[];
   livestockCount: number;
   farmTypes: string[];
 }
 
 // ─── 메인 조회 함수 ──────────────────────────────────────────
-export async function fetchCompensationData(userId: string): Promise<CompensationResult> {
+export async function fetchCompensationData(userId: string): Promise<CompensationData> {
   const now = new Date();
-
-  // 1) 가장 긴 window(365일) 기간의 records 한 번에 조회
   const since = new Date(now);
-  since.setDate(since.getDate() - 365);
+  since.setDate(since.getDate() - 365);   // 안내에 쓰는 가장 긴 기간
 
   const [recordsRes, profileRes] = await Promise.all([
     supabase
@@ -95,40 +52,25 @@ export async function fetchCompensationData(userId: string): Promise<Compensatio
       .eq('id', userId)
       .single(),
   ]);
+  if (recordsRes.error) throw recordsRes.error;
 
   const records = recordsRes.data ?? [];
   const livestock_count: number = profileRes.data?.livestock_count ?? 0;
   const farm_types: string[]   = profileRes.data?.farm_types ?? [];
 
-  // 2) 규칙별 체크
-  const rules: RuleResult[] = PENALTY_RULES.map(rule => {
+  const hints: RecordHint[] = PENALTY_ACTS.filter(a => a.hint).map(a => {
     const cutoff = new Date(now);
-    cutoff.setDate(cutoff.getDate() - rule.windowDays);
-    const matching = records.filter(
-      r => r.type === rule.recordType && new Date(r.created_at) >= cutoff
-    );
-    return { rule, hasRecord: matching.length > 0, recordCount: matching.length };
+    cutoff.setDate(cutoff.getDate() - a.hint!.windowDays);
+    const matching = records.filter(r => r.type === a.hint!.recordType && new Date(r.created_at) >= cutoff);
+    return { actId: a.id, label: a.hint!.label, hasRecord: matching.length > 0, recordCount: matching.length };
   });
 
-  // 3) 감액 합산
-  const deductTotal = rules.reduce(
-    (acc, r) => acc + (r.hasRecord ? 0 : r.rule.deductPct),
-    0
-  );
-  const compensationRate = Math.max(0, 100 - deductTotal);
-
-  // 4) 예상 금액 (사육두수·축종 있을 때만)
-  let estimatedAmount: number | null = null;
-  let maxAmount: number | null = null;
-
+  let appraisal: number | null = null;
   if (livestock_count > 0 && farm_types.length > 0) {
     const unitPrice = ANIMAL_UNIT_PRICE[farm_types[0]] ?? ANIMAL_UNIT_PRICE['기타'];
-    const marketTotal = unitPrice * livestock_count;
-    maxAmount       = Math.round(marketTotal * GOV_RATE);
-    estimatedAmount = Math.round(maxAmount * compensationRate / 100);
+    appraisal = unitPrice * livestock_count;
   }
-
-  return { compensationRate, deductTotal, rules, estimatedAmount, maxAmount, livestockCount: livestock_count, farmTypes: farm_types };
+  return { appraisal, hints, livestockCount: livestock_count, farmTypes: farm_types };
 }
 
 // ─── 금액 포맷 헬퍼 ──────────────────────────────────────────

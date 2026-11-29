@@ -1,9 +1,15 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { groundingRules } from '../_shared/grounding.ts';
+import { groundingRules, normalizeLawText } from '../_shared/grounding.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
+
+// 요청 전체 시간 예산 (Codex 검수 #7, 2026-11-29 — consultant-rag와 같은 60초)
+//   생성 모델은 요청 시작 후 60초 안에서만 부른다(_shared/llm.ts deadline: 남은 시간이 5초 미만이면 다음 공급자를 안 부름).
+//   임베딩 호출은 10초 제한. 법령해석 API는 원래 5초 제한.
+const REQUEST_BUDGET_MS = 60_000;
+const EMBED_TIMEOUT_MS = 10_000;
 
 // 요청 body.category로 프롬프트를 고른다. 없거나 모르는 값이면 legal(기존 동작)
 //   legal      : 법령·보상금 안내 (기존 프롬프트 그대로)
@@ -64,6 +70,7 @@ async function embedQuery(text: string): Promise<number[]> {
         content: { parts: [{ text }] },
         outputDimensionality: 768,
       }),
+      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
     }
   );
   await assertGeminiOk(res, '임베딩');
@@ -75,7 +82,15 @@ async function embedQuery(text: string): Promise<number[]> {
 async function searchDocs(question: string): Promise<string> {
   const supabase = adminClient();
 
-  const embedding = await embedQuery(question);
+  // 임베딩 시간 초과·오류는 자료 없이 답한다(#7). 한도 초과(429)는 그대로 던져 429로 돌려준다
+  let embedding: number[];
+  try {
+    embedding = await embedQuery(question);
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;
+    console.error(`[legal-rag] 임베딩 실패, 자료 없이 답함: ${(e as Error)?.message ?? e}`);
+    return '관련 법령 정보를 찾지 못했습니다.';
+  }
 
   const { data, error } = await supabase.rpc('search_legal_docs', {
     query_embedding: embedding,
@@ -86,14 +101,14 @@ async function searchDocs(question: string): Promise<string> {
   if (!data || data.length === 0) return '관련 법령 정보를 찾지 못했습니다.';
 
   return (data as any[])
-    .map((row, i) => `[${i + 1}] (출처: ${row.source})\n${row.chunk}`)
+    .map((row, i) => `[${i + 1}] (출처: ${row.source})\n${normalizeLawText(String(row.chunk ?? ''))}`)
     .join('\n\n');
 }
 
 // ── 3단계-B: CCTV·방역일지 답변 생성 (multimodal) ──────────────────
 // 보상금이 아니라 기록·시설 의무에 초점. 근거 없으면 모른다고 답하는 규칙은 consultant-rag와 같다.
 // 법령 수치를 프롬프트에 박아 두지 않는다(자료에 있는 내용만 답하게 하려는 것).
-async function generateRecordkeepingAnswer(question: string, context: string): Promise<LlmResult> {
+async function generateRecordkeepingAnswer(question: string, context: string, deadline: number): Promise<LlmResult> {
   const hasContext = context && context.length > 50;
   const prompt = `당신은 축산 농가의 방역 기록 의무를 안내하는 도우미입니다. 다루는 주제는 방역일지(소독 기록) 작성 항목, CCTV 설치·영상 보관 기준, 농장 출입자·출입 차량 기록 의무입니다.
 ${hasContext ? `\n=== 법령·지침 자료 ===\n${context}\n================\n` : '\n(제공된 법령·지침 자료 없음)\n'}
@@ -109,7 +124,7 @@ ${groundingRules('법령·지침 자료(기록 항목, 보관 기간, 설치 위
 - 별표(*), 샵(#), 대시(-) 등 마크다운 기호 쓰지 말 것
 - 인사말 없이 바로 답변`;
 
-  const r = await llmGenerateDetailed('text', 'legal-rag:multimodal', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1 });
+  const r = await llmGenerateDetailed('text', 'legal-rag:multimodal', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1, deadline });
   const text = r.text
     .replace(/\*\*/g, '').replace(/##/g, '')
     .replace(/^(어르신[,!\s]*|농장주님[,!\s]*|안녕하세요[,!\s]*)+/g, '')
@@ -118,7 +133,7 @@ ${groundingRules('법령·지침 자료(기록 항목, 보관 기간, 설치 위
 }
 
 // ── 3단계-A: Gemini로 법령 답변 생성 (legal, 기존 동작) ─────────────
-async function generateAnswer(question: string, context: string): Promise<LlmResult> {
+async function generateAnswer(question: string, context: string, deadline: number): Promise<LlmResult> {
   const hasContext = context && context.length > 50;
   const prompt = `당신은 축산 농가를 돕는 가축방역 안내 도우미입니다.
 ${hasContext ? `\n=== 법령 자료 ===\n${context}\n================\n` : '\n(제공된 법령 자료 없음)\n'}
@@ -134,7 +149,7 @@ ${groundingRules('법령 자료')}
 
 
 
-  const r = await llmGenerateDetailed('text', 'legal-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature: 0.1 });
+  const r = await llmGenerateDetailed('text', 'legal-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature: 0.1, deadline });
   const text = r.text
     .replace(/\*\*/g, '').replace(/##/g, '')
     .replace(/^(어르신[,!\s]*|농장주님[,!\s]*|안녕하세요[,!\s]*)+/g, '')
@@ -157,6 +172,7 @@ Deno.serve(async (req) => {
   const auth = await requireUser(req, { 'Access-Control-Allow-Origin': '*' });
   if (!auth.ok) return auth.response;
 
+  const deadline = Date.now() + REQUEST_BUDGET_MS;
   try {
     const body = await req.json();
     const question = body?.question;
@@ -171,8 +187,8 @@ Deno.serve(async (req) => {
       ? `${context}\n\n=== 농식품부 법령해석 ===\n${lawInterp}`
       : context;
     const r = category === 'multimodal'
-      ? await generateRecordkeepingAnswer(question, enrichedContext)
-      : await generateAnswer(question, enrichedContext);
+      ? await generateRecordkeepingAnswer(question, enrichedContext, deadline)
+      : await generateAnswer(question, enrichedContext, deadline);
 
     // provider·model: 실제로 답한 공급자·모델, modelFallback: 대체 모델로 답했는지
     return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, context: enrichedContext, category }), {

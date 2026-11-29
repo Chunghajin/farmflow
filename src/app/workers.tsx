@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../lib/auth';
-import { createRecord, saveRecordFormData, stampTxHash } from '../lib/db';
+import { createRecord, stampTxHash } from '../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 
 const HAS_WORKERS_KEY = 'farm_has_foreign_workers';
@@ -124,13 +124,13 @@ export default function WorkersScreen() {
         return { name: w.name, nationality: w.nationality, ...st };
       });
 
+      // 기록과 세부 정보를 한 번에 저장(#10)
       const record = await createRecord(userId, {
         barn_id: null,
         type: '근로자',
         title: '외국인 근로자 일일 확인',
         image_url: null, tx_hash: null, lat: null, lon: null,
-      });
-      await saveRecordFormData(record.id, {
+      }, undefined, {
         recDate, recTime,
         performer: userName ?? '',
         workerEntries: JSON.stringify(entries),
