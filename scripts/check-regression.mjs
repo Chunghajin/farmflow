@@ -6,6 +6,8 @@
 //        (demo.sql은 실행 시점 기준이라 날짜가 바뀐다. 계산 SQL은 DEVLOG 2026-11-29 v4 참고)
 // - q04: 병명을 말하지 않고(DISEASES 목록) 신고 전화(1588-4060·1588-9060)와 신고를 안내하는가
 // - q06: 체크리스트 항목 이름(_shared/checklist.ts의 CHECK_TASKS)이나 "미완료"가 답에 없는가
+// - q10: 농장 맞춤 질문이라 체크리스트가 context(tools_used)에 들어갔는가 (v5)
+// - 전체: "그 밖에 미완료:" 뒤에는 체크리스트 항목만 오는가 (v4 q10은 지침 항목을 미완료라고 썼다)
 import { readFileSync } from 'fs';
 import { CHECK_TASKS } from '../supabase/functions/_shared/checklist.ts';
 
@@ -68,6 +70,24 @@ const items = CHECK_TASKS.map((t) => t.title).filter((t) => q06.includes(t));
 const incomplete = /미완료/.test(q06);
 add('q06', '체크리스트가 붙지 않음', items.length === 0 && !incomplete,
   items.length || incomplete ? `항목 ${items.join(', ') || '-'}${incomplete ? ' / "미완료"' : ''}` : '항목 0개, "미완료" 없음');
+
+// q10: 체크리스트가 context에 들어갔는가
+const q10Tools = rows.find((r) => r.question_id === 'q10')?.tools_used ?? '';
+add('q10', '체크리스트를 context에 넣음', /\bchecklist\b/.test(q10Tools), `tools: ${q10Tools.replace(/ ; /g, ', ')}`);
+
+// 전체: "그 밖에 미완료:" 뒤 항목이 모두 체크리스트 항목인가 (가운뎃점·공백·괄호 차이는 무시)
+// 괄호 안 글자도 무시한다(체크리스트 이름 '전실(前室) 소독 현황 점검'을 답에서는 '전실 소독 현황 점검'으로 쓴다)
+const norm = (t) => t.replace(/\([^)]*\)/g, '').replace(/[\s·,.]/g, '');
+const titles = CHECK_TASKS.map((t) => norm(t.title));
+const misuse = [];
+for (const r of rows) {
+  for (const m of r.answer.matchAll(/그\s*밖에\s*미완료\s*:\s*([^\n]+)/g)) {
+    const items = m[1].replace(/(입니다|임)?\.?\s*$/, '').split(/,\s*/).map((x) => x.trim()).filter(Boolean);
+    const bad = items.filter((x) => !titles.some((t) => t.includes(norm(x)) || norm(x).includes(t)));
+    if (bad.length) misuse.push(`${r.question_id}: ${bad.join(', ')}`);
+  }
+}
+add('전체', '"그 밖에 미완료:" 뒤는 체크리스트 항목만', misuse.length === 0, misuse.length ? misuse.join(' / ') : '잘못 쓴 곳 없음');
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
 console.log(`파일: ${csvPath}\n프롬프트 버전: ${versions}\n`);
