@@ -8,8 +8,13 @@
 //   Gemini API의 gemma-4-31b-it는 음성 입력을 받지 않는다(400 "Audio input modality is not enabled").
 //   형식: "공급자:모델"을 쉼표로. 공급자를 빼면 gemini-로 시작하는 모델은 gemini, 그 밖은 ysai로 본다.
 //   키(YSAI_API_KEY, GEMINI_KEY)가 없는 공급자는 건너뛴다.
-// 대체 조건: 429(한도), 500·502·503·504(서버 오류·과부하), 시간 초과, 연결 오류.
-//   400·401·403·404 같은 요청·인증 문제는 다음 공급자에서도 대개 같으므로 대체하지 않고 바로 실패한다.
+// 대체 조건: 429(한도), 500·502·503·504(서버 오류·과부하), 시간 초과, 연결 오류,
+//   401·403(그 공급자의 키 문제. 다른 공급자는 키가 달라 성공할 수 있다),
+//   HTTP 200이어도 답이 비었거나(empty) 출력 한도에서 잘린 답(truncated: ysai finish_reason "length", Gemini "MAX_TOKENS").
+//   400·404 같은 요청 문제는 다음 공급자에서도 대개 같으므로 대체하지 않고 바로 실패한다.
+//   (2026-11-29 Codex 검수 반영: 200 빈 답·잘린 답, 401·403 추가)
+// 요청 전체 시간 예산: call.deadline(epoch ms)을 주면 공급자마다 시간 제한을 남은 시간 안으로 줄이고,
+//   남은 시간이 MIN_ATTEMPT_MS(5초)보다 적으면 다음 공급자를 부르지 않는다(consultant-rag는 요청 시작 후 60초).
 // 시간 제한: 한 번 호출에 LLM_TIMEOUT_MS(기본 20초).
 //   예외: Gemini API의 gemma-* 는 LLM_TIMEOUT_MS_GEMMA(기본 45초). 2026-11-28 측정에서 성공한 호출이 22.9~27.4초 걸려
 //   20초로는 항상 시간 초과였다. 텍스트 체인 최악의 경우 20+20+45 = 약 85초(함수 한도 150초 안).
@@ -43,7 +48,16 @@ const DEFAULT_GEMMA_TIMEOUT_MS = 45_000;
 const DEFAULT_YSAI_BASE = 'https://ysai.yonsei.ac.kr/api/v1';
 // 생각(추론) 토큰도 출력 한도 안에서 쓰이므로, 생각이 켜진 호출은 답 길이 제한에 이만큼 여유를 더한다
 const THINKING_HEADROOM_TOKENS = 1024;
-const RETRYABLE = new Set<number | string>([429, 500, 502, 503, 504, 'timeout', 'network']);
+const RETRYABLE = new Set<number | string>([401, 403, 429, 500, 502, 503, 504, 'timeout', 'network', 'empty', 'truncated']);
+const MIN_ATTEMPT_MS = 5_000;
+const TRUNCATED_REASONS = new Set(['length', 'MAX_TOKENS']);
+
+// HTTP 200 응답이 쓸 수 있는 답인가. 아니면 실패 상태('empty' | 'truncated')
+export function unusableReason(text: string, finishReason: string | null): 'empty' | 'truncated' | null {
+  if (!text.trim()) return 'empty';
+  if (finishReason && TRUNCATED_REASONS.has(finishReason)) return 'truncated';
+  return null;
+}
 
 const env = (name: string) => (Deno.env.get(name) ?? '').trim();
 
@@ -93,6 +107,7 @@ export type LlmCall = {
   parts: LlmPart[];
   maxOutputTokens: number;   // 답(텍스트) 길이 제한. 생각 여유는 여기서 더한다
   temperature?: number;
+  deadline?: number;         // 요청 전체 시간 예산의 끝(epoch ms). 없으면 공급자별 시간 제한만
 };
 export type LlmResult = {
   text: string;
@@ -103,7 +118,7 @@ export type LlmResult = {
 
 type Attempt =
   | { ok: true; text: string }
-  | { ok: false; status: number | 'timeout' | 'network' | 'no_key'; retryAfterSec: number | null };
+  | { ok: false; status: number | 'timeout' | 'network' | 'no_key' | 'empty' | 'truncated' | 'budget'; retryAfterSec: number | null };
 
 // OpenAI 호환 메시지: 텍스트만이면 문자열, 이미지가 있으면 content 배열(image_url에 data URL)
 export function toOpenAiContent(parts: LlmPart[]): string | unknown[] {
@@ -185,13 +200,14 @@ async function attemptOnce(label: string, kind: LlmKind, entry: ChainEntry, inde
       },
     }));
   };
+  const timeoutMs = call.deadline ? Math.min(timeoutMsFor(entry), Math.max(1, call.deadline - started)) : timeoutMsFor(entry);
   const req = buildRequest(entry, call);
   if (!req) {
     log('no_key');
     return { ok: false, status: 'no_key', retryAfterSec: null };
   }
   try {
-    const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(timeoutMsFor(entry)) });
+    const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) {
       log(res.status);
       const ra = Number(res.headers.get('retry-after'));
@@ -201,24 +217,35 @@ async function attemptOnce(label: string, kind: LlmKind, entry: ChainEntry, inde
     }
     const parsed = parseResponse(entry.provider, await res.json());
     const { text, ...usage } = parsed;
+    const bad = unusableReason(text, usage.finishReason);
+    if (bad) {
+      log(bad, usage);
+      console.error(`[${label}] ${entry.provider}:${entry.model} 200이지만 ${bad === 'empty' ? '빈 답' : '출력 한도에서 잘린 답'} (finishReason ${usage.finishReason})`);
+      return { ok: false, status: bad, retryAfterSec: null };
+    }
     log(res.status, usage);
     return { ok: true, text };
   } catch (e) {
     const name = (e as Error)?.name;
     const timedOut = name === 'TimeoutError' || name === 'AbortError';
     log(timedOut ? 'timeout' : 'network');
-    console.error(`[${label}] ${entry.provider}:${entry.model} ${timedOut ? `시간 초과(${timeoutMsFor(entry)}ms)` : `연결 오류: ${(e as Error)?.message ?? ''}`}`);
+    console.error(`[${label}] ${entry.provider}:${entry.model} ${timedOut ? `시간 초과(${timeoutMs}ms)` : `연결 오류: ${(e as Error)?.message ?? ''}`}`);
     return { ok: false, status: timedOut ? 'timeout' : 'network', retryAfterSec: null };
   }
 }
 
-// 체인 앞에서부터 부른다. 키 없는 공급자는 건너뛰고, 대체 조건(429·5xx·시간 초과·연결 오류)이면 다음으로 넘어간다.
+// 체인 앞에서부터 부른다. 키 없는 공급자는 건너뛰고, 대체 조건(401·403·429·5xx·시간 초과·연결 오류·빈 답·잘린 답)이면 다음으로 넘어간다.
 // 모두 실패하면: 한 번이라도 429였으면 GeminiRateLimitError(→ 클라이언트 "지금 요청이 많아요"), 아니면 `${label} 오류: <상태>` Error.
 // 호출마다 llm_usage 로그를 남긴다: npx supabase@latest logs --remote --search llm_usage
 export async function llmGenerateDetailed(kind: LlmKind, label: string, call: LlmCall): Promise<LlmResult> {
   const chain = llmChain(kind);
   const failures: Extract<Attempt, { ok: false }>[] = [];
   for (let i = 0; i < chain.length; i++) {
+    if (call.deadline && call.deadline - Date.now() < MIN_ATTEMPT_MS) {
+      console.error(`[${label}] 요청 시간 예산을 다 써서 ${chain[i].provider}:${chain[i].model}부터 부르지 않음`);
+      failures.push({ ok: false, status: 'budget', retryAfterSec: null });
+      break;
+    }
     const a = await attemptOnce(label, kind, chain[i], i, call);
     if (a.ok) return { text: a.text, provider: chain[i].provider, model: chain[i].model, fallback: i > 0 };
     failures.push(a);
@@ -228,7 +255,7 @@ export async function llmGenerateDetailed(kind: LlmKind, label: string, call: Ll
   if (limited) throw new GeminiRateLimitError(limited.retryAfterSec);
   const last = [...failures].reverse().find((f) => f.status !== 'no_key');
   if (!last) throw new Error(`${label} 오류: 사용할 수 있는 모델 키가 없습니다`);
-  const s = last.status === 'timeout' ? '시간 초과' : last.status === 'network' ? '연결 오류' : last.status;
+  const s = ({ timeout: '시간 초과', network: '연결 오류', empty: '빈 답', truncated: '잘린 답', budget: '시간 예산 초과' } as Record<string, string>)[String(last.status)] ?? last.status;
   throw new Error(`${label} 오류: ${s}`);
 }
 
