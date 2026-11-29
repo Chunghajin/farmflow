@@ -505,8 +505,9 @@ const styles = StyleSheet.create({
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
   },
+  // 본문(18)에 가깝게(QA 13, 2026-11-30): 11 → 16
   privacyText: {
-    fontSize: 11, color: Semantic.fgSubtle, textAlign: 'center',
+    fontSize: 16, lineHeight: 22, color: Semantic.fgSubtle, textAlign: 'center', paddingHorizontal: Spacing.s4,
     paddingBottom: Spacing.s2, backgroundColor: Semantic.bgSurface,
   },
 

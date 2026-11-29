@@ -56,7 +56,7 @@ export default function QuestionsScreen() {
           </TouchableOpacity>
         </View>
         <View style={styles.privacyRow}>
-          <Ionicons name="lock-closed-outline" size={13} color={Semantic.fgSubtle} />
+          <Ionicons name="lock-closed-outline" size={16} color={Semantic.fgSubtle} />
           <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
         </View>
 
@@ -129,7 +129,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   privacyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.s3 },
-  privacyText: { flex: 1, fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+  privacyText: { flex: 1, fontSize: 16, color: Semantic.fgSubtle, lineHeight: 22 },   // 12 → 16 (QA 13)
   examples: { gap: Spacing.s2 },
   examplesLabel: {
     fontSize: Typography.captionSize,
