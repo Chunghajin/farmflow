@@ -1915,3 +1915,13 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
   - 개인정보 안내가 들어간 AI 질문 탭
   - 확인서 문서(앱 안 QR SVG, 서명 URL 사진). 문서 iframe 안에서 QR `svg`가 있고, 사진 `img`가 `/object/sign/` 주소로 로드된 것을 확인했다.
 - 캡처하다 확인서 영문 부제에 "AUTHENTICITY CERTIFICATE"가 남은 것을 발견했다(#4에서 놓침). "CONFIRMATION"으로 바꿨다. 해시 설명의 "사진 URL"은 "사진 주소"로 바꿨다(새 기록은 저장 경로).
+
+### PR #3 머지와 운영 확인 (migration 015 적용 전)
+- PR #3은 Vercel Preview 성공 후 merge commit(`d7126d9`)으로 머지했다. Production 배포도 성공했다.
+- **운영 번들**
+  - 들어감: `createSignedUrls` 2곳, "FARMFLOW QUARANTINE RECORD CONFIRMATION", QR `svg`(aria-label), 개인정보 안내
+  - 없음(0건): `qrserver`, "AUTHENTICITY CERTIFICATE", `sb_secret_`
+- **운영 사이트**(데모 계정, 버킷은 아직 공개)
+  - 기록 목록·상세 사진이 `/object/sign/` 서명 URL로 로드됐다(480px).
+  - 확인서는 "확인 코드가 다시 계산한 값과 같아요"로 나왔다.
+- 다음 단계: 사용자에게 알리고 015(버킷 비공개)를 적용한 뒤, 운영에서 네 가지를 확인한다.
