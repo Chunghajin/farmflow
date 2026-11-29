@@ -2122,3 +2122,20 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
   - "질서위반행위규제법 제16조~제21조 과태료 사전통지·부과·이의제기 (2026.10.2 시행)"
 - `legal_docs`에는 문서 종류 칸이 없어 consultant도 같은 문서를 검색한다. 적재한 뒤 consultant 회귀를 다시 돌려 q05 등이 흐트러지지 않는지 본다.
 - Gemini 키(키체인 `farmflow-gemini-key`)가 없어 적재는 아직 하지 않았다.
+
+### 별표 2(2026.4.21) ↔ 살처분보상금_감액기준.txt(2015) ↔ 앱 감액 % 비교 (고치기 전, 사용자 확인 대기)
+- **기존 txt는 2015년 기준이라 최신 별표 2와 다른 항목이 많다.**
+  - 이 txt는 `legal_docs`에 들어 있어 consultant q05 답의 근거가 된다. v6 q05는 "신고 1~4일 지연 20%"를 썼는데, 이것은 2015년 기준이다.
+  - 최신 별표 2는 지연 일수별로 다음날 10%, 다음다음날 20%, 3일째 30%, 4일 이후 40%다.
+- **앱 체크리스트 감액 %**(`_shared/checklist.ts`)와 보상금 계산기(`src/lib/compensation.ts`)는 별표 2에 직접 대응하는 항목이 없거나 비율이 다른 것이 있다. 표는 사용자 보고에 있다.
+
+### Codex #7·#10 확인 (확인만)
+- **#7 시간 예산은 consultant-rag에만 있다.**
+  - defense-rag: LLM을 최대 3번 연달아 부르는데(grade → rewrite → answer) `deadline`이 없다. 공급자 체인 최악 85초 × 3이라 함수 한도 150초를 넘을 수 있다.
+  - legal-rag: LLM을 1번 부르지만 `deadline`이 없다.
+  - 두 함수 모두 법령해석 API는 5초 제한이 있다. 임베딩 호출에는 시간 제한이 없다(consultant는 10초).
+- **#10 기록과 세부 정보가 한 번에 저장되지 않는다.**
+  - `createRecord`(insert)와 `saveRecordFormData`(update)가 따로 나가는 두 요청이다. 두 번째가 실패하면 기록만 있고 세부 정보(form_data)가 없는 행이 남는다.
+  - 해당 화면 7곳: captured 차량·체크리스트 항목, checklist 저장, guided-capture, health-check, workers, education
+  - 더 큰 문제: `saveRecordFormData`가 Supabase의 `error`를 확인하지 않고 throw하지 않는다. 그래서 2차 검수 #10에서 넣은 실패 표시(체크리스트 저장 실패 안내, guided-capture의 "n건 연결 실패")가 세부 정보 저장 실패에는 동작하지 않는다.
+  - `stampTxHash`도 세 번째 요청이고 결과를 확인하지 않는다.
