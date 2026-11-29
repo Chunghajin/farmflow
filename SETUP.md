@@ -212,7 +212,6 @@ for fn in ai-assist consultant-rag legal-rag defense-rag graph-rag realtime-noti
 done
 ```
 
-- `test-law-api`는 개발용이라 배포하지 않습니다.
 - 기본 설정(`verify_jwt` 켜짐)으로 배포합니다. 게이트웨이는 `apikey`·`Authorization`이 둘 다 없으면 막고(`UNAUTHORIZED_NO_AUTH_HEADER`), 사용자 JWT는 서명을 확인하지만, 새 키(publishable·secret)는 `apikey` 헤더로만 와도 그대로 통과시킵니다(2026-11-27 호출 확인). 그래서 게이트웨이를 **인증 수단으로 보지 않고** 모든 함수가 함수 안에서 직접 인증합니다.
   - 로그인이 필요한 함수: `_shared/auth.ts`의 `requireUser`/`getUserId`가 `auth.getUser`로 사용자 JWT를 확인합니다. API 키만 보낸 요청은 401입니다.
   - `send-push`: 요청의 `apikey`(또는 Bearer)가 프로젝트 secret 키와 정확히 같을 때만 동작합니다.

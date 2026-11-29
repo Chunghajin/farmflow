@@ -1,12 +1,22 @@
-import { ScrollView, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useState } from 'react';
+import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { RAG_CATEGORIES } from '../../lib/rag-categories';
+import { EXAMPLE_QUESTIONS, PRIVACY_HINT, ROUTE_INFO } from '../../lib/qa-router';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 
+// 질문창 하나 + 예시 질문. 어느 기능이 답할지는 qa-chat이 질문 내용으로 정한다(src/lib/qa-router.ts)
 export default function QuestionsScreen() {
   const router = useRouter();
+  const [input, setInput] = useState('');
+
+  const ask = (text: string) => {
+    const q = text.trim();
+    if (!q) return;
+    setInput('');
+    router.push({ pathname: '/qa-chat', params: { q } } as any);
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -14,33 +24,57 @@ export default function QuestionsScreen() {
         <Text style={styles.headerTitle}>AI 상담</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 안내 문구 */}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={styles.intro}>
           <Text style={styles.introTitle}>무엇이든 물어보세요</Text>
-          <Text style={styles.introSub}>방역, 법령, 질병 항목을 고르고 입력하면 바로 답변해 드립니다.</Text>
+          <Text style={styles.introSub}>
+            질문 내용을 보고 {ROUTE_INFO.consultant.label}·{ROUTE_INFO.graph.label}·{ROUTE_INFO.defense.label} 중 알맞은 곳이 답해 드립니다.
+          </Text>
         </View>
 
-        {/* 카테고리 목록 */}
-        <View style={styles.list}>
-          {RAG_CATEGORIES.map(cat => (
-            <TouchableOpacity
-              key={cat.id}
-              style={[styles.card, Shadow.sm]}
-              activeOpacity={0.8}
-              onPress={() => router.push(`/qa-chat?id=${cat.id}` as any)}
-            >
-              <View style={[styles.iconBox, { backgroundColor: cat.accentSoft }]}>
-                <Ionicons name={cat.icon as any} size={26} color={cat.accent} />
-              </View>
-              <View style={styles.cardBody}>
-                <Text style={styles.cardTitle}>{cat.title}</Text>
-                <Text style={styles.cardDesc}>{cat.description}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={Semantic.fgPlaceholder} />
+        {/* 질문창 */}
+        <View style={[styles.inputCard, Shadow.sm]}>
+          <TextInput
+            style={styles.textInput}
+            value={input}
+            onChangeText={setInput}
+            placeholder="방역, 법령, 질병 — 뭐든 물어보세요"
+            placeholderTextColor={Semantic.fgPlaceholder}
+            multiline
+            maxLength={500}
+            returnKeyType="send"
+            onSubmitEditing={() => ask(input)}
+          />
+          <TouchableOpacity
+            style={[styles.sendBtn, { backgroundColor: input.trim() ? Semantic.colorBrand : Semantic.bgSubtle }]}
+            onPress={() => ask(input)}
+            disabled={!input.trim()}
+            accessibilityLabel="질문 보내기"
+            activeOpacity={0.8}
+          >
+            <Ionicons name="send" size={18} color={input.trim() ? '#fff' : Semantic.fgPlaceholder} />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.privacyRow}>
+          <Ionicons name="lock-closed-outline" size={13} color={Semantic.fgSubtle} />
+          <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
+        </View>
+
+        {/* 예시 질문 */}
+        <View style={styles.examples}>
+          <Text style={styles.examplesLabel}>이렇게 물어볼 수 있어요</Text>
+          {EXAMPLE_QUESTIONS.map((q) => (
+            <TouchableOpacity key={q} style={styles.exampleBtn} onPress={() => ask(q)} activeOpacity={0.75}>
+              <Ionicons name="chatbubble-ellipses-outline" size={16} color={Semantic.colorBrand} />
+              <Text style={styles.exampleText}>{q}</Text>
             </TouchableOpacity>
           ))}
         </View>
+
+        <TouchableOpacity style={styles.historyBtn} onPress={() => router.push('/qa-chat' as any)} activeOpacity={0.75}>
+          <Ionicons name="time-outline" size={16} color={Semantic.fgSubtle} />
+          <Text style={styles.historyText}>이전 대화 보기</Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -75,32 +109,56 @@ const styles = StyleSheet.create({
     color: Semantic.fgSubtle,
     lineHeight: 22,
   },
-  list: { gap: Spacing.s3 },
-  card: {
+  inputCard: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.s3,
+    alignItems: 'flex-end',
+    gap: 10,
     backgroundColor: Semantic.bgSurface,
     borderRadius: Radius.lg,
-    padding: Spacing.s4,
+    padding: Spacing.s3,
   },
-  iconBox: {
-    width: 52,
-    height: 52,
+  textInput: {
+    flex: 1, minHeight: 44, maxHeight: 140,
+    backgroundColor: Semantic.bgCanvas, borderRadius: Radius.md,
+    paddingHorizontal: 14, paddingVertical: 10,
+    fontSize: Typography.bodySize, color: Semantic.fgDefault,
+    borderWidth: 1.5, borderColor: Semantic.hairline,
+  },
+  sendBtn: {
+    width: 44, height: 44, borderRadius: 22,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  privacyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.s3 },
+  privacyText: { flex: 1, fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+  examples: { gap: Spacing.s2 },
+  examplesLabel: {
+    fontSize: Typography.captionSize,
+    fontWeight: '600',
+    color: Semantic.fgSubtle,
+  },
+  exampleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Semantic.bgSurface,
     borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Semantic.hairline,
+    paddingHorizontal: Spacing.s3,
+    paddingVertical: 12,
+  },
+  exampleText: {
+    flex: 1,
+    fontSize: Typography.bodySize - 1,
+    color: Semantic.fgDefault,
+    lineHeight: 21,
+  },
+  historyBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    flexShrink: 0,
+    gap: 6,
+    paddingVertical: Spacing.s2,
   },
-  cardBody: { flex: 1, gap: 4 },
-  cardTitle: {
-    fontSize: Typography.bodyLgSize - 1,
-    fontWeight: '700',
-    color: Semantic.fgDefault,
-  },
-  cardDesc: {
-    fontSize: Typography.captionSize,
-    color: Semantic.fgSubtle,
-    lineHeight: 18,
-  },
+  historyText: { fontSize: Typography.captionSize, fontWeight: '600', color: Semantic.fgSubtle },
 });

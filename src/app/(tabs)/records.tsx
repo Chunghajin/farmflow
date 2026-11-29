@@ -217,7 +217,7 @@ function buildMonthlyHtml(year: number, month: number, monthItems: DbRecord[]): 
   <tbody>${rows}</tbody>
 </table>
 </div>
-<div class="footer">FarmFlow · SHA-256 무결성 보증 · ${now} 생성</div>
+<div class="footer">FarmFlow · ${now} 생성</div>
 </div>
 </body></html>`;
 }

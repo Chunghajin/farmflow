@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { kstDateString } from '../lib/kst';
 import { ScrollView, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -81,7 +82,7 @@ function dateLabel(dateStr: string): string {
   const d = parseDateStr(dateStr);
   if (!d) return dateStr; // 파싱 실패 시 원본 그대로
   const today = new Date();
-  const fmt = (dt: Date) => dt.toISOString().slice(0, 10);
+  const fmt = (dt: Date) => kstDateString(dt);   // 한국 시간 기준으로 오늘·어제 비교
   if (fmt(d) === fmt(today)) return '오늘';
   if (fmt(d) === fmt(new Date(today.getTime() - 86400000))) return '어제';
   if (d.getFullYear() !== today.getFullYear()) {

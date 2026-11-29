@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { bearerUserToken, publishableKey } from '../_shared/auth.ts';
+import { isAllowedPushEndpoint } from '../_shared/urls.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 
@@ -38,6 +39,13 @@ Deno.serve(async (req) => {
   const { endpoint, p256dh, auth } = await req.json();
   if (!endpoint || !p256dh || !auth) {
     return new Response(JSON.stringify({ error: 'Missing fields' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  // 알려진 Web Push 서비스 주소만 저장한다 (Codex 검수 #2: send-push가 임의 주소로 요청을 보내지 않게)
+  if (!isAllowedPushEndpoint(endpoint) || typeof p256dh !== 'string' || typeof auth !== 'string' || p256dh.length > 200 || auth.length > 100) {
+    return new Response(JSON.stringify({ error: 'Unsupported push endpoint' }), {
       status: 400,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

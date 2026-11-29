@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { kstDateString, kstDayRangeUtc } from './kst';
 import { useNotifStore, type AppNotif } from './notification-store';
 import { supabase } from './supabase';
 
@@ -67,14 +68,18 @@ async function runDailyCheck(
   userId: string,
   upsertNotif: (n: AppNotif) => void,
 ) {
-  const today = new Date().toISOString().slice(0, 10);
+  // 오늘은 한국 시간 기준 (UTC로 자르면 0~9시에 어제 기록을 본다)
+  const today = kstDateString();
+  const range = kstDayRangeUtc(today);
 
-  const { data: records } = await supabase
+  const { data: records, error } = await supabase
     .from('records')
     .select('type')
     .eq('user_id', userId)
-    .gte('created_at', `${today}T00:00:00.000Z`)
-    .lte('created_at', `${today}T23:59:59.999Z`);
+    .gte('created_at', range.start)
+    .lt('created_at', range.end);
+  // 조회 실패를 "기록 없음"으로 보고 잘못된 알림을 띄우지 않는다
+  if (error) return;
 
   const types = new Set((records ?? []).map((r: any) => r.type));
 

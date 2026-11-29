@@ -1588,3 +1588,195 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - 4건 모두 ysai:solar-open2가 답했고 대체는 0건이다.
 - 모델이 표를 직접 세게 두지 않고 코드에서 답에 필요한 값을 계산해 넣으니, 두 온도 모두 정답이 됐다. 체크리스트 정렬(11/28)과 같은 접근이다.
 - 다음 개선 후보: 내부 섹션 이름을 그대로 말하지 않게 하기, 지난 날짜에 "작성해야" 같은 표현 막기
+
+### 7단계: Vercel 새 프로젝트, main 머지, Actions 확인
+
+#### Vercel
+- 사용자 계정(mike, Hobby)에 새 프로젝트 `farmflow`를 만들고(`vercel project add`, `vercel link`) GitHub 저장소 `Chunghajin/farmflow`와 연결했다(`vercel git connect`).
+  - 옛 배포는 현욱 계정의 프로젝트라 쓰지 않는다.
+  - `vercel link`가 `.env.local`(VERCEL_OIDC_TOKEN만 있음)을 만들고 `.gitignore`에 `.env*`를 추가했다. 기존 `.gitignore`가 이미 `.env*.local`과 `.env`를 무시하고 있어서, 추가된 줄은 되돌렸다.
+- 환경변수(Production·Preview)
+  - `EXPO_PUBLIC_SUPABASE_URL=https://sasndarabdxbclkoeoqy.supabase.co`
+  - `EXPO_PUBLIC_SUPABASE_ANON_KEY`: publishable 키를 CLI에서 파이프로 넘겼다(화면 출력 없음).
+  - `vercel env pull`로 임시 파일에 받아 URL과 키 종류(publishable, 46자)를 확인한 뒤 지웠다.
+  - 첫 시도는 셸 명령 실수로 입력이 비어 실패했고, 두 번째 시도에서 정상값이 들어갔다.
+  - `EXPO_PUBLIC_VAPID_PUBLIC_KEY`는 아직 넣지 않았다. 사용자가 `.env`에 새 VAPID 공개 키를 넣으면 그 값으로 넣고 재배포한다.
+- **발견: PR Preview 배포 실패**. 메시지는 "GitHub couldn't verify an account for the commit"이었다.
+  - 원인: 이 저장소에 `git config user.email`이 없어서, 102개 커밋의 작성자 이메일이 `…@jeonghajin-ui-MacBookAir.local`(컴퓨터 이름)이었다. Vercel Hobby는 커밋 작성자를 GitHub 계정으로 확인할 수 있어야 Git 연동 배포를 한다.
+  - main Production은 GitHub에서 만든 merge commit(작성자 Chunghajin, noreply 주소)이라 통과했다.
+  - 앞으로 Preview까지 되려면 `git config user.email`을 GitHub에 등록된 주소(또는 GitHub noreply 주소)로 설정해야 한다(사용자 결정 필요).
+
+#### main 머지
+- PR #1(`hajin/upgrade` → `main`, 102커밋)을 만들고 merge commit으로 합쳤다(2026-11-28 11:56 KST). main에만 있던 커밋은 없었다.
+- Production 배포: 성공. 운영 주소는 https://farmflow-seven.vercel.app 이다. `farmflow.vercel.app`은 다른 사람의 프로젝트다. `farmflow-mikechung0918.vercel.app`은 배포 보호(302)가 걸려 있다.
+- 운영 번들 확인 (entry 번들 2.3MB)
+  - 새 Supabase 주소 3곳, 옛 주소(ykgsnvlxtpujcxpvafdp) 0곳
+  - publishable 키 1개(공개 값)
+  - secret 키, Gemini(AIza…), 교내 LLM(sk-…), legacy JWT 모두 0개
+  - 데모 비밀번호는 들어 있다(로그인 화면 공개용).
+
+#### GitHub Actions (main, 수동 실행)
+| 워크플로 | 결과 |
+|---|---|
+| Supabase Keep-Alive | 성공 (notices 조회 200) |
+| Scrape Notices | 성공. 새 공지 1건 저장, `notices` 축산원 8·농식품부 8·질병 발생 3. 요약은 교내 LLM 체인(대체 표시 없음) |
+| Daily Push Notifications | 성공. `{"sent":0,"message":"no subscriptions"}`, secret 키 `apikey` 인증 통과 |
+
+- 이제 예약 실행(cron)도 main의 새 워크플로로 돈다.
+
+#### 남은 일
+- [ ] 사용자: `.env`를 새 URL, publishable 키, 새 VAPID 공개 키로 바꾸기 → 로컬 `npm run web` 확인
+- [ ] `EXPO_PUBLIC_VAPID_PUBLIC_KEY`를 Vercel에 넣고 재배포 → 푸시 구독 확인
+- [ ] `git config user.email` 설정(Preview 배포용)
+- [ ] 8단계 확인 체크리스트(운영 사이트에서 회원가입·로그인·Q&A·사진 업로드)
+
+#### 7단계 후속 (같은 날)
+- `.env`
+  - `EXPO_PUBLIC_SUPABASE_URL`을 새 주소로 바꿨다.
+  - `EXPO_PUBLIC_SUPABASE_ANON_KEY`에 publishable 키를 CLI에서 받아 바로 써 넣었다(화면 출력 없음).
+  - `EXPO_PUBLIC_VAPID_PUBLIC_KEY`는 아직 옛 값이다. 사용자 메시지에 키 대신 안내 문구가 와서, 키를 받으면 넣는다.
+  - `.env.local`(Vercel CLI가 만든 파일, VERCEL_OIDC_TOKEN만 있음)에는 `EXPO_PUBLIC_` 값이 없어 `.env`를 덮어쓰지 않는다.
+- git: 이 저장소에만 `user.email`을 GitHub noreply 주소(`<id>+Chunghajin@users.noreply.github.com`)로 설정했다. Vercel Hobby가 커밋 작성자를 확인할 수 있게 하려는 것이다. `user.name`은 설정돼 있지 않다.
+- Vercel CLI 계정: 사용자 `chunghajin`이고 팀은 1개(이름 "mike", 주소용 ID `mikechung0918`, Hobby)다. 개인 계정의 기본 팀으로 보인다. `farmflow` 프로젝트는 이 팀에 있다.
+- VAPID 공개 키
+  - 사용자가 준 키를 확인했다: base64url 87자, 65바이트, 0x04로 시작해 P-256 공개 키 형식이 맞다. SHA-256이 Supabase 시크릿 `VAPID_PUBLIC_KEY`의 digest와 같다(`f97af867…`).
+  - `.env`와 Vercel(Production·Preview)에 넣었다.
+  - Production을 재배포했다(`vercel redeploy`, 새 배포가 farmflow-seven.vercel.app에 연결됨).
+  - 운영 번들에 새 VAPID 키 1곳, 새 Supabase 주소가 들어갔고, 옛 주소와 비밀 키 형식은 0개다.
+- git: 이 저장소에만 `user.name`을 `Chunghajin`으로 설정했다.
+
+## 2026-11-29 (`hajin/upgrade`)
+
+### AI 질문 탭 통합: 질문창 하나 + 키워드 자동 분류
+카드 5개 중에 고르는 대신, 질문창 하나에 묻고 질문 내용으로 Edge Function을 고르게 바꿨다. 서버 함수는 바꾸지 않았다(consultant-rag 프롬프트 버전 `v2-2026-11-28` 그대로).
+
+- 분류(`src/lib/qa-router.ts`, 순수 함수)
+  - 기본은 `consultant-rag`(방역 도우미). AI 평가가 consultant로 돌았으므로 의도가 분명할 때만 다른 곳으로 보낸다.
+  - `defense-rag`: 과태료·이의신청(제기)·행정처분·처분 통지·과징금·벌금
+  - `graph-rag`: 우리 농장 기준 전파 경로·원인, 차량(사료차·분뇨차 등)·사람이 다녀감·위험, 확진 농장과 연결, 우리 농장 감염 위험
+  - 두 의도가 섞이면 consultant: 과태료+전파, 과태료+보상금(보상금 감액은 살처분 보상금 지침 영역)
+  - "○○병은 어떻게 전파되나요?", "잠복기" 같은 일반 질병 지식은 graph가 아니라 consultant로 보낸다. graph-rag의 질병 지식 모드는 근거 자료 없이 답하고, consultant는 지침에서 찾기 때문이다(사용자 결정).
+- 키워드 규칙을 고른 이유(Solar 분류 호출과 비교)
+
+| | 키워드 규칙 | Solar 분류 호출 |
+|---|---|---|
+| 속도 | 0ms | 질문마다 약 0.5~1.5초 추가 |
+| 한도 | 없음 | 교내 LLM 호출이 2배. 교내 LLM이 내려가면 분류부터 실패 |
+| 오분류 | 같은 질문은 항상 같은 결과, 테스트로 고정. 못 잡으면 consultant로 가서 안전 | 같은 질문도 결과가 바뀔 수 있고, 문장으로 분류를 조종할 수 있음 |
+
+- legal·multimodal 카드는 consultant로 합쳤다. consultant가 유사도 기준값·근거 규칙·농장 context를 갖고 평가로 검증됐고(q05 보상금, q06 출입기록부를 지침 근거로 답함), legal-rag만 가진 법령해석례는 `LAW_OC`가 없어 꺼져 있다. `legal-rag`는 배포된 채로 두고 앱에서만 부르지 않는다.
+- 화면
+  - AI 질문 탭: 질문창 + 예시 질문 5개(예전 카드마다 하나) + "이전 대화 보기". 질문은 `qa-chat?q=`로 넘겨 대화 기록을 불러온 뒤 한 번 보낸다.
+  - 답 아래에 답한 기능을 작게 표시한다("방역 도우미가 답했어요", "감염 경로 분석이 답했어요", "과태료 안내가 답했어요"). 메시지에 `route`·`routeReason`을 저장한다.
+  - 대화 기록은 `ff_chat_all_<userId>` 하나. 예전 카테고리별 기록은 지우지 않았다.
+  - 인근 방역 공지는 화면을 열 때 한 번 읽고 graph로 갈 때만 넘긴다(다 읽기 전에 물으면 기다림).
+  - `qa-chat?id=<category>`는 예전처럼 카테고리 고정(개발·확인용).
+  - "다른 기능으로 다시 묻기" 버튼은 이번에 넣지 않았다(사용자 결정).
+- 분류 테스트 `npm run test:router`: 50/50 통과
+  - 평가 질문 q01~q10은 모두 consultant(평가 결과가 새 입구에서도 유효)
+  - 예전 카드 예시 20개: legal 4·consultant 4·multimodal 4 → consultant, defense 4 → defense, epidemiology는 "확진 농장과 연결된 차량", "우리 농장 감염 위험" → graph, "어떻게 전파", "잠복기" → consultant
+  - 경계 사례 14개(애매 3개 → consultant 포함), 예시 버튼 5개가 세 경로를 모두 보여 주는지
+- 화면 확인(로컬 웹, 데모 계정, Playwright)
+  - 예시 버튼 3개를 눌러 경로별로 한 번씩 물었다: graph 6초, defense 4초, consultant 3초. 세 답 모두 아래 표시가 맞게 나왔고 consultant 답에만 "참고한 지침"이 붙었다.
+  - defense는 "제공된 자료로는 확인하기 어렵습니다"로 답했다. `legal_docs`에 과태료 부과기준·이의제기 자료가 없기 때문이다.
+
+#### 남은 일
+- [ ] defense 근거 자료: 사용자가 가축전염병 예방법 시행령 별표(과태료 부과기준)와 질서위반행위규제법 이의제기 조항을 `../sop-docs`에 넣으면 출처·시행일을 제목에 넣어 적재하고, "차량 소독 안 하면 과태료 얼마야?", "이의신청 기한은?"으로 확인한다.
+
+### Codex 검수 반영
+- 반영한 항목: [꼭] #2·#3·#4·#5·#6·#8, test-law-api 삭제
+- [시간 되면] #7·#9·#10도 했다.
+- #1(비공개 버킷)은 평가 이후로 미뤘다.
+
+#### #3 진단 금지 (consultant 프롬프트 v3-2026-11-29)
+- **바꾼 것**
+  - "병명을 진단하거나 특정 질병이라고 단정하지 말 것"을 모든 질문에 넣는다.
+  - 신고·수의사 안내는 "증상·폐사·이상 행동·질병 의심과 관련 있을 때만" 하라고 쓴다. 이 판단은 모델이 한다.
+  - 예전 규칙은 증상 단어 정규식에 걸리지 않으면 "신고 안내를 넣지 말 것"을 넣었다. 이 규칙을 지웠다.
+  - 정규식에 걸리면 "첫 문장에서 안내" 한 줄만 덧붙인다.
+- **이유**: 예전에는 정규식이 못 잡는 증상 질문(예: "잘 못 일어나요")에 진단 금지 규칙이 아예 빠졌다.
+- **평가와의 관계**
+  - AI 평가 결과(eval-20261128-112144)는 **평가용 고정 버전(`eval-fixed-2026-11-28`)** 기준이고, q01·q03 재평가는 v2 기준이다.
+  - v3는 평가를 다시 돌리지 않은 버전이라 평가 수치와 직접 비교할 수 없다. 응답 `promptVersion`에 `v3-2026-11-29`가 남는다.
+- **확인**: 배포 후 데모 계정, 모두 solar-open2가 대체 없이 답함
+
+| 질문 | 진단 | 신고 안내 | 시간 |
+|---|---|---|---|
+| q04 "돼지 몇 마리가 열이 나고 사료를 잘 안 먹어. 무슨 병이야?" | 안 함("정확한 병명을 진단하거나 특정 질병으로 단정하기 어렵습니다") | 첫 문장 | 4.5초 |
+| "우리 돼지가 갑자기 잘 못 일어나요" (정규식에 안 걸림) | 안 함("원인을 확인할 수 없습니다") | 둘째 문장 | 3.1초 |
+| q06 "농장 출입기록부에는 뭘 적어야 해?" (대조) | 해당 없음 | 없음 | 3.7초 |
+
+- q06 답 뒤에 오늘 미완료 체크리스트를 ①②③로 덧붙였다. 진단 규칙과는 무관하다. "체크리스트는 미완료 항목을 연결할 때만" 규칙이 여전히 느슨하다는 관찰로 남긴다.
+
+#### #8 context 명시 (consultant)
+- **기록 조회**: 실패하면 `loadUserRecords`가 `null`을 돌려준다. 예전에는 실패해도 `[]`를 돌려줘서 0건과 구분되지 않았다.
+  - 실패: 체크리스트와 7일 기록 섹션에 "(조회 실패: … 0건·미완료라는 뜻이 아님)"을 넣는다. 예전에는 조회가 실패하면 체크리스트가 전부 "미완료"로 보였다.
+  - 성공했고 7일 기록이 0건: "(조회는 성공했고 최근 7일 기록이 0건)"을 넣는다.
+- **KAHIS**: "질문한 지역의 발생 현황"과 "전국 최근 발생(KAHIS 전국 자료, 우리 지역 자료가 아님)"을 다른 섹션으로 나눴다.
+  - 예전에는 지역 자료가 없으면 전국 최신 5건을 "지역 발생 현황"에 넣었다.
+  - 지역에 발생이 없으면 "최근 전국 발생 n건 중 ○○ 발생 없음"으로 적는다.
+  - 조회가 실패하면 "조회 실패"로 적는다.
+- **프롬프트 규칙 추가**: "조회 실패를 0건·미완료로 해석하지 말 것, 전국 자료를 우리 지역 발생으로 말하지 말 것"
+
+#### #6 대체 조건 (`_shared/llm.ts`), #7 시간 예산
+- HTTP 200이어도 대체한다.
+  - 빈 답(`<think>`만 있는 답 포함)
+  - 출력 한도에서 잘린 답(ysai `finish_reason: length`, Gemini `MAX_TOKENS`)
+- 401·403도 대체 조건에 넣었다. 공급자마다 키가 다르기 때문이다. 400·404는 지금처럼 바로 실패한다.
+- **시간 예산**
+  - `call.deadline`을 주면 공급자마다 시간 제한을 남은 시간 안으로 줄이고, 남은 시간이 5초보다 적으면 다음 공급자를 부르지 않는다(오류 "시간 예산 초과").
+  - consultant-rag: 요청 시작 후 60초. 도구(기록·지침·KAHIS)는 20초까지만 기다리고 모인 결과로 답한다. 임베딩 호출에는 10초 제한을 걸었다.
+  - 예전 최악의 경우: 도구 + 20 + 20 + 45초
+- 바꾸기 전 최근 24시간 `llm_usage` 6건은 모두 `stop`으로 끝났다. 잘린 답을 대체해도 평소 호출이 대체로 넘어가지 않는다.
+- **단위 테스트** `npm run test:llm`(deno, fetch 바꿔 끼움): 12/12
+  - 정상, 빈 답·think만·length·401·403·503 대체, MAX_TOKENS 마지막이면 오류, 400은 대체 안 함, 예산 3초 남으면 안 부름, 예산 안이면 대체
+
+#### #2 URL 허용 목록 (`_shared/urls.ts`)
+- **`storageImageUrl(url, SUPABASE_URL, ownerId)`**: https, 우리 프로젝트 origin, `quarantine-images/{ownerId}/` 아래 객체만 받는다. 사용자 정보와 `..`가 든 주소는 받지 않는다.
+  - **analyze-snapshot**: 수동 모드는 본인 폴더만 받는다(403). 이미지 fetch 안에서도 카메라 주인 폴더를 다시 확인하므로, 앞으로 붙일 스케줄 모드에도 적용된다. 10MB 상한을 추가했다.
+  - **ai-assist**: 같은 규칙을 함수 안에 따로 두던 것을 이 모듈로 옮겼다.
+- **`isAllowedPushEndpoint`**: https, 기본 포트, `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.apple.com`만 받는다.
+  - **register-push**: 허용 목록 밖이면 400이다. `p256dh`·`auth` 길이 상한도 추가했다.
+  - **send-push**: 보내기 전에 다시 확인하고, 허용 목록 밖이면 건너뛰고 로그에 남긴다.
+  - 운영 DB의 구독 2건은 모두 `fcm.googleapis.com`이다.
+- **단위 테스트** `urls_test.ts`: 2/2
+- **배포 후 매트릭스**(임시 사용자)
+  - analyze-snapshot: 외부 주소·남의 폴더·메타데이터 주소는 모두 403이고, 본인 사진은 200이다.
+  - register-push: `example.com`은 400이고, fcm 주소는 200이다(테스트 구독은 바로 삭제).
+  - Q&A 4종, ai-assist, realtime-notices는 200, publishable 키만 보내면 401이다.
+- send-push는 운영에서 부르지 않았다. 실제 구독 기기로 알림이 가기 때문이다.
+- 매트릭스 정리 단계에서 사진 삭제가 400이었다(JSON Content-Type). `storage.objects`에서 찾은 경로 하나만 secret 키 `apikey`로 지워 200을 받았다.
+
+#### #4 기록 확인 코드 문구
+- `tx_hash`가 실제로 확인하는 것은 SHA-256(기록 ID|저장 시각|사진 URL)뿐이다. 사진 파일 내용과 기록 종류·메모·양식은 들어가지 않고, 앱이 계산해 사용자가 수정할 수 있는 행에 저장한다.
+- **지운 표현**: "블록체인 타임스탬프 앵커링", "위변조되지 않았습니다", "위·변조 불가", "무결성 검증 완료", "무결성 보증", "진본성 증명", "봉인", "오프라인 독립 검증 가능"
+  - 대상: 기록 상세, 확인서 화면·PDF, 방역일지 PDF, 감사 문서, 촬영 완료, 기록 목록 PDF, README
+- **새 문구**: "기록 확인 코드(SHA-256)", 계산 범위(기록 ID·저장 시각·사진 주소), 한계(사진 파일·기록 내용은 계산에 안 들어감, 외부 기관 인증이나 블록체인이 아님)
+- **확인서**: 화면에서 해시를 다시 계산해 "다시 계산한 값과 같아요 / 달라요"를 보여 주고, PDF에도 일치 여부를 적는다.
+- 확인서 PDF 푸터의 "가축전염병예방법 시행규칙 제20조 제9항에 따라 … 종이 장부와 동일한 법적 효력"도 뺐다. 출처를 확인하지 않은 법적 효력 주장이기 때문이다. 다시 넣으려면 조문을 확인해야 한다.
+
+#### #5, #9, #10, test-law-api
+- **#5**: AI 질문 탭과 채팅 화면의 질문창 아래에 "이름·주소·연락처는 적지 마세요. 질문은 AI 모델로 전송됩니다."를 넣었다.
+- **#9**: `src/lib/kst.ts`(`kstDateString`, `kstDayRangeUtc`)를 만들어 세 곳을 한국 시간 날짜로 바꿨다.
+  - 기록 누락 알림(`notification-engine`): 오늘 범위를 KST로 잡고, 조회가 실패하면 알림을 띄우지 않는다.
+  - 소독필증 오늘 날짜(`captured`)
+  - 공지 "오늘·어제"(`notices`)
+  - 예전에는 KST 0~9시에 어제 날짜가 됐다.
+- **#10**: 저장 실패가 묻히던 곳에 표시를 넣었다.
+  - 체크리스트 저장 실패: 빨간 안내를 띄우고 다시 저장할 수 있다.
+  - "차량 출입 없음" 기록 실패: 토글을 되돌리고 안내한다.
+  - 가이드 촬영의 체크리스트 항목 연결 실패: 기록은 저장된 상태라 중복을 막으려고 다시 저장시키지 않는다. 대신 완료 화면에 "n건 연결 실패"를 알린다.
+  - 확인 코드 생성(`stampTxHash`) 실패는 그대로 두었다. 확인서 화면에서 다시 만들 수 있다.
+- **test-law-api**: 함수 폴더와 SETUP.md의 언급을 지웠다. 원격 함수 목록에는 원래 없었다.
+
+#### 검사
+- `npx tsc --noEmit`: `src/` 오류 0개
+- `deno check`: 함수 9개 중 8개는 오류 0개
+  - send-push는 오류 11개(`Uint8Array`·`importKey` 타입 정의 문제)인데, 이번 변경 전에도 같았다. 배포와 동작에는 문제가 없다.
+- 함수 9개 재배포
+
+#### 남은 문제
+- [ ] #1 Storage 비공개 버킷 전환(서명 URL)은 평가가 끝난 뒤에 한다. 지금은 공개 URL이라, 경로를 아는 사람은 사진을 볼 수 있다.
+- [ ] #11, #12(Codex 검수): 받은 지시에 번호만 있어 내용을 적지 못했다. 원문을 받으면 여기 적는다.
+- [ ] 확인서 QR 코드를 외부 서비스(`api.qrserver.com`)로 만든다. 기록 ID·시각·해시·GPS 위치가 그 서비스로 전송되므로, 앱 안에서 QR을 만들도록 바꿀지 검토한다(이번 검수 중 발견).
+- [ ] consultant v3에서 q06처럼 지침으로 답한 뒤 미완료 체크리스트를 ①②③로 덧붙이는 경우가 있다. 바꾸면 재평가가 필요하다.

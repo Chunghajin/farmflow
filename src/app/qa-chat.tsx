@@ -7,7 +7,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { RAG_CATEGORIES } from '../lib/rag-categories';
+import { RAG_CATEGORIES, RagCategory } from '../lib/rag-categories';
+import { routeQuestion, ROUTE_INFO, EXAMPLE_QUESTIONS, PRIVACY_HINT, QaRoute } from '../lib/qa-router';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
@@ -21,6 +22,8 @@ type Message = {
   role: 'user' | 'ai';
   text: string;
   sources?: RagSource[];   // 답변에 참고한 지침 조각 (consultant-rag)
+  route?: QaRoute;         // 통합 입구에서 이 답을 만든 기능 (답 아래 작은 표시)
+  routeReason?: string;    // 분류 이유 (화면에는 안 보이고 기록에만 남김)
 };
 
 type RagResult = { answer: string; sources: RagSource[] };
@@ -110,51 +113,68 @@ function sourceLabel(source: string): string {
 
 export default function QaChatScreen() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const category = RAG_CATEGORIES.find(c => c.id === id) ?? RAG_CATEGORIES[0];
+  // id: 예전 카테고리로 바로 들어가기(개발·확인용). 없으면 통합 입구 — 질문마다 qa-router가 기능을 고른다
+  // q : AI 질문 탭에서 넘어온 첫 질문 (화면이 열리면 바로 보낸다)
+  const { id, q: initialQ } = useLocalSearchParams<{ id?: string; q?: string }>();
+  const forced: RagCategory | undefined = RAG_CATEGORIES.find(c => c.id === id);
   const { userId } = useAuth();
 
+  const title = forced?.title ?? 'AI 상담';
+  const baseAccent = forced?.accent ?? ROUTE_INFO.consultant.accent;
   const WELCOME: Message = {
     id: '0',
     role: 'ai',
-    text: `${category.title} 담당 AI입니다.\n아래에 질문을 입력해 주세요. 무엇이든 물어보세요.`,
+    text: forced
+      ? `${forced.title} 담당 AI입니다.\n아래에 질문을 입력해 주세요. 무엇이든 물어보세요.`
+      : `무엇이든 물어보세요.\n질문 내용을 보고 ${ROUTE_INFO.consultant.label}·${ROUTE_INFO.graph.label}·${ROUTE_INFO.defense.label} 중 알맞은 곳이 답해 드려요.`,
   };
-  const storageKey = `ff_chat_${category.id}_${userId ?? 'guest'}`;
+  // 통합 입구는 대화 기록 하나(ff_chat_all_). 예전 카테고리별 기록(ff_chat_<category>_)은 지우지 않고 남겨 둔다
+  const storageKey = forced ? `ff_chat_${forced.id}_${userId ?? 'guest'}` : `ff_chat_all_${userId ?? 'guest'}`;
+  const suggestions = forced ? forced.suggestions : EXAMPLE_QUESTIONS;
+  const usesAlerts = !forced || forced.id === 'epidemiology';
 
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
+  const [hydrated, setHydrated] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [nearbyAlerts, setNearbyAlerts] = useState<string[]>([]);
+  // graph-rag로 갈 때 넘길 인근 방역 공지. 화면을 열 때 한 번 읽고, 다 읽기 전에 질문하면 기다린다
+  const alertsRef = useRef<Promise<string[]>>(Promise.resolve([]));
 
-  // 감염 전파 카테고리에서 내 농장 인근 방역 공지 자동 로드
+  // 내 농장 인근 방역 공지 (최근 7일, 축사 주소의 지역명이 제목에 있는 공지)
   useEffect(() => {
-    if (category.id !== 'epidemiology' || !userId) return;
-    (async () => {
-      const { data: barns } = await supabase
-        .from('barns').select('address').eq('user_id', userId);
-      if (!barns?.length) return;
+    if (!usesAlerts || !userId) return;
+    alertsRef.current = (async () => {
+      try {
+        const { data: barns } = await supabase
+          .from('barns').select('address').eq('user_id', userId);
+        if (!barns?.length) return [];
 
-      const keywords = new Set<string>();
-      barns.forEach(b => extractRegionKeywords(b.address ?? '').forEach(k => keywords.add(k)));
-      if (keywords.size === 0) return;
+        const keywords = new Set<string>();
+        barns.forEach(b => extractRegionKeywords(b.address ?? '').forEach(k => keywords.add(k)));
+        if (keywords.size === 0) return [];
 
-      const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const { data: notices } = await supabase
-        .from('notices').select('title, created_at')
-        .gte('created_at', since).order('created_at', { ascending: false });
+        const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: notices } = await supabase
+          .from('notices').select('title, created_at')
+          .gte('created_at', since).order('created_at', { ascending: false });
 
-      const matched = (notices ?? [])
-        .filter(n => [...keywords].some(k => n.title.includes(k)))
-        .map(n => `${new Date(n.created_at).toLocaleDateString('ko-KR')}: ${n.title}`);
-      setNearbyAlerts(matched);
+        return (notices ?? [])
+          .filter(n => [...keywords].some(k => n.title.includes(k)))
+          .map(n => `${new Date(n.created_at).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })}: ${n.title}`);
+      } catch {
+        return [];
+      }
     })();
-  }, [category.id, userId]);
+    alertsRef.current.then(setNearbyAlerts);
+  }, [usesAlerts, userId]);
   const flatListRef = useRef<FlatList>(null);
   const msgIdRef = useRef(1);
 
   // 저장된 대화 불러오기
   useEffect(() => {
+    setHydrated(false);
     AsyncStorage.getItem(storageKey).then(raw => {
       if (!raw) return;
       try {
@@ -162,10 +182,10 @@ export default function QaChatScreen() {
         if (saved.length > 0) {
           setMessages(saved);
           setShowSuggestions(false);
-          msgIdRef.current = saved.length + 1;
+          msgIdRef.current = saved.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
         }
       } catch {}
-    });
+    }).catch(() => {}).finally(() => setHydrated(true));
   }, [storageKey]);
 
   // 메시지 변경 시 저장 (welcome 메시지 하나뿐이면 저장 생략)
@@ -192,7 +212,7 @@ export default function QaChatScreen() {
   const addMessage = useCallback((
     role: 'user' | 'ai',
     text: string,
-    extra?: Pick<Message, 'sources'>,
+    extra?: Pick<Message, 'sources' | 'route' | 'routeReason'>,
   ) => {
     const id = String(msgIdRef.current++);
     setMessages(prev => [...prev, { id, role, text, ...extra }]);
@@ -208,22 +228,32 @@ export default function QaChatScreen() {
     setLoading(true);
 
     try {
-      if (category.id === 'epidemiology') {
-        const r = await callRag('graph-rag', { question: q, nearbyAlerts });
+      if (!forced) {
+        // 통합 입구: 질문 내용으로 기능을 고른다. 애매하면 consultant (src/lib/qa-router.ts)
+        const { route, reason } = routeQuestion(q);
+        const info = ROUTE_INFO[route];
+        const body: Record<string, unknown> = { question: q };
+        if (route === 'graph') body.nearbyAlerts = await alertsRef.current;
+        const r = await callRag(info.fn, body);
+        addMessage('ai', r.answer, {
+          route,
+          routeReason: reason,
+          sources: route === 'consultant' && r.sources.length > 0 ? r.sources : undefined,
+        });
+      } else if (forced.id === 'epidemiology') {
+        const r = await callRag('graph-rag', { question: q, nearbyAlerts: await alertsRef.current });
         addMessage('ai', r.answer);
-      } else if (category.id === 'legal' || category.id === 'multimodal') {
-        // 같은 legal-rag를 쓰되 category로 프롬프트를 나눈다(multimodal: 방역일지·CCTV·출입기록 의무)
-        const r = await callRag('legal-rag', { question: q, category: category.id });
+      } else if (forced.id === 'legal' || forced.id === 'multimodal') {
+        // 통합 입구에서는 부르지 않는다(consultant로 합침). ?id=legal|multimodal로 들어올 때만
+        const r = await callRag('legal-rag', { question: q, category: forced.id });
         addMessage('ai', r.answer);
-      } else if (category.id === 'defense') {
+      } else if (forced.id === 'defense') {
         const r = await callRag('defense-rag', { question: q });
         addMessage('ai', r.answer);
-      } else if (category.id === 'consultant') {
+      } else {
         // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
         const r = await callRag('consultant-rag', { question: q });
         addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
-      } else {
-        addMessage('ai', '지원하지 않는 질문 분야입니다. 질문 목록에서 다시 선택해 주세요.');
       }
     } catch (e: any) {
       addMessage('ai',
@@ -233,28 +263,38 @@ export default function QaChatScreen() {
     } finally {
       setLoading(false);
     }
-  }, [loading, category.id, addMessage, nearbyAlerts]);
+  }, [loading, forced, addMessage]);
+
+  // AI 질문 탭에서 넘어온 첫 질문은 저장된 대화를 불러온 뒤 한 번만 보낸다
+  const sentInitialRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || sentInitialRef.current || typeof initialQ !== 'string' || !initialQ.trim()) return;
+    sentInitialRef.current = true;
+    handleSend(initialQ);
+  }, [hydrated, initialQ, handleSend]);
 
   const renderMessage = ({ item }: { item: Message }) => {
     const isUser = item.role === 'user';
+    const info = item.route ? ROUTE_INFO[item.route] : undefined;
+    const accent = info?.accent ?? baseAccent;
     return (
       <View style={[styles.msgRow, isUser && styles.msgRowUser]}>
         {!isUser && (
-          <View style={[styles.avatar, { backgroundColor: category.accentSoft }]}>
-            <Ionicons name={category.icon as any} size={16} color={category.accent} />
+          <View style={[styles.avatar, { backgroundColor: info?.accentSoft ?? forced?.accentSoft ?? ROUTE_INFO.consultant.accentSoft }]}>
+            <Ionicons name={(info?.icon ?? forced?.icon ?? ROUTE_INFO.consultant.icon) as any} size={16} color={accent} />
           </View>
         )}
         <View style={[
           styles.bubble,
-          isUser ? styles.bubbleUser : [styles.bubbleAi, { borderLeftColor: category.accent }],
+          isUser ? styles.bubbleUser : [styles.bubbleAi, { borderLeftColor: accent }],
         ]}>
           {isUser
             ? <Text style={[styles.bubbleText, styles.bubbleTextUser]}>{item.text}</Text>
-            : <AiText text={item.text} baseStyle={styles.bubbleText} accent={category.accent} />
+            : <AiText text={item.text} baseStyle={styles.bubbleText} accent={accent} />
           }
           {!isUser && item.sources && item.sources.length > 0 && (
             <View style={styles.sourcesWrap}>
-              <Text style={[styles.sourcesTitle, { color: category.accent }]}>참고한 지침</Text>
+              <Text style={[styles.sourcesTitle, { color: accent }]}>참고한 지침</Text>
               {item.sources.map((s, i) => (
                 <View key={i} style={styles.sourceItem}>
                   <Text style={styles.sourceName} numberOfLines={1}>
@@ -266,6 +306,9 @@ export default function QaChatScreen() {
                 </View>
               ))}
             </View>
+          )}
+          {info && (
+            <Text style={[styles.answeredBy, { color: accent }]}>{info.answeredBy}</Text>
           )}
         </View>
       </View>
@@ -280,7 +323,7 @@ export default function QaChatScreen() {
           <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle} numberOfLines={1}>{category.title}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
         </View>
         <TouchableOpacity onPress={clearHistory} style={styles.backBtn}>
           <Ionicons name="trash-outline" size={22} color={Semantic.fgSubtle} />
@@ -323,12 +366,14 @@ export default function QaChatScreen() {
       />
 
       {/* 인근 방역 경보 배너 */}
-      {category.id === 'epidemiology' && nearbyAlerts.length > 0 && (
+      {usesAlerts && nearbyAlerts.length > 0 && (
         <View style={styles.alertBanner}>
           <Ionicons name="warning" size={16} color="#dc2626" />
           <View style={{ flex: 1 }}>
             <Text style={styles.alertBannerTitle}>
-              내 농장 인근 방역 공지 {nearbyAlerts.length}건이 AI에 전달됨
+              {forced
+                ? `내 농장 인근 방역 공지 ${nearbyAlerts.length}건이 AI에 전달됨`
+                : `내 농장 인근 방역 공지 ${nearbyAlerts.length}건 (감염 경로 질문에 함께 전달)`}
             </Text>
             <Text style={styles.alertBannerSub} numberOfLines={1}>
               {nearbyAlerts[0]}
@@ -338,18 +383,18 @@ export default function QaChatScreen() {
       )}
 
       {/* 추천 질문 칩 */}
-      {showSuggestions && category.suggestions?.length > 0 && (
+      {showSuggestions && suggestions.length > 0 && (
         <View style={styles.suggestionWrap}>
           <Text style={styles.suggestionLabel}>자주 묻는 질문</Text>
           <View style={styles.suggestionRow}>
-            {category.suggestions.map((s, i) => (
+            {suggestions.map((s, i) => (
               <TouchableOpacity
                 key={i}
-                style={[styles.suggestionChip, { borderColor: category.accent }]}
+                style={[styles.suggestionChip, { borderColor: baseAccent }]}
                 onPress={() => handleSend(s)}
                 activeOpacity={0.75}
               >
-                <Text style={[styles.suggestionText, { color: category.accent }]} numberOfLines={2}>
+                <Text style={[styles.suggestionText, { color: baseAccent }]} numberOfLines={2}>
                   {s}
                 </Text>
               </TouchableOpacity>
@@ -384,7 +429,7 @@ export default function QaChatScreen() {
 
           {/* 전송 버튼 */}
           <TouchableOpacity
-            style={[styles.sendBtn, { backgroundColor: input.trim() ? category.accent : Semantic.bgSubtle }]}
+            style={[styles.sendBtn, { backgroundColor: input.trim() ? baseAccent : Semantic.bgSubtle }]}
             onPress={() => handleSend(input)}
             disabled={!input.trim() || loading}
             activeOpacity={0.8}
@@ -392,6 +437,7 @@ export default function QaChatScreen() {
             <Ionicons name="send" size={18} color={input.trim() ? '#fff' : Semantic.fgPlaceholder} />
           </TouchableOpacity>
         </View>
+        <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -433,6 +479,7 @@ const styles = StyleSheet.create({
   sourceItem: { gap: 2 },
   sourceName: { fontSize: 12, fontWeight: '700', color: Semantic.fgDefault },
   sourceChunk: { fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+  answeredBy: { marginTop: Spacing.s2, fontSize: 11, fontWeight: '700', opacity: 0.85 },
 
   loadingRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -456,6 +503,10 @@ const styles = StyleSheet.create({
   sendBtn: {
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
+  },
+  privacyText: {
+    fontSize: 11, color: Semantic.fgSubtle, textAlign: 'center',
+    paddingBottom: Spacing.s2, backgroundColor: Semantic.bgSurface,
   },
 
   disclaimer: {

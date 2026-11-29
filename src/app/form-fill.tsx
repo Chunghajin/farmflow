@@ -208,10 +208,11 @@ input.f.pre { background:#d4f0dc; border-bottom-color:#4caf7a; border-radius:2px
   <div class="form-sub">가축전염병예방법에 의한 법정 방역 기록부 · FarmFlow 자동 생성</div>
   <div class="stamp">직인<br/>(농장주)</div>
   <table class="form">${headerRows}${bodyRows}</table>
-  <div class="sec-head">블록체인 타임스탬프 인증</div>
+  <div class="sec-head">기록 확인 코드 (SHA-256)</div>
   <div class="hash-area">
-    <div>인증 상태: <b>${record.tx_hash ? '앵커링 완료 (위·변조 불가)' : '앵커링 대기 중'}</b></div>
-    ${hashShort ? `<div class="hash-val">SHA-256: ${hashShort} · 무결성 검증 완료</div>` : ''}
+    <div>상태: <b>${record.tx_hash ? '저장됨' : '아직 없음'}</b></div>
+    ${hashShort ? `<div class="hash-val">SHA-256: ${hashShort}</div>` : ''}
+    <div>기록 ID·저장 시각·사진 주소로 계산한 값입니다. 사진 파일과 양식 내용은 계산에 들어가지 않으며, 외부 기관 인증이나 블록체인 기록이 아닙니다.</div>
     <div style="margin-top:2px;color:#555">발급: ${issueDate} · 기록 ID: ${record.id.slice(0,8).toUpperCase()}</div>
   </div>
   <div class="sec-head">확인 서명</div>

@@ -1,5 +1,6 @@
 import { adminClient, isSecretKey } from '../_shared/auth.ts';
 import { KST_OFFSET_MIN, periodStarts } from '../_shared/checklist.ts';
+import { isAllowedPushEndpoint } from '../_shared/urls.ts';
 
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY')!;
 const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY')!;
@@ -205,6 +206,12 @@ Deno.serve(async (req) => {
   const errors: string[] = [];
 
   for (const sub of subs) {
+    // 알려진 Web Push 서비스 주소만 보낸다 (register-push 검사 이전에 저장된 구독도 여기서 거른다, Codex 검수 #2)
+    if (!isAllowedPushEndpoint(sub.endpoint)) {
+      console.error(`[send-push] 허용 목록 밖 구독 건너뜀: id=${sub.id} host=${(() => { try { return new URL(sub.endpoint).hostname; } catch { return '?'; } })()}`);
+      errors.push(`skipped subscription ${sub.id}: endpoint not allowed`);
+      continue;
+    }
     // 오늘(KST) 기록 조회
     const { data: records } = await supabase
       .from('records')

@@ -8,7 +8,9 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test:db": "node scripts/test-migrations.mjs",
-    "test:ingest": "node scripts/test-ingest.mjs"
+    "test:ingest": "node scripts/test-ingest.mjs",
+    "test:router": "node --no-warnings scripts/test-qa-router.mjs",
+    "test:llm": "deno test --allow-env supabase/functions/_shared/llm_test.ts"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",

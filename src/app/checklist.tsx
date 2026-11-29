@@ -81,6 +81,8 @@ export default function ChecklistScreen() {
   const [activeFreq, setActiveFreq] = useState<Freq>('daily');
   const [saving, setSaving] = useState(false);
   const [savedFreq, setSavedFreq] = useState<Freq | null>(null);
+  // 저장 실패를 화면에 보여 준다 (Codex 검수 #10: 예전에는 실패해도 아무 표시가 없었다)
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [hasWorkers, setHasWorkers] = useState<boolean | null>(null);
   const [vehicleNone, setVehicleNone] = useState(false);
   const [autoCheckedIds, setAutoCheckedIds] = useState<string[]>([]);
@@ -122,7 +124,11 @@ export default function ChecklistScreen() {
         title: '오늘 차량 출입 없음',
         image_url: null, tx_hash: null, lat: null, lon: null,
       }).then(record => stampTxHash(record).catch(() => {}))
-        .catch(() => {});
+        .catch(() => {
+          setVehicleNone(false);
+          AsyncStorage.setItem(VEHICLE_NONE_KEY, '');
+          setSaveError('"차량 출입 없음" 기록을 저장하지 못했어요. 연결을 확인하고 다시 눌러 주세요.');
+        });
     }
   };
 
@@ -207,6 +213,7 @@ export default function ChecklistScreen() {
   const handleSave = async () => {
     if (!userId || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       const now = new Date();
       const completedIds = tabTasks.filter(t => isDone(t)).map(t => t.id);
@@ -231,7 +238,9 @@ export default function ChecklistScreen() {
       });
       stampTxHash(record).catch(() => {});
       setSavedFreq(activeFreq);
-    } catch { /* 저장 실패 시 무시 */ } finally {
+    } catch {
+      setSaveError('체크리스트를 저장하지 못했어요. 연결을 확인하고 다시 저장해 주세요.');
+    } finally {
       setSaving(false);
     }
   };
@@ -422,6 +431,14 @@ export default function ChecklistScreen() {
           </TouchableOpacity>
         )}
 
+        {/* 저장 실패 표시 */}
+        {saveError && (
+          <View style={s.saveErrorBanner} accessibilityRole="alert">
+            <Ionicons name="alert-circle" size={18} color={Semantic.statusDanger} />
+            <Text style={s.saveErrorText}>{saveError}</Text>
+          </View>
+        )}
+
         {/* 저장 버튼 */}
         {savedFreq === activeFreq ? (
           <View style={s.savedBanner}>
@@ -589,6 +606,12 @@ const s = StyleSheet.create({
     height: 52, borderRadius: Radius.sm,
     backgroundColor: Semantic.colorBrandSoft, borderWidth: 1, borderColor: Semantic.colorBrand + '44',
   },
+  saveErrorBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#fef2f2', borderRadius: Radius.md, borderWidth: 1, borderColor: '#fecaca',
+    padding: Spacing.s3,
+  },
+  saveErrorText: { flex: 1, fontSize: 13, fontWeight: '600', color: Semantic.statusDanger, lineHeight: 19 },
   savedBannerText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.colorBrand },
 
   disclaimer: { fontSize: 12, color: Semantic.fgPlaceholder, textAlign: 'center', paddingTop: Spacing.s2 },
