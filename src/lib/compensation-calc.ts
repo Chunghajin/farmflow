@@ -45,6 +45,8 @@ export const PENALTY_ACTS: PenaltyAct[] = [
 ];
 
 // 최저 보장: 가축에 대한 보상금이 가축평가액의 20%보다 적으면 20% (별표 2 제4호, 제1호~제3호보다 우선)
+// 제4호에는 단서·제외 규정이 없어(2026-11-29 원문 확인) 전액 감액 사유(제2호카목1) 단서 등)에도 적용한다.
+// 문언에 따른 계산이라 화면에 "실제 지급은 지자체 평가로 정해짐"을 함께 안내한다
 export const MIN_COMPENSATION_PCT = 20;
 
 export interface CompensationCalc {

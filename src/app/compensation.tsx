@@ -157,6 +157,7 @@ export default function CompensationScreen() {
               <Text style={styles.amountBasis}>
                 {calc.fullDeduction ? '전액 감액 사유가 있지만, ' : '감액 합계가 커도 '}
                 별표 2 제4호에 따라 가축평가액의 {MIN_COMPENSATION_PCT}%는 보상돼요.
+                별표 2 제4호 문언에 따른 계산이며 실제 지급은 지자체 평가로 정해집니다.
               </Text>
             )}
 
