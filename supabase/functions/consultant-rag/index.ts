@@ -1,6 +1,6 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, getRecordGaps, limitOtherIncomplete, vehicleGapPeriod, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { summarizeKahisOutbreaks, type KahisRow } from './kahis.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
@@ -115,8 +115,7 @@ async function loadUserRecords(userId: string, now: Date): Promise<RecordRow[] |
     .eq('user_id', userId)
     .gte('created_at', new Date(since).toISOString())
     .order('created_at', { ascending: false })
-    .limit(500)
-    .abortSignal(AbortSignal.timeout(TOOLS_BUDGET_MS));
+    .limit(500);
   if (error || !data) {
     console.error(`[consultant-rag] 기록 조회 실패: ${error?.message ?? 'no data'}`);
     return null;
@@ -157,12 +156,13 @@ const RECORD_TYPES: RecordTypeInfo[] = Object.entries(AUTO_CHECK_MAP).map(([type
     daily: tasks.some(t => t.freq === 'daily' && t.mandatory),
   };
 });
-function recentRecordDays(now: Date) {
+function toolRecordGaps(rows: RecordRow[], now: Date): string {
   const p = periodStarts(now, KST_OFFSET_MIN);
-  return Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
+  const days = Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
     const start = p.day - i * DAY_MS;
     return { label: `${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}`, start, end: start + DAY_MS };
   });
+  return buildRecordGaps(days, rows, RECORD_TYPES);
 }
 
 // ── Tool 1-2: 농장 정보 — 축종·두수 (축사명·주소는 넣지 않음) ─────────
@@ -338,7 +338,6 @@ Deno.serve(async (req) => {
     if (!question) throw new Error('질문이 없습니다.');
     const evalOpts = parseEvalOptions(req, body?.eval);
     const temperature = evalOpts?.temperature ?? DEFAULT_TEMPERATURE;
-    const evalMetadata = evalOpts ? { eval: evalOpts } : {};
 
     // 평가 기준선: 도구·자료·규칙 없이 바로 답변
     if (evalOpts && !evalOpts.useContext) {
@@ -346,29 +345,9 @@ Deno.serve(async (req) => {
       return respond({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, promptVersion: 'baseline', sources: [], toolsUsed: [], eval: evalOpts });
     }
 
-    const now = new Date();
-
-    // 날짜만 묻는 질문은 차량 기록에서 직접 답한다.
-    const gapPeriod = vehicleGapPeriod(question);
-    if (gapPeriod) {
-      const rows = await loadUserRecords(userId, now);
-      let answer = '방역 기록을 불러오지 못해 빠진 날짜를 확인할 수 없습니다.';
-      if (rows) {
-        const weekStart = periodStarts(now, KST_OFFSET_MIN).week;
-        const days = recentRecordDays(now).filter(d => gapPeriod === 'recent' || d.start >= weekStart);
-        const { missing } = getRecordGaps(days, rows, '차량');
-        const period = gapPeriod === 'week' ? '이번 주' : '최근 7일 중';
-        const dates = missing.map(d => kstDateLabel(d.start)).join(', ');
-        answer = dates
-          ? `${period} 출입 차량 소독 기록이 빠진 날은 ${dates}입니다.`
-          : `${period} 출입 차량 소독 기록이 빠진 날은 없습니다.`;
-      }
-      return respond({ answer, provider: null, model: null, modelFallback: false,
-        promptVersion: CONSULTANT_PROMPT_VERSION, sources: [], toolsUsed: rows ? ['recordGaps'] : ['records'], ...evalMetadata });
-    }
-
     // Step 1: Plan
     const planResult = plan(question);
+    const now = new Date();
 
     // Step 2: Execute tools in parallel
     // 농장 정보(축종·두수)는 항상, 체크리스트 현황은 농장 상태·할 일을 묻는 질문에만 포함한다(v4).
@@ -396,7 +375,7 @@ Deno.serve(async (req) => {
       toolResults.checklist = toolChecklist(rows, farm.kinds, now);
       if (useRecords) {
         toolResults.records = toolRecentRecords(rows, now);
-        toolResults.recordGaps = buildRecordGaps(recentRecordDays(now), rows, RECORD_TYPES);
+        toolResults.recordGaps = toolRecordGaps(rows, now);
       }
     })();
 
@@ -443,7 +422,7 @@ Deno.serve(async (req) => {
       promptVersion: CONSULTANT_PROMPT_VERSION,   // 평가용 고정 버전 (prompt.ts)
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
       toolsUsed: Object.keys(snapshot),
-      ...evalMetadata,    // 평가 모드일 때만: 실제 적용된 조건
+      ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     });
   } catch (e: any) {
     // Gemini 429는 다른 오류와 구분해 429로 돌려준다

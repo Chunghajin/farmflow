@@ -57,7 +57,7 @@
 
 // 이력: 'eval-fixed-2026-11-28'(평가용 고정, 3차 보정) → 'v2-2026-11-28'(유형별 빠진 날) → 'v3-2026-11-29'(진단 금지 항상, 조회 실패·전국 자료 구분)
 //       → 'v4-2026-11-29'(농장 상태·할 일을 물을 때만 체크리스트·기록) → 'v5-2026-11-29'(할 일 표현 추가, 자료 있을 때만 해당 규칙)
-//       → 'v6-2026-11-29'(지침 5개, "그 밖에 미완료" 최대 3개) → 'v7-2026-11-29'(전국 발생 축종 필터, 차량 누락일 직접 응답)
+//       → 'v6-2026-11-29'(지침 5개, "그 밖에 미완료" 최대 3개) → 'v7-2026-11-29'(전국 발생 축종 필터, 누락일 조회 범위 명시)
 export const CONSULTANT_PROMPT_VERSION = 'v7-2026-11-29';
 
 // 질문이 우리 농장의 상태·기록·할 일을 묻는가 (체크리스트 현황·최근 7일 기록을 context에 넣을지 정한다)
@@ -133,23 +133,11 @@ export type RecordTypeInfo = { type: string; fills: string[]; daily: boolean };
 type RecordDay = { label: string; start: number; end: number };
 type DatedRecord = { type: string; created_at: string };
 
-export function vehicleGapPeriod(question: string): 'week' | 'recent' | null {
-  // 날짜만 묻는 단일 질문에 적용한다. 후속 조치나 다른 기록도 물으면 모델에 맡긴다.
-  const match = question.match(/^(?:(이번\s*주)(?:에)?|최근\s*7일(?:간|에|\s*중)?)\s*(?:우리\s*농장(?:의|에서)?\s*)?(?:출입\s*)?차량(?:\s*(?:출입|소독|하부\s*소독))?\s*기록(?:이|은|에서)?\s*(?:빠진|누락된)\s*(?:날(?:짜)?|일자)\s*(?:이|은|을)?\s*(?:있어(?:요)?|있나요|언제(?:야|인가요)|알려\s*줘(?:요)?|알려\s*주세요)?\s*[?.!]*$/);
-  return match ? (match[1] ? 'week' : 'recent') : null;
-}
-
 function hasRecord(rows: DatedRecord[], type: string, { start, end }: RecordDay) {
   return rows.some(r => {
     const t = new Date(r.created_at).getTime();
     return r.type === type && t >= start && t < end;
   });
-}
-
-export function getRecordGaps(days: RecordDay[], rows: DatedRecord[], type: string, noVehicleType = '차량없음') {
-  const unrecorded = days.filter(d => !hasRecord(rows, type, d));
-  const noVehicleDays = type === '차량' ? unrecorded.filter(d => hasRecord(rows, noVehicleType, d)) : [];
-  return { missing: unrecorded.filter(d => !noVehicleDays.includes(d)), noVehicleDays };
 }
 
 export function buildRecordGaps(
@@ -158,11 +146,15 @@ export function buildRecordGaps(
   types: RecordTypeInfo[],
   noVehicleType = '차량없음',
 ): string {
-  const lines: string[] = [];
+  const lines = days.length
+    ? [`조회 범위(KST): ${days[0].label}부터 ${days[days.length - 1].label}까지(양 끝 날짜 포함)`]
+    : [];
   for (const info of types) {
     const desc = `${info.type} 기록${info.fills.length ? `(체크리스트 ${info.fills.map((f) => `'${f}'`).join('·')} 항목을 채움)` : ''}`;
     if (info.daily) {
-      const { missing, noVehicleDays } = getRecordGaps(days, rows, info.type, noVehicleType);
+      const unrecorded = days.filter(d => !hasRecord(rows, info.type, d));
+      const noVehicleDays = info.type === '차량' ? unrecorded.filter(d => hasRecord(rows, noVehicleType, d)) : [];
+      const missing = unrecorded.filter(d => !noVehicleDays.includes(d));
       const note = noVehicleDays.length ? ` (${noVehicleDays.map((d) => d.label).join(', ')}은 '차량 출입 없음'으로 기록해 빠진 날이 아님)` : '';
       lines.push(`${desc}, 매일 하는 기록: 빠진 날 ${missing.length ? missing.map((d) => d.label).join(', ') : '없음'}${note}`);
     } else {
@@ -204,7 +196,11 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
       ].join('\n') + '\n'
     : '- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 근거로 답할 것\n';
   const recordGapRule = tr.recordGaps
-    ? `- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 날짜를 그대로 답할 것. 섹션에 적힌 과거 날짜도 조회된 결과다. 조회 범위 제한은 질문에서 최근 7일보다 오래된 날짜를 명시한 경우에만 설명할 것. 날짜만 물었으면 날짜를 답하고 끝낼 것\n`
+    ? [
+        '- 기록 누락일을 물으면 "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형의 결과를 사용한다. 출입 차량·차량 소독은 차량 기록에 해당한다.',
+        '- 조회 범위(KST) 안의 누락일과 "빠진 날 없음"은 모두 확인된 결과다. 지난 날짜도 그대로 답하고, 그 결과에 확인 불가나 문의 안내를 붙이지 않는다.',
+        '- 질문에서 조회 시작일보다 이르거나 종료일보다 늦은 날짜까지 요청한 경우에만 그 범위 밖의 날짜는 앱 기록에서 확인할 수 없다고 구분한다. 날짜만 물었으면 날짜를 답하고 끝낸다.',
+      ].join('\n') + '\n'
     : '';
 
   // 진단 금지는 항상. 신고 안내는 관련 있을 때만(모델 판단), 증상 단어가 보이면 첫 문장에서
@@ -219,14 +215,14 @@ ${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음
 질문: ${question}
 
 [답변 규칙 — 절대 준수]
-- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+${recordGapRule}- 위에 제공된 자료에 근거해서만 답변. 근거가 없는 내용은 추측하지 말고 확인할 수 없는 항목을 밝힐 것. 문의처(가축방역기관, 관할 시군 방역부서)는 해당 기관에서 확인할 수 있는 방역 지침·발생 정보를 물었을 때만 안내
 - 질문의 일부에만 근거가 있으면 근거가 있는 부분은 자료의 수치대로 답하고, 근거가 없는 부분만 확인하기 어렵다고 말할 것. 자료에 있는 내용을 없다고 말하지 말 것
-- 질문 전체에 근거가 없어 확인하기 어렵다고 답할 때는 문의처 안내까지만 쓰고, 질문과 관계없는 체크리스트·기록·지침 내용을 덧붙이지 말 것
+- 질문 전체에 근거가 없으면 확인 가능한 범위를 짧게 밝히고, 질문과 관계없는 체크리스트·기록·지침 내용을 덧붙이지 말 것
 - "조회 실패"로 표시된 자료는 확인할 수 없다고 말하고, 기록 0건이나 미완료로 해석하지 말 것. 전국 자료를 우리 지역 발생으로 말하지 말 것
 - 질문에 자료로 모두 답했으면 "확인하기 어렵습니다"나 문의처 안내를 덧붙이지 말 것. 이 말은 근거가 없는 부분이 있을 때만 쓸 것
 ${checklistRules}${symptomRule}
-${recordGapRule}- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
-- 근거가 있을 때 ${hasFarmData ? '우리 농장 축종·기록을 바탕으로 ' : ''}해야 할 것을 ①②③ 기호로 최대 3가지 제시. "1." "2." 같은 숫자 번호는 쓰지 말 것
+- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
+- 해야 할 조치를 물었고 근거가 있을 때 ${hasFarmData ? '우리 농장 축종·기록을 바탕으로 ' : ''}①②③ 기호로 최대 3가지 제시. "1." "2." 같은 숫자 번호는 쓰지 말 것
 - 답은 짧게: ①②③ 최대 3가지와 앞뒤 한두 문장. 자료의 항목을 전부 나열하지 말고 질문에 필요한 것만 고르고, 더 있으면 "그 밖에 …"처럼 한 줄로만 덧붙일 것
 - 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지
 - 법 조항 번호 절대 금지

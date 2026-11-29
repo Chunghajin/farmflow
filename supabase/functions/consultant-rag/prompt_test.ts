@@ -1,6 +1,6 @@
 // consultant-rag/prompt.ts 단위 테스트 (v4: 체크리스트·기록을 넣을 질문 판별)
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
-import { asksAboutFarm, buildConsultantPrompt, getRecordGaps, limitOtherIncomplete, PROMPT_LIMITS, vehicleGapPeriod, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, limitOtherIncomplete, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
 import { summarizeKahisOutbreaks, type KahisRow } from './kahis.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
@@ -73,20 +73,26 @@ Deno.test('v7: q02 전국 발생은 사육 축종으로 거른 뒤 최근 5건�
     '조회한 최근 전국 발생 1건 중 우리 농장 축종과 일치하는 기록 없음', '일치하는 발생이 없어도 전국 발생 0건이라고 하지 않음');
 });
 
-Deno.test('v7: q03 날짜 단독 질문과 차량 없음 기록 처리', () => {
+Deno.test('v7: q03 조회 범위와 누락일을 모델에 주고 범위 밖 안내 조건을 제한', () => {
   const q03 = list.find(q => q.id === 'q03')!.question;
-  ok(vehicleGapPeriod(q03) === 'week', q03);
-  ok(vehicleGapPeriod('최근 7일 중 차량 출입 기록이 누락된 날짜 알려 주세요') === 'recent', '최근 7일');
-  ok(vehicleGapPeriod(q03 + ' 빠졌으면 어떻게 처리해야 해?') === null, '혼합 질문');
-  ok(vehicleGapPeriod('지난주 차량 기록이 빠진 날 있어?') === null, '이전 주');
-  const days = [24, 25, 26].map(day => ({
-    label: String(day), start: Date.UTC(2026, 10, day), end: Date.UTC(2026, 10, day + 1),
+  const days = [23, 24, 25, 26, 27, 28, 29].map(day => ({
+    label: `11월 ${day}일`,
+    start: Date.UTC(2026, 10, day - 1, 15),
+    end: Date.UTC(2026, 10, day, 15),
   }));
-  const { missing, noVehicleDays } = getRecordGaps(days, [
-    { type: '차량없음', created_at: '2026-11-24T00:00:00Z' },
-    { type: '건강', created_at: '2026-11-25T00:00:00Z' },
-    { type: '차량', created_at: '2026-11-26T00:00:00Z' },
-  ], '차량');
-  ok(missing.map(d => d.label).join() === '25', '차량 기록 누락일');
-  ok(noVehicleDays.map(d => d.label).join() === '24', '차량 출입 없음은 누락 아님');
+  const recordGaps = buildRecordGaps(days, days.filter(d => !/25일|29일/.test(d.label)).map(d => ({
+    type: d.label === '11월 24일' ? '차량없음' : '차량',
+    created_at: new Date(d.start).toISOString(),
+  })), [{ type: '차량', fills: [], daily: true }]);
+  ok(recordGaps.includes('조회 범위(KST): 11월 23일부터 11월 29일까지(양 끝 날짜 포함)'), 'KST 범위');
+  ok(recordGaps.includes('빠진 날 11월 25일, 11월 29일'), '지난 누락일과 오늘 누락일 모두 계산');
+  ok(recordGaps.includes("11월 24일은 '차량 출입 없음'으로 기록해 빠진 날이 아님"), '차량 출입 없음은 누락 아님');
+
+  const prompt = buildConsultantPrompt(q03, { recordGaps }, '11월 29일');
+  ok(prompt.includes(recordGaps), '모델 입력에 누락일 자료 포함');
+  ok(prompt.includes('지난 날짜도 그대로 답하고, 그 결과에 확인 불가나 문의 안내를 붙이지 않는다'), '조회된 날짜 보호');
+  ok(prompt.includes('조회 시작일보다 이르거나 종료일보다 늦은 날짜까지 요청한 경우에만'), '질문한 범위 밖 날짜에만 제한 안내');
+  const unavailable = buildConsultantPrompt(q03, { records: '조회 실패' }, '11월 29일');
+  ok(!unavailable.includes('조회 범위(KST) 안의 누락일'), '조회 실패 시 조회 성공 전용 규칙 없음');
+  ok(unavailable.includes('해당 기관에서 확인할 수 있는 방역 지침·발생 정보를 물었을 때만 안내'), '농장 기록 조회 실패를 방역기관에 이관하지 않음');
 });
