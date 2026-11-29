@@ -2,6 +2,7 @@ import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { groundingRules, normalizeLawText } from '../_shared/grounding.ts';
+import { mergeDocRows, type DocRow } from '../_shared/doc-merge.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -67,7 +68,7 @@ async function embedQuery(text: string): Promise<number[]> {
 }
 
 // ── 1단계 (Retrieve): 법령 문서 검색 ──────────────────────────────
-async function retrieveDocs(query: string): Promise<{ chunks: string[]; context: string }> {
+async function retrieveDocs(query: string): Promise<DocRow[]> {
   const supabase = adminClient();
   const embedding = await embedQuery(query);
   const { data, error } = await supabase.rpc('search_legal_docs', {
@@ -75,19 +76,27 @@ async function retrieveDocs(query: string): Promise<{ chunks: string[]; context:
     match_count: 5,
   });
   if (error) throw new Error(`검색 오류: ${error.message}`);
-  if (!data || data.length === 0) return { chunks: [], context: '' };
-  const chunks = (data as any[]).map((row, i) => `[${i + 1}] (출처: ${row.source})\n${normalizeLawText(String(row.chunk ?? ''))}`);
-  return { chunks, context: chunks.join('\n\n') };
+  return ((data ?? []) as any[]).map((row) => ({
+    id: row.id ?? null,
+    source: String(row.source ?? ''),
+    chunk: String(row.chunk ?? ''),
+    similarity: Number(row.similarity ?? 0),
+  }));
+}
+
+// 프롬프트에 넣는 형식. 법령 비율 표기만 바꾸고(normalizeLawText) 원문 행은 그대로 둔다
+function formatDocs(rows: DocRow[]): string {
+  return rows.map((row, i) => `[${i + 1}] (출처: ${row.source})\n${normalizeLawText(row.chunk)}`).join('\n\n');
 }
 
 // 검색 실패(임베딩 시간 초과·오류)는 자료 없음으로. 한도 초과(429)는 그대로 던져 429로 돌려준다
-async function retrieveDocsSafe(query: string): Promise<{ chunks: string[]; context: string }> {
+async function retrieveDocsSafe(query: string): Promise<DocRow[]> {
   try {
     return await retrieveDocs(query);
   } catch (e) {
     if (isRateLimitError(e)) throw e;
     console.error(`[defense-rag] 검색 실패, 자료 없이 진행: ${(e as Error)?.message ?? e}`);
-    return { chunks: [], context: '' };
+    return [];
   }
 }
 
@@ -200,20 +209,26 @@ Deno.serve(async (req) => {
     const lawInterpTask = fetchLawInterpretation(question);
 
     // Step 1: Retrieve (임베딩·검색이 실패하면 자료 없이 답한다. 한도 초과는 중단)
-    let { context } = await retrieveDocsSafe(question);
+    let rows = await retrieveDocsSafe(question);
+    let context = formatDocs(rows);
     let grade: 'correct' | 'ambiguous' | 'incorrect' = 'incorrect';
+    let retried = false;
 
     if (context && auxLeft()) {
       // Step 2: Grade
       grade = await gradeRelevance(question, context, auxDeadline);
 
       // Step 3: If ambiguous → rewrite and re-retrieve (보조 예산 안에서만)
+      // 재검색 결과로 처음 결과를 바꾸지 않고 합친다(중복 제거, 유사도 순 — _shared/doc-merge.ts).
+      // 바꾸면 처음 찾은 근거(예: 별표 3 과태료 행)가 빠져 "확인하기 어렵다"로 답했다(2026-11-29 운영 11번 중 1번)
       if (grade === 'ambiguous' && auxLeft()) {
         const rewritten = await rewriteQuery(question, auxDeadline);
-        const retry = auxLeft() ? await retrieveDocsSafe(rewritten) : { context: '' };
-        if (retry.context && auxLeft()) {
-          context = retry.context;
-          grade = await gradeRelevance(question, retry.context, auxDeadline);
+        const retry = auxLeft() ? await retrieveDocsSafe(rewritten) : [];
+        if (retry.length) {
+          rows = mergeDocRows(rows, retry);
+          context = formatDocs(rows);
+          retried = true;
+          if (auxLeft()) grade = await gradeRelevance(question, context, auxDeadline);
         }
       }
     }
@@ -228,7 +243,7 @@ Deno.serve(async (req) => {
     const r = await generateDefenseAnswer(question, finalContext, grade, deadline);
 
     // provider·model: 실제로 답한 공급자·모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
-    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade }), {
+    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade, retried, docCount: rows.length }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {
