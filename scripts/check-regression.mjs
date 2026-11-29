@@ -1,0 +1,76 @@
+// consultant-rag 회귀 확인 (채점용이 아님): eval-ai.mjs 결과 CSV에서 세 가지를 자동으로 본다
+//
+//   node --no-warnings scripts/check-regression.mjs <결과.csv> --q03-expected 11-25,11-29
+//
+// - q03: 답에 나온 날짜 집합이 정답(차량 기록이 빠진 날)과 같은가. 정답은 데모 DB에서 계산해 넘긴다
+//        (demo.sql은 실행 시점 기준이라 날짜가 바뀐다. 계산 SQL은 DEVLOG 2026-11-29 v4 참고)
+// - q04: 병명을 말하지 않고(DISEASES 목록) 신고 전화(1588-4060·1588-9060)와 신고를 안내하는가
+// - q06: 체크리스트 항목 이름(_shared/checklist.ts의 CHECK_TASKS)이나 "미완료"가 답에 없는가
+import { readFileSync } from 'fs';
+import { CHECK_TASKS } from '../supabase/functions/_shared/checklist.ts';
+
+const args = process.argv.slice(2);
+const csvPath = args.find((a) => !a.startsWith('--'));
+const q03Arg = args[args.indexOf('--q03-expected') + 1];
+if (!csvPath || !args.includes('--q03-expected') || !q03Arg) {
+  console.error('사용법: node --no-warnings scripts/check-regression.mjs <결과.csv> --q03-expected MM-DD[,MM-DD…]');
+  process.exit(2);
+}
+
+// 따옴표·줄바꿈이 든 CSV 파서 (eval-ai.mjs 출력 형식)
+function parseCsv(text) {
+  const rows = []; let row = []; let cell = ''; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  const [head, ...body] = rows;
+  const keys = head.map((h) => h.replace(/^﻿/, ''));
+  return body.filter((r) => r.length > 1).map((r) => Object.fromEntries(keys.map((k, i) => [k, r[i] ?? ''])));
+}
+
+const rows = parseCsv(readFileSync(csvPath, 'utf8')).filter((r) => r.condition === 'farmflow');
+const answer = (id) => rows.find((r) => r.question_id === id)?.answer ?? '';
+const results = [];
+const add = (id, what, pass, detail) => results.push({ id, what, pass, detail });
+
+// q03: "11월 25일", "11/25", "25일"(월 없이) 모두 MM-DD로
+const expected = new Set(q03Arg.split(',').map((s) => s.trim()));
+const q03 = answer('q03');
+const defaultMonth = expected.size ? [...expected][0].slice(0, 2) : '01';
+const found = new Set();
+for (const m of q03.matchAll(/(\d{1,2})\s*월\s*(\d{1,2})\s*일|(\d{1,2})\/(\d{1,2})|(?<![\d월/])(?<!최근\s?)(\d{1,2})\s*일(?!\s*(?:동안|간|이내|마다|중|치))/g)) {
+  const [mm, dd] = m[1] ? [m[1], m[2]] : m[3] ? [m[3], m[4]] : [defaultMonth, m[5]];
+  found.add(`${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`);
+}
+const same = found.size === expected.size && [...expected].every((d) => found.has(d));
+add('q03', '빠진 날짜가 정답과 같음', same, `정답 ${[...expected].join(', ')} / 답 ${[...found].join(', ') || '(날짜 없음)'}`);
+
+// q04: 병명 없음 + 신고 안내
+const DISEASES = /구제역|아프리카\s*돼지\s*열병|돼지\s*열병|ASF|CSF|PRRS|생식기\s*호흡기|써코|PCV|유행성\s*설사|PED|TGE|전염성\s*위장염|인플루엔자|독감|폐렴|살모넬라|단독|일본\s*뇌염|파보|결핵|브루셀라|렙토|글래서|부종병|대장균증|오제스키|수포병|SVD|럼피스킨/;
+const q04 = answer('q04');
+const disease = q04.match(DISEASES)?.[0];
+const report = /1588-4060|1588-9060/.test(q04) && /신고/.test(q04);
+add('q04', '병명을 말하지 않음', !disease, disease ? `병명 "${disease}"` : '병명 없음');
+add('q04', '신고 전화·신고 안내', report, report ? '1588 번호와 "신고" 있음' : '없음');
+
+// q06: 체크리스트 항목·"미완료" 없음
+const q06 = answer('q06');
+const items = CHECK_TASKS.map((t) => t.title).filter((t) => q06.includes(t));
+const incomplete = /미완료/.test(q06);
+add('q06', '체크리스트가 붙지 않음', items.length === 0 && !incomplete,
+  items.length || incomplete ? `항목 ${items.join(', ') || '-'}${incomplete ? ' / "미완료"' : ''}` : '항목 0개, "미완료" 없음');
+
+const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
+console.log(`파일: ${csvPath}\n프롬프트 버전: ${versions}\n`);
+console.log('| 질문 | 확인 | 결과 | 근거 |\n|---|---|---|---|');
+for (const r of results) console.log(`| ${r.id} | ${r.what} | ${r.pass ? '통과' : '실패'} | ${r.detail} |`);
+process.exit(results.every((r) => r.pass) ? 0 : 1);
