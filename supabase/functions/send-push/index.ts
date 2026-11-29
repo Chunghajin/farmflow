@@ -231,7 +231,8 @@ Deno.serve(async (req) => {
         tag: 'disinfect',
       });
     }
-    if (!types.has('차량')) {
+    // '차량없음'(오늘 차량 출입 없음) 기록도 차량 기록으로 인정한다 (앱 notification-engine과 같은 기준, Codex 검수 #9)
+    if (!types.has('차량') && !types.has('차량없음')) {
       nudges.push({
         title: '🚛 오늘 차량 기록 없음',
         body: '사료차·분뇨차 등 출입 차량 기록을 남겨 주세요.',
