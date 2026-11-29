@@ -47,12 +47,15 @@ export async function signImageRef(ref: string | null | undefined, expiresIn: nu
 export function useSignedImageUrls(refs: (string | null | undefined)[]) {
   const key = useMemo(() => [...new Set(refs.filter(Boolean) as string[])].sort().join('\n'), [refs]);
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [signing, setSigning] = useState(false);   // 서명 URL을 받는 중(화면은 로딩 표시)
   const retried = useRef(false);
 
   const load = useCallback(async () => {
     const list = key ? key.split('\n') : [];
     if (list.length === 0) { setUrls({}); return; }
+    setSigning(true);
     try { setUrls(await signImageRefs(list, SIGNED_URL_TTL_SCREEN)); } catch { /* 서명 실패: 자리표시자로 보임 */ }
+    finally { setSigning(false); }
   }, [key]);
 
   // 화면에 들어올 때마다(다른 화면에 갔다가 돌아올 때 포함) 새로 받는다 → 10분 넘게 열어 둔 뒤에도 다시 들어오면 보인다
@@ -65,5 +68,5 @@ export function useSignedImageUrls(refs: (string | null | undefined)[]) {
   }, [load]);
 
   const urlFor = useCallback((ref: string | null | undefined) => (ref ? urls[ref] : undefined), [urls]);
-  return { urlFor, retry, reload: load };
+  return { urlFor, retry, reload: load, signing };
 }

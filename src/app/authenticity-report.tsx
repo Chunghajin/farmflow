@@ -353,7 +353,7 @@ export default function AuthenticityReportScreen() {
           <Text style={styles.cardTitle}>문서에 담기는 내용</Text>
           {[
             { ok: true,           icon: 'document-text', label: '기록 종류 · 날짜 · 시각' },
-            { ok: hasHash,        icon: 'finger-print',  label: '기록 확인 코드 (SHA-256)' },
+            { ok: hasHash,        icon: 'finger-print',  label: '기록 확인 코드 (기록 ID·저장 시각·사진 주소로 계산한 값)' },
             { ok: hasLoc,         icon: 'location',      label: isDemo ? `촬영 위치 (${DEMO_NO_LOCATION})` : hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: !isDemo },
             { ok: true,           icon: 'qr-code',       label: 'QR코드 (스캔하면 기록 내용 확인)' },
             { ok: !!record.image_url, icon: 'camera',    label: '방역 사진' },
@@ -398,12 +398,12 @@ export default function AuthenticityReportScreen() {
         {/* 해시 전체 표시 */}
         {hasHash && (
           <View style={[styles.hashCard, Shadow.sm]}>
-            <Text style={styles.cardTitle}>기록 확인 코드 (SHA-256)</Text>
+            <Text style={styles.cardTitle}>기록 확인 코드</Text>
             <View style={styles.hashBox}>
               <Text style={styles.hashText}>{record.tx_hash}</Text>
             </View>
             <Text style={styles.hashDesc}>
-              기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요. 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
+              기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요(계산 방식 이름: SHA-256). 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
             </Text>
             <Text style={styles.hashDesc}>{HASH_LIMITS}</Text>
           </View>

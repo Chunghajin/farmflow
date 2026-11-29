@@ -15,6 +15,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useSignedImageUrls } from '../lib/storage-image';
+import LoadingImage from '../components/common/LoadingImage';
 
 const ACCENT_COLOR: Record<string, string> = {
   forest:  Semantic.colorBrand,
@@ -38,7 +39,7 @@ export default function RecordDetailScreen() {
   const [attachments, setAttachments] = useState<DbAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   // 비공개 버킷: 사진·첨부는 서명 URL로 보여 주고, 화면에 다시 들어오면 새로 받는다(만료 10분)
-  const { urlFor, retry: retryPhotos } = useSignedImageUrls([record?.image_url, ...attachments.map(a => a.url)]);
+  const { urlFor, retry: retryPhotos, signing: photosSigning } = useSignedImageUrls([record?.image_url, ...attachments.map(a => a.url)]);
   const photoUri = urlFor(record?.image_url);
   const [photoRetried, setPhotoRetried] = useState(false);
 
@@ -148,11 +149,11 @@ export default function RecordDetailScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {/* 이미지 영역 */}
         <View style={styles.imageBox}>
-          {record.image_url && photoUri && !imageError ? (
-            <Image
-              source={{ uri: photoUri }}
+          {record.image_url && !imageError && (photoUri || photosSigning) ? (
+            <LoadingImage
+              uri={photoUri}
+              pending={photosSigning}
               style={styles.image}
-              resizeMode="cover"
               // 만료 등으로 실패하면 한 번 새 서명 URL을 받아 보고, 그래도 안 되면 자리표시자
               onError={() => { if (photoRetried) setImageError(true); else { setPhotoRetried(true); retryPhotos(); } }}
             />
@@ -190,7 +191,15 @@ export default function RecordDetailScreen() {
         </View>
 
         {/* 기록 확인 코드 (SHA-256: 기록 ID·저장 시각·사진 주소. 블록체인·외부 인증 아님) */}
-        <View style={[styles.hashCard, Shadow.sm]}>
+        {/* 예전에는 바깥 링크 아이콘이 있었지만 누를 수 없었다(QA 9, 2026-11-30) → 카드를 누르면 확인서로 */}
+        <TouchableOpacity
+          style={[styles.hashCard, Shadow.sm]}
+          disabled={!record.tx_hash}
+          onPress={() => router.push(`/authenticity-report?id=${record.id}` as any)}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="기록 확인서 보기"
+        >
           <Ionicons
             name={record.tx_hash ? 'shield-checkmark' : 'shield-outline'}
             size={20}
@@ -201,15 +210,15 @@ export default function RecordDetailScreen() {
               <>
                 <Text style={styles.hashTitle}>기록 확인 코드 저장됨</Text>
                 <Text style={styles.hashSub} numberOfLines={1}>
-                  {record.tx_hash.slice(0, 6)}...{record.tx_hash.slice(-4)} · SHA-256(기록 ID·저장 시각·사진 주소)
+                  {record.tx_hash.slice(0, 6)}...{record.tx_hash.slice(-4)} · 기록 ID·저장 시각·사진 주소로 계산한 값
                 </Text>
               </>
             ) : (
               <Text style={[styles.hashTitle, { color: Semantic.fgSubtle }]}>기록 확인 코드 없음</Text>
             )}
           </View>
-          {record.tx_hash && <Ionicons name="open-outline" size={18} color={Semantic.colorGov} />}
-        </View>
+          {record.tx_hash && <Ionicons name="chevron-forward" size={18} color={Semantic.colorGov} />}
+        </TouchableOpacity>
 
         {/* 기록 확인서 버튼 */}
         <TouchableOpacity
@@ -282,9 +291,8 @@ export default function RecordDetailScreen() {
                   activeOpacity={0.85}
                   style={styles.receiptThumb}
                 >
-                  {urlFor(att.url)
-                    ? <Image source={{ uri: urlFor(att.url) }} style={styles.receiptImg} resizeMode="cover" onError={retryPhotos} />
-                    : <View style={styles.receiptImg} />}
+                  <LoadingImage uri={urlFor(att.url)} pending={photosSigning} style={styles.receiptImg} onError={retryPhotos}
+                    fallback={<View style={styles.receiptImg} />} />
                   <View style={styles.receiptLabel}>
                     <Text style={styles.receiptLabelText} numberOfLines={1}>{att.label}</Text>
                   </View>

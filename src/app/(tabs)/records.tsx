@@ -11,6 +11,7 @@ import { fetchRecords, groupByDay, recordMeta, type DbRecord, type RecordGroup }
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 import { PdfViewer } from '../../components/common/PdfViewer';
 import { useSignedImageUrls } from '../../lib/storage-image';
+import LoadingImage from '../../components/common/LoadingImage';
 
 // ─── 상수 ──────────────────────────────────────────────────────────────────
 
@@ -56,8 +57,8 @@ function StatusChip({ confirmed }: { confirmed: boolean }) {
 }
 
 // photoUri: 서명 URL(비공개 버킷). 아직 없으면 자리표시자를 보여 준다
-function PhotoCard({ item, photoUri, onPhotoError, onPress }: {
-  item: DbRecord; photoUri?: string; onPhotoError?: () => void; onPress: () => void;
+function PhotoCard({ item, photoUri, photoPending, onPhotoError, onPress }: {
+  item: DbRecord; photoUri?: string; photoPending?: boolean; onPhotoError?: () => void; onPress: () => void;
 }) {
   const { icon, accent } = recordMeta(item.type);
   const fg = ACCENT_COLOR[accent] ?? Semantic.colorBrand;
@@ -66,8 +67,8 @@ function PhotoCard({ item, photoUri, onPhotoError, onPress }: {
   return (
     <TouchableOpacity style={[styles.photoCard, Shadow.sm]} onPress={onPress} activeOpacity={0.85}>
       <View style={styles.photoThumb}>
-        {item.image_url && photoUri
-          ? <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={onPhotoError} />
+        {item.image_url && (photoUri || photoPending)
+          ? <LoadingImage uri={photoUri} pending={photoPending} style={StyleSheet.absoluteFill} onError={onPhotoError} />
           : <View style={[styles.photoThumbPlaceholder, { backgroundColor: bg }]}><Ionicons name={icon as any} size={32} color={fg} /></View>
         }
       </View>
@@ -271,7 +272,11 @@ function MonthlyView({
   }
 
   const total = monthItems.length;
-  const typeCounts = TYPES.map(t => ({ type: t, count: monthItems.filter(r => r.type === t).length }));
+  // 요약은 모든 유형(건강·교육·체크리스트 등 포함)을 센다. 예전에는 소독·차량·접종·점검만 보여 총 건수와 안 맞아 보였다(QA K, 2026-11-30)
+  const typeOrder = (t: string) => { const i = (TYPES as readonly string[]).indexOf(t); return i < 0 ? 99 : i; };
+  const typeCounts = [...monthItems.reduce((m, r) => m.set(r.type, (m.get(r.type) ?? 0) + 1), new Map<string, number>())]
+    .map(([type, count]) => ({ type, count }))
+    .sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || b.count - a.count);
   const numDays = daysInMonth(year, month);
   const days = Array.from({ length: numDays }, (_, i) => i + 1);
 
@@ -325,6 +330,7 @@ function MonthlyView({
             {TYPES.map(t => (
               <Text key={t} style={[styles.thCell, styles.typeCell]}>{TYPE_SHORT[t]}</Text>
             ))}
+            <Text style={[styles.thCell, styles.typeCell]}>그 밖</Text>
             <Text style={[styles.thCell, styles.totalCell]}>합계</Text>
           </View>
 
@@ -374,6 +380,18 @@ function MonthlyView({
                     </View>
                   );
                 })}
+
+                {/* 그 밖: 건강·교육·체크리스트 등 위 네 열에 없는 유형 (합계와 맞추려고) */}
+                {(() => {
+                  const other = typeMap
+                    ? Array.from(typeMap.entries()).filter(([t]) => !(TYPES as readonly string[]).includes(t)).reduce((n, [, a]) => n + a.length, 0)
+                    : 0;
+                  return (
+                    <View style={styles.typeCell}>
+                      {other > 0 ? <Text style={styles.otherCount}>{other}</Text> : null}
+                    </View>
+                  );
+                })()}
 
                 <View style={styles.totalCell}>
                   {rowTotal > 0 && (
@@ -461,7 +479,7 @@ export default function RecordsScreen() {
   }, [router]);
 
   // 목록 사진은 한 번에 서명하고, 화면에 다시 들어오면 새로 받는다(만료 10분)
-  const { urlFor, retry: retryPhotos } = useSignedImageUrls(allItems.map(r => r.image_url));
+  const { urlFor, retry: retryPhotos, signing: photosSigning } = useSignedImageUrls(allItems.map(r => r.image_url));
 
   const pendingCount = allItems.filter(r => !r.tx_hash).length;
   const doneCount    = allItems.filter(r => !!r.tx_hash).length;
@@ -494,7 +512,7 @@ export default function RecordsScreen() {
             onPress={() => setViewMode('feed')}
           >
             <Ionicons name="list" size={16} color={viewMode === 'feed' ? '#fff' : Semantic.fgMuted} />
-            <Text style={[styles.toggleText, viewMode === 'feed' && styles.toggleTextActive]}>피드</Text>
+            <Text style={[styles.toggleText, viewMode === 'feed' && styles.toggleTextActive]}>최근 기록</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.toggleBtn, viewMode === 'monthly' && styles.toggleBtnActive]}
@@ -561,7 +579,7 @@ export default function RecordsScreen() {
                       onPress={() => router.push(`/record-video?id=${item.id}` as any)} />
                   ) : (
                     <PhotoCard key={item.id} item={item}
-                      photoUri={urlFor(item.image_url)} onPhotoError={retryPhotos}
+                      photoUri={urlFor(item.image_url)} photoPending={photosSigning} onPhotoError={retryPhotos}
                       onPress={() => handlePressRecord(item.id)} />
                   ))}
                 </View>
@@ -577,7 +595,7 @@ export default function RecordsScreen() {
 // ─── 스타일 ────────────────────────────────────────────────────────────────
 
 const COL_DATE  = 56;
-const COL_TYPE  = 52;
+const COL_TYPE  = 46;   // "그 밖" 열을 더해 5열(56 + 46×5 + 36 = 322, 375px 화면 안)
 const COL_TOTAL = 36;
 
 const styles = StyleSheet.create({
@@ -666,6 +684,7 @@ const styles = StyleSheet.create({
   dateCell: { width: COL_DATE, paddingLeft: 10, flexDirection: 'row', alignItems: 'center', gap: 4 } as any,
   typeCell: { width: COL_TYPE, alignItems: 'center', justifyContent: 'center' } as any,
   totalCell: { width: COL_TOTAL, alignItems: 'center', justifyContent: 'center' } as any,
+  otherCount: { fontSize: 12, fontWeight: '700', color: Semantic.fgSubtle },
   dateDayNum: { fontSize: 14, fontWeight: '700', color: Semantic.fgDefault, minWidth: 22, textAlign: 'right' },
   dateDow: { fontSize: 10, color: Semantic.fgSubtle, minWidth: 14 },
   weekend: { color: Semantic.statusDanger },
