@@ -4,7 +4,7 @@ import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, e
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { normalizeLawText } from '../_shared/grounding.ts';
 import {
-  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
+  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible, savedManualCheckedIds,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
@@ -205,7 +205,9 @@ async function toolFarmProfile(userId: string): Promise<{ text: string; kinds: S
 // 완료 판정: form_data.checklist_item이 있으면 그 항목만, 없으면 기록 type 매핑(_shared/checklist.ts)
 // 축종 필터: 사용자 축종에 해당하는 항목만. 근로자 항목은 고용 여부를 앱 기기에만 저장하므로 제외(앱 기본값과 같음)
 function toolChecklist(rows: RecordRow[], kinds: Set<string> | null, now: Date): string {
+  // 기록으로 자동 판정한 항목 + 체크리스트 화면에서 직접 체크하고 저장한 항목(CCTV 정상 작동 확인 등)
   const done = computeAutoCheckedIds(rows, now, KST_OFFSET_MIN);
+  for (const id of savedManualCheckedIds(rows, now, KST_OFFSET_MIN)) done.add(id);
   const vehicleNone = hasVehicleNoneToday(rows, now, KST_OFFSET_MIN);
   const visible = CHECK_TASKS.filter(t => isTaskVisible(t, { hasWorkers: false, vehicleNone, farmKinds: kinds }));
 

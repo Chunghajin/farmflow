@@ -179,6 +179,44 @@ export function computeAutoCheckedIds(
   return ids;
 }
 
+// ── 직접 체크한 항목 (기록으로 자동 판정할 수 없는 항목) ─────────────────────
+// 체크리스트 화면의 "저장"은 type '체크리스트' 기록의 form_data.notes(JSON)에 completedIds를 남긴다.
+// 예전에는 이 값을 다시 읽지 않아 새로고침하면 직접 체크한 항목이 풀렸다(QA, 2026-11-30).
+// 항목 주기 안에서 가장 최근에 저장한 체크리스트(같은 주기)의 completedIds에 있으면 완료로 본다.
+// 저장 기록이 같은 주기에 여럿이면 최신 것만 본다(체크를 풀고 다시 저장하면 풀린다).
+export const MANUAL_CHECK_IDS: readonly string[] = ['f1'];
+
+export function savedManualCheckedIds(
+  records: ChecklistRecord[],
+  now: Date,
+  utcOffsetMinutes: number,
+): Set<string> {
+  const p = periodStarts(now, utcOffsetMinutes);
+  const latest: Partial<Record<Freq, { t: number; ids: string[] }>> = {};
+  for (const r of records) {
+    if (r.type !== '체크리스트') continue;
+    const t = new Date(r.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const notes = (r.form_data as { notes?: unknown } | null | undefined)?.notes;
+    if (typeof notes !== 'string' || !notes) continue;
+    let parsed: { freq?: unknown; completedIds?: unknown };
+    try { parsed = JSON.parse(notes); } catch { continue; }
+    const freq = parsed?.freq;
+    if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly') continue;
+    if (!inPeriod(freq, t, p)) continue;
+    const ids = Array.isArray(parsed.completedIds) ? parsed.completedIds.filter((x): x is string => typeof x === 'string') : [];
+    const prev = latest[freq];
+    if (!prev || t > prev.t) latest[freq] = { t, ids };
+  }
+  const out = new Set<string>();
+  for (const id of MANUAL_CHECK_IDS) {
+    const task = CHECK_TASKS.find(x => x.id === id);
+    const saved = task ? latest[task.freq] : undefined;
+    if (saved && saved.ids.includes(id)) out.add(id);
+  }
+  return out;
+}
+
 // 오늘 '차량없음' 기록이 있으면 차량 항목을 숨긴다(클라이언트의 "오늘 차량 출입 없음" 토글이 만드는 기록)
 export function hasVehicleNoneToday(records: ChecklistRecord[], now: Date, utcOffsetMinutes: number): boolean {
   const p = periodStarts(now, utcOffsetMinutes);

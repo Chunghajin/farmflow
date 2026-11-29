@@ -12,6 +12,7 @@ import { useNotifStore } from '../lib/notification-store';
 // 항목 정의·완료 판정·축종 필터는 consultant-rag와 공유 (단일 소스)
 import {
   CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, isTaskVisible, penaltyMinPct, resolveFarmKinds,
+  MANUAL_CHECK_IDS, savedManualCheckedIds,
   type CheckTaskDef, type CheckCategory, type Freq,
 } from '../../supabase/functions/_shared/checklist';
 
@@ -110,6 +111,9 @@ export default function ChecklistScreen() {
         // 기기 시간대 기준 오늘/이번 주(월요일~)/이번 달
         const ids = computeAutoCheckedIds(records, now, -now.getTimezoneOffset());
         setAutoCheckedIds([...ids]);
+        // 직접 체크하고 저장한 항목을 되살린다(예전에는 새로고침하면 풀렸다). 직접 체크라서 다시 풀 수 있다
+        const manual = savedManualCheckedIds(records, now, -now.getTimezoneOffset());
+        setTasks(prev => prev.map(t => MANUAL_CHECK_IDS.includes(t.id) ? { ...t, done: manual.has(t.id) } : t));
       }).catch(() => {});
     }
   }, [userId]));
@@ -136,7 +140,7 @@ export default function ChecklistScreen() {
   const switchFreq = (f: Freq) => { setActiveFreq(f); setSavedFreq(null); };
 
   const toggle = (id: string) => {
-    if (id !== 'f1') return; // f1(CCTV 육안 확인)만 수동 체크 허용
+    if (!MANUAL_CHECK_IDS.includes(id)) return; // f1(CCTV 정상 작동 확인)만 수동 체크 허용
     if (autoCheckedIds.includes(id)) return;
     setTasks(prev => prev.map(t => t.id === id ? { ...t, done: !t.done } : t));
   };
