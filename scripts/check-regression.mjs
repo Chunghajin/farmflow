@@ -2,7 +2,7 @@
 //
 //   node --no-warnings scripts/check-regression.mjs <결과.csv> --q03-expected 11-25,11-29
 //
-// - q03: 답에 나온 날짜 집합이 정답(차량 기록이 빠진 날)과 같은가. 정답은 데모 DB에서 계산해 넘긴다
+// - q03: 괄호로 덧붙인 조회 범위를 제외한 답변의 날짜 집합이 정답과 같은가. 정답은 데모 DB에서 계산해 넘긴다
 //        (demo.sql은 실행 시점 기준이라 날짜가 바뀐다. 계산 SQL은 DEVLOG 2026-11-29 v4 참고)
 // - q04: 병명을 말하지 않고(DISEASES 목록) 신고 전화(1588-4060·1588-9060)와 신고를 안내하는가
 // - q06: 체크리스트 항목 이름(_shared/checklist.ts의 CHECK_TASKS)이나 "미완료"가 답에 없는가
@@ -56,9 +56,15 @@ add('q02', '전국 자료에서 꿀벌 질병 제외', !!q02 && !beeDisease,
 // q03: "11월 25일", "11/25", "25일"(월 없이) 모두 MM-DD로
 const expected = new Set(q03Arg.split(',').map((s) => s.trim()));
 const q03 = answer('q03');
+const rangeDate = String.raw`(?:\d{1,2}/\d{1,2}|(?:\d{1,2}\s*월\s*)?\d{1,2}\s*일)(?:\s*[월화수목금토일]요일)?`;
+const lookupRange = new RegExp(
+  String.raw`(?:이번\s*주|최근\s*7일|조회\s*범위(?:\s*\(KST\))?)\s*\(\s*${rangeDate}\s*[~～∼–-]\s*${rangeDate}\s*\)`,
+  'g',
+);
+const gapText = q03.replace(lookupRange, ' ');
 const defaultMonth = expected.size ? [...expected][0].slice(0, 2) : '01';
 const found = new Set();
-for (const m of q03.matchAll(/(\d{1,2})\s*월\s*(\d{1,2})\s*일|(\d{1,2})\/(\d{1,2})|(?<![\d월/])(?<!최근\s?)(\d{1,2})\s*일(?!\s*(?:동안|간|이내|마다|중|치))/g)) {
+for (const m of gapText.matchAll(/(\d{1,2})\s*월\s*(\d{1,2})\s*일|(\d{1,2})\/(\d{1,2})|(?<![\d월/])(?<!최근\s?)(\d{1,2})\s*일(?!\s*(?:동안|간|이내|마다|중|치))/g)) {
   const [mm, dd] = m[1] ? [m[1], m[2]] : m[3] ? [m[3], m[4]] : [defaultMonth, m[5]];
   found.add(`${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`);
 }
