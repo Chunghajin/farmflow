@@ -10,6 +10,7 @@ import { useAuth } from '../../lib/auth';
 import { fetchRecords, groupByDay, recordMeta, type DbRecord, type RecordGroup } from '../../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 import { PdfViewer } from '../../components/common/PdfViewer';
+import { useSignedImageUrls } from '../../lib/storage-image';
 
 // ─── 상수 ──────────────────────────────────────────────────────────────────
 
@@ -54,7 +55,10 @@ function StatusChip({ confirmed }: { confirmed: boolean }) {
   );
 }
 
-function PhotoCard({ item, onPress }: { item: DbRecord; onPress: () => void }) {
+// photoUri: 서명 URL(비공개 버킷). 아직 없으면 자리표시자를 보여 준다
+function PhotoCard({ item, photoUri, onPhotoError, onPress }: {
+  item: DbRecord; photoUri?: string; onPhotoError?: () => void; onPress: () => void;
+}) {
   const { icon, accent } = recordMeta(item.type);
   const fg = ACCENT_COLOR[accent] ?? Semantic.colorBrand;
   const bg = ACCENT_BG[accent] ?? Semantic.colorBrandSoft;
@@ -62,8 +66,8 @@ function PhotoCard({ item, onPress }: { item: DbRecord; onPress: () => void }) {
   return (
     <TouchableOpacity style={[styles.photoCard, Shadow.sm]} onPress={onPress} activeOpacity={0.85}>
       <View style={styles.photoThumb}>
-        {item.image_url
-          ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        {item.image_url && photoUri
+          ? <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={onPhotoError} />
           : <View style={[styles.photoThumbPlaceholder, { backgroundColor: bg }]}><Ionicons name={icon as any} size={32} color={fg} /></View>
         }
       </View>
@@ -456,6 +460,9 @@ export default function RecordsScreen() {
     router.push(`/record-detail?id=${id}` as any);
   }, [router]);
 
+  // 목록 사진은 한 번에 서명하고, 화면에 다시 들어오면 새로 받는다(만료 10분)
+  const { urlFor, retry: retryPhotos } = useSignedImageUrls(allItems.map(r => r.image_url));
+
   const pendingCount = allItems.filter(r => !r.tx_hash).length;
   const doneCount    = allItems.filter(r => !!r.tx_hash).length;
 
@@ -554,6 +561,7 @@ export default function RecordsScreen() {
                       onPress={() => router.push(`/record-video?id=${item.id}` as any)} />
                   ) : (
                     <PhotoCard key={item.id} item={item}
+                      photoUri={urlFor(item.image_url)} onPhotoError={retryPhotos}
                       onPress={() => handlePressRecord(item.id)} />
                   ))}
                 </View>

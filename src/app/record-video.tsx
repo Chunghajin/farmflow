@@ -6,6 +6,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Video, ResizeMode, AVPlaybackStatus } from 'expo-av';
 import { fetchRecord, recordMeta, type DbRecord } from '../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { useSignedImageUrls } from '../lib/storage-image';
 
 export default function RecordVideoScreen() {
   const router = useRouter();
@@ -18,6 +19,9 @@ export default function RecordVideoScreen() {
   const [duration, setDuration] = useState(0);
   const [position, setPosition] = useState(0);
   const [feedback, setFeedback] = useState<'yes' | 'no' | null>(null);
+  // video_url이 우리 버킷이면 서명 URL로, 외부 주소면 그대로 (지금은 영상을 올리는 코드가 없다)
+  const { urlFor } = useSignedImageUrls([record?.video_url]);
+  const videoUri = urlFor(record?.video_url);
 
   useEffect(() => {
     if (!id) return;
@@ -82,10 +86,10 @@ export default function RecordVideoScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {/* 영상 플레이어 */}
         <View style={styles.player}>
-          {record?.video_url ? (
+          {record?.video_url && videoUri ? (
             <Video
               ref={videoRef}
-              source={{ uri: record.video_url }}
+              source={{ uri: videoUri }}
               style={StyleSheet.absoluteFill}
               resizeMode={ResizeMode.CONTAIN}
               onPlaybackStatusUpdate={onPlaybackUpdate}

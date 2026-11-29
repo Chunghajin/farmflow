@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
+export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
+const supabaseUrl = SUPABASE_URL;
 // publishable 키(sb_publishable_...)를 넣는다. 변수 이름은 예전 anon 키 시절 그대로 둔다(legacy anon JWT도 동작).
 // 번들에 그대로 들어가는 공개 값이다. secret 키는 절대 넣지 말 것.
 export const SUPABASE_PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;

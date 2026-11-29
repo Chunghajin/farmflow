@@ -6,7 +6,9 @@
 import { getUserId } from '../_shared/auth.ts';
 import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, type LlmPart } from '../_shared/llm.ts';
-import { storageImageUrl } from '../_shared/urls.ts';
+import { storageImagePath } from '../_shared/urls.ts';
+import { bytesToBase64, ImageFetchError } from '../_shared/image-fetch.ts';
+import { downloadStorageImage } from '../_shared/storage-download.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 
@@ -38,16 +40,6 @@ async function requireUserId(req: Request): Promise<string> {
   return userId;
 }
 
-// ── 유틸 ────────────────────────────────────────────────────────
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  }
-  return btoa(binary);
-}
-
 // form-fill(사진)은 이미지 체인(gemma4-31b → Gemini), transcribe(음성)는 음성 체인(Gemini만)
 async function callModel(kind: 'vision' | 'audio', parts: LlmPart[], maxOutputTokens: number): Promise<string> {
   try {
@@ -65,14 +57,19 @@ async function formFill(userId: string, body: Record<string, unknown>) {
   const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : '';
   // 본인 폴더(quarantine-images/{userId}/)에 올라간 사진만 허용 → 남의 사진·임의 URL fetch 차단
   // 검사는 _shared/urls.ts(analyze-snapshot과 같은 규칙)
-  const target = storageImageUrl(imageUrl, SUPABASE_URL, userId);
-  if (!target) throw new HttpError(403, '본인이 올린 사진만 분석할 수 있습니다.');
+  // imageUrl에는 저장소 경로("{userId}/….jpg") 또는 예전 공개 URL이 온다. 둘 다 본인 폴더 경로로 바꿔 확인한다(#1)
+  const path = storageImagePath(imageUrl, SUPABASE_URL, userId);
+  if (!path) throw new HttpError(403, '본인이 올린 사진만 분석할 수 있습니다.');
 
-  const imgRes = await fetch(target, { redirect: 'error' });
-  if (!imgRes.ok) throw new HttpError(400, `사진을 불러오지 못했습니다: ${imgRes.status}`);
-  const buf = new Uint8Array(await imgRes.arrayBuffer());
-  if (buf.byteLength > MAX_IMAGE_BYTES) throw new HttpError(413, '사진 용량이 너무 큽니다.');
-  const mimeType = imgRes.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
+  // 10초 제한, 읽는 도중 8MB 넘으면 끊기, 형식은 파일 앞부분으로 (Codex 검수 #12, _shared/image-fetch.ts)
+  let buf: Uint8Array, mimeType: string;
+  try {
+    // 비공개 버킷이라 secret 키로 저장소에서 직접 받는다(_shared/storage-download.ts)
+    ({ bytes: buf, mimeType } = await downloadStorageImage(path, MAX_IMAGE_BYTES));
+  } catch (e) {
+    if (e instanceof ImageFetchError) throw new HttpError(e.status, e.message);
+    throw e;
+  }
 
   // 외부로 보내는 농장 정보는 축종·두수로 한정 (주소·축사명 제외)
   const barn = (body.barn ?? {}) as BarnContext;

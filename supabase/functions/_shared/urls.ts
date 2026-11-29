@@ -1,22 +1,14 @@
-// 함수가 fetch하거나 저장하는 외부 주소 검사 (순수 함수, 외부 import·Deno 전역 없음 — urls_test.ts로 테스트)
+// 함수가 fetch하거나 저장하는 외부 주소 검사 (순수 함수, Deno 전역 없음 — urls_test.ts로 테스트)
 // 2026-11-29 Codex 검수 #2: 서버가 사용자가 준 주소로 요청을 보내지 않게(SSRF) 허용 목록만 받는다.
 
-// 우리 Storage의 quarantine-images 공개 객체 주소인가. ownerId를 주면 그 사용자 폴더({ownerId}/)만 허용.
-// 맞으면 URL, 아니면 null
-export function storageImageUrl(raw: unknown, supabaseUrl: string, ownerId?: string): URL | null {
-  if (typeof raw !== 'string' || !raw) return null;
-  let target: URL;
-  try { target = new URL(raw); } catch { return null; }
-  let base: URL;
-  try { base = new URL(supabaseUrl); } catch { return null; }
-  if (target.protocol !== 'https:' || target.origin !== base.origin) return null;
-  if (target.username || target.password) return null;
-  let path = '';
-  try { path = decodeURIComponent(target.pathname); } catch { return null; }
-  const prefix = `/storage/v1/object/public/quarantine-images/${ownerId ? `${ownerId}/` : ''}`;
-  if (!path.startsWith(prefix) || path.length === prefix.length) return null;
-  if (path.includes('..') || path.includes('\\') || path.includes('//')) return null;
-  return target;
+import { imageRefToPath, isOwnedPath } from './storage-ref.ts';
+
+// 사진 참조(저장소 경로 또는 예전 공개 URL)가 우리 quarantine-images 버킷의 ownerId 폴더 객체인가.
+// 맞으면 저장소 경로("{ownerId}/…"), 아니면 null. 다운로드는 _shared/storage-download.ts가 secret 키로 한다.
+// (2026-11-29 #1: 버킷을 비공개로 바꾸며 URL 대신 경로를 돌려주게 바꿨다. 외부 주소는 여전히 받지 않는다)
+export function storageImagePath(raw: unknown, supabaseUrl: string, ownerId: string): string | null {
+  const path = imageRefToPath(raw, supabaseUrl);
+  return path && isOwnedPath(path, ownerId) ? path : null;
 }
 
 // 알려진 Web Push 서비스 (브라우저별 push endpoint 호스트)

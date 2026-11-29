@@ -1,4 +1,4 @@
-// migration 000~013과 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
+// migration 000~015와 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
 //
 //   node scripts/test-migrations.mjs
 //
@@ -8,7 +8,8 @@
 //   migration 파일에는 들어가지 않는다.
 // - 확인하는 것: 순서대로 적용했을 때 에러 없음, 000·012 재실행 가능, 회원가입 트리거,
 //   테이블별 RLS, 스토리지 본인 폴더 정책, search_legal_docs 반환 형식·권한,
-//   get_subgraph 권한, 서버 전용 테이블·트리거 함수 권한 회수(013), demo.sql·graph-demo.sql 실행 결과.
+//   get_subgraph 권한, 서버 전용 테이블·트리거 함수 권한 회수(013), 다른 사용자 행 연결 거절(014),
+//   demo.sql·graph-demo.sql 실행 결과.
 // - 한계: stub은 Supabase의 실제 auth/storage 스키마와 다르다(컬럼 일부만 있음).
 //   PostgREST·Storage API·GoTrue를 거치는 동작은 확인하지 못한다.
 import { PGlite } from '@electric-sql/pglite';
@@ -143,8 +144,8 @@ for (const f of files) {
 }
 if (allApplied) record(true, `migration ${files.length}개 순서대로 적용`, files.join(', '));
 
-// 재실행 가능 여부: 000·012·013은 다시 실행해도 에러가 없어야 한다
-for (const f of files.filter((f) => /^(000|012|013)_/.test(f))) {
+// 재실행 가능 여부: 000·012·013·014·015는 다시 실행해도 에러가 없어야 한다
+for (const f of files.filter((f) => /^(000|012|013|014|015)_/.test(f))) {
   const ok = await execFile(join(MIGRATIONS, f), `${f} 재실행`);
   if (ok) record(true, `${f} 다시 실행해도 에러 없음`);
 }
@@ -230,6 +231,39 @@ await expectOk('attachments(009): 본인 기록에 첨부 insert',
   () => as('authenticated', A, (tx) => tx.query(
     `INSERT INTO attachments (record_id, user_id, url) VALUES ($1, $2, 'https://x/r.jpg') RETURNING label`, [recA, A])),
   (r) => (r.rows[0]?.label === '영수증' ? null : JSON.stringify(r.rows)));
+// 014: 다른 사용자 소유 행끼리 연결 거절 (RLS는 행 자신의 user_id만 봐서 예전에는 저장됐다)
+let barnB, camB, recB;
+await expectOk('014 준비: B의 축사·카메라·기록',
+  () => as('authenticated', B, async (tx) => {
+    barnB = (await tx.query(`INSERT INTO barns (user_id, name) VALUES ($1, 'B동') RETURNING id`, [B])).rows[0].id;
+    camB = (await tx.query(`INSERT INTO cameras (user_id, name, connection_type) VALUES ($1, 'B캠', 'rtsp') RETURNING id`, [B])).rows[0].id;
+    recB = (await tx.query(`INSERT INTO records (user_id, type, title) VALUES ($1, '소독', 'B기록') RETURNING id`, [B])).rows[0].id;
+    return { rows: [1] };
+  }));
+await expectError('014: A의 기록에 B의 축사(barn_id) 연결은 거절',
+  () => as('authenticated', A, (tx) => tx.query(
+    `INSERT INTO records (user_id, barn_id, type, title) VALUES ($1, $2, '소독', 'x')`, [A, barnB])), /같은 사용자의 축사/);
+await expectError('014: A의 기록에 B의 카메라(camera_id) 연결은 거절',
+  () => as('authenticated', A, (tx) => tx.query(
+    `INSERT INTO records (user_id, camera_id, type, title) VALUES ($1, $2, '소독', 'x')`, [A, camB])), /같은 사용자의 카메라/);
+await expectError('014: A의 기존 기록을 B의 축사로 update도 거절',
+  () => as('authenticated', A, (tx) => tx.query(
+    `UPDATE records SET barn_id = $2 WHERE id = $1`, [recA, barnB])), /같은 사용자의 축사/);
+await expectError('014: A의 첨부를 B의 기록(record_id)에 연결은 거절',
+  () => as('authenticated', A, (tx) => tx.query(
+    `INSERT INTO attachments (record_id, user_id, url) VALUES ($1, $2, 'https://x/r.jpg')`, [recB, A])), /같은 사용자의 기록/);
+await expectError('014: service_role도 소유자가 다른 카메라 연결은 거절',
+  () => as('service_role', null, (tx) => tx.query(
+    `INSERT INTO records (user_id, camera_id, type, title, source) VALUES ($1, $2, '소독', 'x', 'cctv')`, [A, camB])), /같은 사용자의 카메라/);
+await expectOk('014: 본인 축사·카메라 연결은 그대로 됨',
+  () => as('authenticated', A, (tx) => tx.query(
+    `INSERT INTO records (user_id, barn_id, camera_id, type, title) VALUES ($1, $2, $3, '소독', '본인 연결') RETURNING id`, [A, barnA, camA])),
+  (r) => (r.rows.length === 1 ? null : 'insert 실패'));
+await expectOk('014: 트리거 함수는 anon·authenticated가 실행할 수 없음',
+  () => db.query(`SELECT has_function_privilege('authenticated', 'public.enforce_record_links_same_owner()', 'EXECUTE') AS a,
+                         has_function_privilege('anon', 'public.enforce_attachment_same_owner()', 'EXECUTE') AS b`),
+  (r) => (!r.rows[0].a && !r.rows[0].b ? null : JSON.stringify(r.rows[0])));
+
 await expectOk('barns 삭제 시 records.barn_id는 NULL로 남음(기록 보존)',
   async () => {
     await as('authenticated', A, (tx) => tx.query(`DELETE FROM barns WHERE id = $1`, [barnA]));
@@ -265,9 +299,9 @@ await expectOk('notifications: 본인 것만 보이고 읽음 처리 가능',
   (r) => (r.b === 0 && r.a.length === 1 && r.a[0].read === true ? null : JSON.stringify(r)));
 
 // ── 6. 스토리지 정책 ─────────────────────────────────────────────
-await expectOk('storage: quarantine-images 버킷이 public으로 생성됨',
+await expectOk('storage: quarantine-images 버킷이 비공개(015, 000도 비공개로 생성)',
   () => db.query(`SELECT public, file_size_limit FROM storage.buckets WHERE id = 'quarantine-images'`),
-  (r) => (r.rows[0]?.public === true ? null : JSON.stringify(r.rows)));
+  (r) => (r.rows[0]?.public === false ? null : JSON.stringify(r.rows)));
 await expectOk('storage: 본인 폴더({userId}/파일)에 업로드 가능',
   () => as('authenticated', A, (tx) => tx.query(
     `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('quarantine-images', $1, $2)`, [`${A}/1700000000000.jpg`, A])));
@@ -279,6 +313,14 @@ await expectError('storage: 폴더 없이 루트 업로드도 거절',
   () => as('authenticated', A, (tx) => tx.query(
     `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('quarantine-images', 'x.jpg', $1)`, [A])),
   /row-level security/);
+await expectOk('storage: 서명 URL 근거 — 본인 폴더 객체만 SELECT 가능(B에게 A의 사진은 안 보임)',
+  async () => {
+    const a = await as('authenticated', A, (tx) => tx.query(`SELECT name FROM storage.objects WHERE bucket_id = 'quarantine-images'`));
+    const b = await as('authenticated', B, (tx) => tx.query(`SELECT name FROM storage.objects WHERE bucket_id = 'quarantine-images'`));
+    const anon = await as('anon', null, (tx) => tx.query(`SELECT name FROM storage.objects WHERE bucket_id = 'quarantine-images'`));
+    return { a: a.rows.length, b: b.rows.length, anon: anon.rows.length };
+  },
+  (r) => (r.a === 1 && r.b === 0 && r.anon === 0 ? null : JSON.stringify(r)));
 await expectError('storage: anon 업로드는 거절',
   () => as('anon', null, (tx) => tx.query(
     `INSERT INTO storage.objects (bucket_id, name) VALUES ('quarantine-images', $1)`, [`${A}/y.jpg`])),

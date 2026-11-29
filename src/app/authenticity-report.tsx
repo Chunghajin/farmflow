@@ -9,9 +9,12 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { computeTxHash, fetchRecord, stampTxHash, updateRecordLocation, type DbRecord } from '../lib/db';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { PdfViewer } from '../components/common/PdfViewer';
+import { qrSvg } from '../lib/qr-svg';
+import { signImageRef, SIGNED_URL_TTL_PRINT } from '../lib/storage-image';
 
 // 기록 확인 코드(tx_hash)가 실제로 확인하는 것 (Codex 검수 #4, 2026-11-29)
-//   SHA-256(기록 ID | 저장 시각 | 사진 URL). 앱이 저장 직후 계산해 records.tx_hash에 넣는다.
+//   SHA-256(기록 ID | 저장 시각 | 사진 주소). 사진 주소는 records.image_url에 저장된 문자열 그대로다
+//   (2026-11-29 이후 기록은 저장소 경로, 그 전 기록은 공개 URL). 앱이 저장 직후 계산해 records.tx_hash에 넣는다.
 //   이 화면은 같은 방식으로 다시 계산해 저장된 값과 같은지만 보여 준다.
 //   사진 파일 내용, 기록 종류·메모·양식 내용은 계산에 들어가지 않고, 블록체인·외부 기관 인증도 아니다.
 //   그래서 "위변조되지 않았다"고 말하지 않는다.
@@ -20,11 +23,10 @@ const HASH_LIMITS = '사진 파일 내용과 기록 종류·메모·양식 내�
 
 // ─── HTML 생성 ─────────────────────────────────────────────────────────────
 
-function qrUrl(data: string) {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&data=${encodeURIComponent(data)}`;
-}
+// QR은 앱 안에서 SVG로 만든다(src/lib/qr-svg.ts). 예전에는 api.qrserver.com에 QR 내용(기록 ID·시각·해시·위치)을 보냈다
 
-function buildCertHtml(record: DbRecord, hashMatch: boolean | null): string {
+// photoUrl: 문서를 열기 직전에 받은 서명 URL(1시간). 사진 주소는 QR·본문 글자에는 넣지 않는다
+function buildCertHtml(record: DbRecord, hashMatch: boolean | null, photoUrl: string | null): string {
   const issueDate = new Date().toLocaleString('ko-KR', {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -133,7 +135,7 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
   <div class="cert-header">
     <div>
       <div class="cert-title-ko">방역기록 확인서</div>
-      <div class="cert-title-en">FARMFLOW QUARANTINE RECORD AUTHENTICITY CERTIFICATE</div>
+      <div class="cert-title-en">FARMFLOW QUARANTINE RECORD CONFIRMATION</div>
     </div>
     <div class="cert-no">
       <div class="cert-no-label">문서번호</div>
@@ -166,7 +168,7 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
         <div class="section-title">기록 확인 코드 (SHA-256)</div>
         <div class="hash-box">${hashDisplay}</div>
         <div style="margin-top:8px; font-size:10px; color:#666; line-height:1.6;">
-          위 값은 <strong>기록 ID + 저장 시각 + 사진 URL</strong>을 SHA-256으로 계산한 값입니다.<br/>
+          위 값은 <strong>기록 ID + 저장 시각 + 사진 주소</strong>를 SHA-256으로 계산한 값입니다.<br/>
           ${hashMatch === true ? '확인서 발급 때 같은 방식으로 다시 계산한 값과 <strong>일치</strong>했습니다.<br/>'
             : hashMatch === false ? '확인서 발급 때 다시 계산한 값과 <strong>일치하지 않았습니다</strong>(코드 저장 뒤 기록 ID·시각·사진 주소 중 하나가 바뀜).<br/>'
             : ''}
@@ -190,12 +192,14 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
 
     <!-- 우측: 사진 + QR -->
     <div class="right">
-      ${record.image_url
-        ? `<div class="photo-box"><img src="${record.image_url}" alt="방역 기록 사진"/></div>`
+      ${photoUrl
+        ? `<div class="photo-box"><img src="${photoUrl}" alt="방역 기록 사진"/></div>`
+        : record.image_url
+        ? `<div class="photo-none"><span style="font-size:28px">📷</span><span>사진을 불러오지 못했습니다</span></div>`
         : `<div class="photo-none"><span style="font-size:28px">📷</span><span>사진 없음</span></div>`
       }
       <div class="qr-wrap">
-        <img src="${qrUrl(qrData)}" width="160" height="160" alt="QR코드"/>
+        ${qrSvg(qrData, { size: 160 })}
         <div class="qr-label">QR 스캔 시 기록 정보 확인</div>
       </div>
     </div>
@@ -272,9 +276,11 @@ export default function AuthenticityReportScreen() {
     }
   };
 
-  const handleOpen = () => {
+  const handleOpen = async () => {
     if (!record) return;
-    const html = buildCertHtml(record, hashMatch);
+    // 비공개 버킷: 문서용 사진은 인쇄할 시간을 고려해 1시간짜리 서명 URL을 열기 직전에 받는다
+    const photoUrl = await signImageRef(record.image_url, SIGNED_URL_TTL_PRINT).catch(() => null);
+    const html = buildCertHtml(record, hashMatch, photoUrl);
     if (Platform.OS === 'web') { setPdfHtml(html); return; }
   };
 

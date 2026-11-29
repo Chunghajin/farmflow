@@ -10,7 +10,8 @@
     "test:db": "node scripts/test-migrations.mjs",
     "test:ingest": "node scripts/test-ingest.mjs",
     "test:router": "node --no-warnings scripts/test-qa-router.mjs",
-    "test:llm": "deno test --allow-env supabase/functions/_shared/llm_test.ts"
+    "test:llm": "deno test --allow-env supabase/functions/_shared/llm_test.ts",
+    "test:edge": "deno test --allow-env --allow-read supabase/functions/"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
@@ -30,6 +31,7 @@
     "expo-splash-screen": "^0.29.24",
     "expo-status-bar": "~3.0.9",
     "mammoth": "^1.12.0",
+    "qrcode": "^1.5.4",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",

@@ -14,6 +14,7 @@ import {
 } from '../lib/db';
 import { supabase } from '../lib/supabase';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { useSignedImageUrls } from '../lib/storage-image';
 
 const ACCENT_COLOR: Record<string, string> = {
   forest:  Semantic.colorBrand,
@@ -36,6 +37,10 @@ export default function RecordDetailScreen() {
   const [imageError, setImageError] = useState(false);
   const [attachments, setAttachments] = useState<DbAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  // 비공개 버킷: 사진·첨부는 서명 URL로 보여 주고, 화면에 다시 들어오면 새로 받는다(만료 10분)
+  const { urlFor, retry: retryPhotos } = useSignedImageUrls([record?.image_url, ...attachments.map(a => a.url)]);
+  const photoUri = urlFor(record?.image_url);
+  const [photoRetried, setPhotoRetried] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -143,12 +148,13 @@ export default function RecordDetailScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {/* 이미지 영역 */}
         <View style={styles.imageBox}>
-          {record.image_url && !imageError ? (
+          {record.image_url && photoUri && !imageError ? (
             <Image
-              source={{ uri: record.image_url }}
+              source={{ uri: photoUri }}
               style={styles.image}
               resizeMode="cover"
-              onError={() => setImageError(true)}
+              // 만료 등으로 실패하면 한 번 새 서명 URL을 받아 보고, 그래도 안 되면 자리표시자
+              onError={() => { if (photoRetried) setImageError(true); else { setPhotoRetried(true); retryPhotos(); } }}
             />
           ) : (
             <View style={[styles.imagePlaceholder, { backgroundColor: bg }]}>
@@ -276,7 +282,9 @@ export default function RecordDetailScreen() {
                   activeOpacity={0.85}
                   style={styles.receiptThumb}
                 >
-                  <Image source={{ uri: att.url }} style={styles.receiptImg} resizeMode="cover" />
+                  {urlFor(att.url)
+                    ? <Image source={{ uri: urlFor(att.url) }} style={styles.receiptImg} resizeMode="cover" onError={retryPhotos} />
+                    : <View style={styles.receiptImg} />}
                   <View style={styles.receiptLabel}>
                     <Text style={styles.receiptLabelText} numberOfLines={1}>{att.label}</Text>
                   </View>

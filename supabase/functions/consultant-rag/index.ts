@@ -1,6 +1,6 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { buildConsultantPrompt, buildRecordGaps, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
@@ -345,21 +345,29 @@ Deno.serve(async (req) => {
     const now = new Date();
 
     // Step 2: Execute tools in parallel
-    // 농장 정보(축종·두수)와 체크리스트 현황은 항상 포함한다.
+    // 농장 정보(축종·두수)는 항상, 체크리스트 현황은 농장 상태·할 일을 묻는 질문에만 포함한다(v4).
     const toolResults: Record<string, string> = {};
     let sources: Source[] = [];
 
+    // v4: 체크리스트 현황·최근 7일 기록은 질문이 우리 농장의 상태·기록·할 일을 물을 때만 넣는다(prompt.ts asksAboutFarm).
+    // 농장 정보(축종·두수)는 항상 넣는다.
+    const aboutFarm = asksAboutFarm(question);
+    const useRecords = planResult.useRecords && aboutFarm;
     const farmTask = (async () => {
-      const [rows, farm] = await Promise.all([loadUserRecords(userId, now), toolFarmProfile(userId)]);
+      const [rows, farm] = await Promise.all([
+        aboutFarm ? loadUserRecords(userId, now) : Promise.resolve([] as RecordRow[]),
+        toolFarmProfile(userId),
+      ]);
       toolResults.farm = farm.text;
+      if (!aboutFarm) return;
       if (rows === null) {
         // 조회 실패: 0건·미완료로 보이지 않게 실패라고 적는다
         toolResults.checklist = '(조회 실패: 방역 기록을 불러오지 못해 체크리스트 완료 여부를 확인할 수 없음. 미완료라는 뜻이 아님)';
-        if (planResult.useRecords) toolResults.records = '(조회 실패: 최근 7일 방역 기록을 불러오지 못함. 기록이 0건이라는 뜻이 아님)';
+        if (useRecords) toolResults.records = '(조회 실패: 최근 7일 방역 기록을 불러오지 못함. 기록이 0건이라는 뜻이 아님)';
         return;
       }
       toolResults.checklist = toolChecklist(rows, farm.kinds, now);
-      if (planResult.useRecords) {
+      if (useRecords) {
         toolResults.records = toolRecentRecords(rows, now);
         toolResults.recordGaps = toolRecordGaps(rows, now);
       }
