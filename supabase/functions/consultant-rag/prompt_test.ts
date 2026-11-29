@@ -6,7 +6,7 @@ const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
 const list: { id: string; question: string }[] = Array.isArray(questions) ? questions : questions.questions;
 
-Deno.test('v8 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v8-2026-11-29', CONSULTANT_PROMPT_VERSION));
+Deno.test('v9 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v9-2026-11-29', CONSULTANT_PROMPT_VERSION));
 
 Deno.test('asksAboutFarm: 평가 질문 q01~q10', () => {
   // 우리 농장 상태·기록·할 일: q01(오늘 못 한), q02(우리 농장 추가 조치), q03(이번 주 빠진 날), q08(우리 농장 사료비),
