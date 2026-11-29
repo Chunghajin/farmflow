@@ -142,8 +142,11 @@ export function mentionsSymptom(question: string): boolean {
   return SYMPTOM_RE.test(question);
 }
 
-// 보상금·감액을 묻는 질문인가 (v10). 걸리면 지침 검색을 COMPENSATION_QUERIES로 더 하고 보상금 규칙을 넣는다
-const COMPENSATION_RE = /(보상금|감액|살처분[^?]{0,20}(받|얼마|보상))/;
+// 보상금·감액·신고 지연을 묻는 질문인가 (v10). 걸리면 별표 2 조항을 더 찾고(COMPENSATION_QUERIES·COMPENSATION_KEYWORDS) 보상금 규칙을 넣는다
+// 2026-11-30: 처음엔 보상금·감액·"살처분 … 받/얼마/보상"만 봐서 "신고를 늦게 하면 어떻게 돼?", "신고 안 하면 보상 못 받아?"
+// 같은 신고 지연 질문에서 꺼졌다 → 보상(을/못/덜/받), 신고 지연(신고 … 늦/지연/안 하/않, 늦게 … 신고, 미신고)을 더했다.
+// "소독은 얼마나 자주", "출입기록부에 뭘 적어야" 같은 질문은 걸리지 않는다(prompt_test.ts)
+const COMPENSATION_RE = /(보상금|보상을|보상\s*(못|덜|받)|감액|살처분[^?]{0,20}(받|얼마|보상)|신고[^?]{0,12}(늦|지연|안\s*하|않)|(늦게|지연)[^?]{0,8}신고|미신고)/;
 export function asksAboutCompensation(question: string): boolean {
   return COMPENSATION_RE.test(question);
 }
