@@ -22,29 +22,37 @@ type Source = { source: string; chunk: string };
 type RecordRow = { type: string; title: string; created_at: string; form_data: unknown };
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
-async function toolMafraOutbreakRisk(region: string): Promise<string | null> {
+// 최신 50건에서 질문에 나온 지역(region)을 찾는다. 지역 자료와 전국 자료는 따로 돌려준다
+// (예전에는 지역 자료가 없으면 전국 자료를 같은 "지역 발생 현황" 섹션에 넣었다).
+// 키가 없으면 null(섹션 없음), 조회에 실패하면 national에 "조회 실패"를 적는다.
+type KahisResult = { local?: string; national?: string };
+async function toolMafraOutbreakRisk(region: string): Promise<KahisResult | null> {
   const apiKey = Deno.env.get('MAFRA_API_KEY');
   if (!apiKey) return null;
+  const failed: KahisResult = { national: '(KAHIS 조회 실패: 발생 정보를 확인할 수 없음. 발생이 없다는 뜻이 아님)' };
   try {
     const BASE = `http://211.237.50.150:7080/openapi/${apiKey}/json/Grid_20151204000000000316_1`;
     const r1 = await fetch(`${BASE}/1/1`, { signal: AbortSignal.timeout(5000) });
-    if (!r1.ok) return null;
+    if (!r1.ok) return failed;
     const j1 = await r1.json();
     const total: number = j1.Grid_20151204000000000316_1?.totalCnt ?? 0;
-    if (total === 0) return null;
+    if (total === 0) return { national: '전국 발생 기록 0건' };
     const start = Math.max(1, total - 49); // 최신 50건에서 지역 필터
     const r2 = await fetch(`${BASE}/${start}/${total}`, { signal: AbortSignal.timeout(5000) });
-    if (!r2.ok) return null;
+    if (!r2.ok) return failed;
     const j2 = await r2.json();
     const rows: any[] = j2.Grid_20151204000000000316_1?.row ?? [];
-    if (rows.length === 0) return null;
-    const filtered = region ? rows.filter((r: any) => r.FARM_LOCPLC?.includes(region)) : rows;
-    const items = (filtered.length > 0 ? filtered : rows).slice(-5).reverse();
-    return items.map((r: any) =>
-      `${r.OCCRRNC_DE} ${r.LKNTS_NM} 발생 (${r.FARM_LOCPLC}, ${r.LVSTCKSPC_NM})`
-    ).join('\n');
+    if (rows.length === 0) return { national: '전국 발생 기록 0건' };
+    const line = (r: any) => `${r.OCCRRNC_DE} ${r.LKNTS_NM} 발생 (${r.FARM_LOCPLC}, ${r.LVSTCKSPC_NM})`;
+    const recent = (list: any[]) => list.slice(-5).reverse().map(line).join('\n');
+    const result: KahisResult = { national: recent(rows) };
+    if (region) {
+      const local = rows.filter((r: any) => r.FARM_LOCPLC?.includes(region));
+      result.local = local.length > 0 ? recent(local) : `최근 전국 발생 ${rows.length}건 중 ${region} 발생 없음`;
+    }
+    return result;
   } catch {
-    return null;
+    return failed;
   }
 }
 
@@ -55,6 +63,12 @@ async function toolMafraOutbreakRisk(region: string): Promise<string | null> {
 type EvalOptions = { condition: 'baseline' | 'farmflow'; useContext: boolean; temperature: number };
 
 const DEFAULT_TEMPERATURE = 0.1;
+
+// 요청 전체 시간 예산 (Codex 검수 #7): 도구(기록·지침·KAHIS)는 최대 20초까지만 기다리고 모인 것으로 답하며,
+// 생성 모델은 요청 시작 후 60초 안에서만 부른다(_shared/llm.ts의 deadline). 예전 최악은 도구 + 20+20+45초였다.
+const REQUEST_BUDGET_MS = 60_000;
+const TOOLS_BUDGET_MS = 20_000;
+const EMBED_TIMEOUT_MS = 10_000;
 
 function timingSafeEqual(a: string, b: string): boolean {
   const ea = new TextEncoder().encode(a);
@@ -89,6 +103,7 @@ async function embedQuery(text: string): Promise<number[]> {
         content: { parts: [{ text }] },
         outputDimensionality: 768,
       }),
+      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
     }
   );
   await assertGeminiOk(res, '임베딩');
@@ -99,7 +114,8 @@ async function embedQuery(text: string): Promise<number[]> {
 // ── 사용자 기록 로드 ────────────────────────────────────────────
 // userId는 반드시 requireUser로 검증된 값만 넘길 것 (service role이라 RLS 미적용)
 // 최근 7일 요약과 체크리스트(오늘/이번 주/이번 달) 판정에 필요한 기간만 한 번에 가져온다.
-async function loadUserRecords(userId: string, now: Date): Promise<RecordRow[]> {
+// 조회 실패는 null (0건인 []와 구분한다. 실패를 0건으로 보면 체크리스트가 전부 미완료로 보인다)
+async function loadUserRecords(userId: string, now: Date): Promise<RecordRow[] | null> {
   const p = periodStarts(now, KST_OFFSET_MIN);
   const since = Math.min(p.month, p.week, p.day - 6 * DAY_MS);
   const { data, error } = await adminClient()
@@ -109,7 +125,10 @@ async function loadUserRecords(userId: string, now: Date): Promise<RecordRow[]> 
     .gte('created_at', new Date(since).toISOString())
     .order('created_at', { ascending: false })
     .limit(500);
-  if (error || !data) return [];
+  if (error || !data) {
+    console.error(`[consultant-rag] 기록 조회 실패: ${error?.message ?? 'no data'}`);
+    return null;
+  }
   return data as RecordRow[];
 }
 
@@ -132,6 +151,7 @@ function toolRecentRecords(rows: RecordRow[], now: Date): string {
     const items = formatDayItems(dayRows);
     lines.push(`${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}: ${items || '기록 없음'}`);
   }
+  if (lines.every(l => l.endsWith('기록 없음'))) lines.unshift('(조회는 성공했고 최근 7일 기록이 0건)');
   return lines.join('\n');
 }
 
@@ -269,8 +289,8 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
 }
 
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
-async function callModelText(prompt: string, temperature: number): Promise<LlmResult> {
-  return await llmGenerateDetailed('text', 'consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature });
+async function callModelText(prompt: string, temperature: number, deadline?: number): Promise<LlmResult> {
+  return await llmGenerateDetailed('text', 'consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature, deadline });
 }
 
 // 평가용 기준선: 자료·규칙 없이 질문만 보낸다 (후처리도 하지 않음)
@@ -284,10 +304,11 @@ async function generateConsultantAnswer(
   toolResults: Record<string, string>,
   temperature: number = DEFAULT_TEMPERATURE,
   todayLabel: string = '',
+  deadline?: number,
 ): Promise<LlmResult> {
   const prompt = buildConsultantPrompt(question, toolResults, todayLabel);
 
-  const r = await callModelText(prompt, temperature);
+  const r = await callModelText(prompt, temperature, deadline);
   const text = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
   return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
@@ -305,6 +326,7 @@ Deno.serve(async (req) => {
     headers: { 'content-type': 'application/json', ...CORS },
   });
 
+  const startedAt = Date.now();
   try {
     const body = await req.json();
     const question = clampQuestion(body?.question);   // 1,000자 상한 (prompt.ts)
@@ -330,6 +352,12 @@ Deno.serve(async (req) => {
     const farmTask = (async () => {
       const [rows, farm] = await Promise.all([loadUserRecords(userId, now), toolFarmProfile(userId)]);
       toolResults.farm = farm.text;
+      if (rows === null) {
+        // 조회 실패: 0건·미완료로 보이지 않게 실패라고 적는다
+        toolResults.checklist = '(조회 실패: 방역 기록을 불러오지 못해 체크리스트 완료 여부를 확인할 수 없음. 미완료라는 뜻이 아님)';
+        if (planResult.useRecords) toolResults.records = '(조회 실패: 최근 7일 방역 기록을 불러오지 못함. 기록이 0건이라는 뜻이 아님)';
+        return;
+      }
       toolResults.checklist = toolChecklist(rows, farm.kinds, now);
       if (planResult.useRecords) {
         toolResults.records = toolRecentRecords(rows, now);
@@ -347,13 +375,24 @@ Deno.serve(async (req) => {
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
     }
     if (planResult.useKahis) {
-      promises.push(toolMafraOutbreakRisk(planResult.region).then(r => { if (r) toolResults.kahis = r; }));
+      promises.push(toolMafraOutbreakRisk(planResult.region).then(r => {
+        if (r?.local) toolResults.kahisLocal = r.local;
+        if (r?.national) toolResults.kahisNational = r.national;
+      }));
     }
 
-    await Promise.all(promises);
+    // 도구는 TOOLS_BUDGET_MS까지만 기다린다. 늦은 도구는 빼고 답한다(프롬프트는 이 시점의 결과로 만든다)
+    let toolsTimer: ReturnType<typeof setTimeout> | undefined;
+    const toolsDone = await Promise.race([
+      Promise.all(promises).then(() => true),
+      new Promise<boolean>((resolve) => { toolsTimer = setTimeout(() => resolve(false), TOOLS_BUDGET_MS); }),
+    ]);
+    clearTimeout(toolsTimer);
+    if (!toolsDone) console.error(`[consultant-rag] 도구가 ${TOOLS_BUDGET_MS}ms 안에 끝나지 않아 모인 결과로 답함: ${Object.keys(toolResults).join(',')}`);
+    const snapshot = { ...toolResults };
 
     // Step 3: Reason & generate
-    const r = await generateConsultantAnswer(question, toolResults, temperature, kstDateLabel(now.getTime()));
+    const r = await generateConsultantAnswer(question, snapshot, temperature, kstDateLabel(now.getTime()), startedAt + REQUEST_BUDGET_MS);
 
     return respond({
       answer: r.text,
@@ -362,7 +401,7 @@ Deno.serve(async (req) => {
       modelFallback: r.fallback, // 대체 모델로 답했는지
       promptVersion: CONSULTANT_PROMPT_VERSION,   // 평가용 고정 버전 (prompt.ts)
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
-      toolsUsed: Object.keys(toolResults),
+      toolsUsed: Object.keys(snapshot),
       ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     });
   } catch (e: any) {
