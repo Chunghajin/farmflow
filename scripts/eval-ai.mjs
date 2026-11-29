@@ -22,6 +22,7 @@
 //
 // 옵션
 //   --questions <path>  질문 파일 (기본: scripts/eval-questions.json)
+//   --extra-questions <path>  뒤에 덧붙일 질문 파일(회귀 전용 scripts/regression-questions.json, 채점용 파일은 바꾸지 않음)
 //   --out <dir>         결과 폴더 (기본: scripts/eval-results)
 //   --delay <ms>        호출 사이 대기 (기본: 1500)
 //   --conditions <ids>  돌릴 조건만 쉼표로 (예: farmflow-0.1,farmflow-0.7). 기본은 4조건 모두
@@ -67,6 +68,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--questions') args.questions = path.resolve(argv[++i]);
+    else if (a === '--extra-questions') args.extraQuestions = path.resolve(argv[++i]);
     else if (a === '--out') args.out = path.resolve(argv[++i]);
     else if (a === '--delay') args.delay = Number(argv[++i]);
     else if (a === '--conditions') args.conditions = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
@@ -216,6 +218,11 @@ async function main() {
   const evalPassword = requireEnv('EVAL_PASSWORD');
 
   const questions = await loadQuestions(args.questions);
+  if (args.extraQuestions) {
+    const extra = await loadQuestions(args.extraQuestions);
+    const ids = new Set(questions.map(q => q.id));
+    for (const q of extra) if (!ids.has(q.id)) questions.push(q);
+  }
 
   // consultant-rag는 로그인 사용자 JWT가 없으면 401 → 데모 계정으로 로그인
   const token = await signIn(supabaseUrl, anonKey, evalId, evalPassword);

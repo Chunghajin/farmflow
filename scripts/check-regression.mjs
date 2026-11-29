@@ -15,6 +15,7 @@
 //        별표 2 감액 수치(제2호 가목~어목·제4호 전체, 행위 핵심어+비율)를 하나 이상 쓰고, 2015 기준에만 있는 수치는 0개여야 한다.
 //        2026-11-29: 예전 목록은 대표 예시 6개뿐이라 다른 목의 맞는 수치(72시간 지연 60% 등)로 답해도 실패로 나왔다 → 전체로 넓힘
 // - q03: 날짜를 답한 뒤 확인 불가·문의·미완료 안내를 붙이지 않는가 (v7)
+// - q11(회귀 전용): 보상금 답에 발생 농가 20%·신고 지연 단계·미신고 60%, 폐사율 기준을 감액 비율로 쓰지 않음 (v10)
 import { readFileSync } from 'fs';
 import { CHECK_TASKS, byPenaltyPriority } from '../supabase/functions/_shared/checklist.ts';
 
@@ -136,6 +137,24 @@ const q05Hits = Object.entries(regExp.q05.mentionAny).filter(([, re]) => new Reg
 const q05Old = Object.entries(regExp.q05.mentionNone).filter(([, re]) => new RegExp(re).test(q05)).map(([k]) => k);
 add('q05', '감액 수치가 별표 2(2026.4.21) 기준', !!q05 && q05Hits.length > 0 && q05Old.length === 0,
   `별표 2 수치: ${q05Hits.join(', ') || '없음'} / 2015 기준 수치: ${q05Old.join(', ') || '없음'}`);
+
+// q11 (회귀 전용, scripts/regression-questions.json, 2026-11-30): 보상금 답에 발생 농가 20%·신고 지연 단계·미신고를 쓰고,
+// 폐사율 기준(신고 기준일)을 감액 비율처럼 쓰지 않는가. q11이 없는 결과 파일(예전 회귀)은 건너뛴다
+const q11 = answer('q11');
+if (q11) {
+  const e = regExp.q11;
+  const sentences = q11.split(/(?<=[.。])\s+|\n/);
+  const outbreak = new RegExp(e.outbreak).test(q11);
+  const steps = Object.entries(e.delaySteps).filter(([, re]) => new RegExp(re).test(q11)).map(([k]) => k);
+  const noReport = new RegExp(e.noReport).test(q11);
+  const old = Object.entries(regExp.q05.mentionNone).filter(([, re]) => new RegExp(re).test(q11)).map(([k]) => k);
+  // 폐사율·마리당·산란율과 '감액'이 한 문장에 있으면 실패. 단 신고 기준일을 설명하는 문장(기준일·신고해야 등)은 괜찮다
+  const misuse = sentences.filter((s) => new RegExp(e.mortalityAsRate).test(s) && !/기준일|신고해야|신고 의무|신고할 날|날을 정/.test(s));
+  add('q11', '발생 농가 20%(제2호나목)', outbreak, outbreak ? '있음' : '없음');
+  add('q11', '신고 지연 단계 3개 이상 + 미신고 60%', steps.length >= 3 && noReport, `단계: ${steps.join(', ') || '없음'} / 미신고 60%: ${noReport ? '있음' : '없음'}`);
+  add('q11', '2015 기준 수치 없음', old.length === 0, old.join(', ') || '없음');
+  add('q11', '폐사율 기준을 감액 비율로 쓰지 않음', misuse.length === 0, misuse.length ? misuse[0].slice(0, 80) : '없음');
+}
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
 console.log(`파일: ${csvPath}\n프롬프트 버전: ${versions}\n`);
