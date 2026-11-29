@@ -19,3 +19,10 @@ export function groundingRules(sourceLabel: string): string {
     '- 자료에 있는 숫자라도 질문이 묻는 대상과 다른 항목의 숫자(예: 보상금 신청 기한을 기록 보관 기간으로)를 옮겨 쓰지 말 것',
   ].join('\n');
 }
+
+// 법령 문장의 비율 표기를 모델에 넘기기 전에 바꾼다: "100분의 60" → "60%" (2026-11-29)
+// solar가 별표 2의 "가축평가액의 100분의 60에 해당하는 금액"을 "가축평가액의 60가 감액"처럼 옮겨 비율이 깨졌다.
+// 원문(legal_docs.chunk)과 화면의 출처(sources)는 바꾸지 않고, 프롬프트에 들어가는 글자만 바꾼다
+export function normalizeLawText(s: string): string {
+  return s.replace(/100\s*분의\s*(\d+(?:\.\d+)?)/g, '$1%');
+}

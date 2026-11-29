@@ -2,6 +2,7 @@ import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { normalizeLawText } from '../_shared/grounding.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
@@ -273,7 +274,7 @@ async function toolVectorSearch(query: string): Promise<{ text: string; sources:
     source: String(row.source ?? ''),
     chunk: String(row.chunk ?? ''),
   }));
-  const text = sources.map((s, i) => `[${i + 1}] ${s.chunk}`).join('\n\n');
+  const text = sources.map((s, i) => `[${i + 1}] ${normalizeLawText(s.chunk)}`).join('\n\n');
   return { text, sources };
 }
 

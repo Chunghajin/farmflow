@@ -1,7 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { groundingRules } from '../_shared/grounding.ts';
+import { groundingRules, normalizeLawText } from '../_shared/grounding.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
@@ -101,7 +101,7 @@ async function searchDocs(question: string): Promise<string> {
   if (!data || data.length === 0) return '관련 법령 정보를 찾지 못했습니다.';
 
   return (data as any[])
-    .map((row, i) => `[${i + 1}] (출처: ${row.source})\n${row.chunk}`)
+    .map((row, i) => `[${i + 1}] (출처: ${row.source})\n${normalizeLawText(String(row.chunk ?? ''))}`)
     .join('\n\n');
 }
 
