@@ -115,7 +115,7 @@ export default function RootLayout() {
       </View>
 
       {/* 하단 힌트 */}
-      <Text style={web.hint}>실제 농장에서는 Expo Go 앱으로 동일하게 체험하세요</Text>
+      <Text style={web.hint}>휴대폰 브라우저에서 홈 화면에 추가하면 앱처럼 쓸 수 있어요</Text>
     </View>
   );
 }

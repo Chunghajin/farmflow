@@ -176,14 +176,14 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* 오늘 자동 기록 상태 카드 */}
+        {/* 오늘 남긴 기록 카드 — CCTV 자동 기록만이 아니라 직접 남긴 기록까지 센다(QA 6, 2026-11-30) */}
         <TouchableOpacity
           style={[styles.statusCard, Shadow.sm]}
           activeOpacity={0.8}
           onPress={() => router.push('/(tabs)/records' as any)}
         >
           <View>
-            <Text style={styles.statusLabel}>오늘 자동 기록됨</Text>
+            <Text style={styles.statusLabel}>오늘 남긴 기록</Text>
             <Text style={styles.statusCount}>
               <Text style={styles.statusNum}>{todayCount}</Text>
               {' '}건
