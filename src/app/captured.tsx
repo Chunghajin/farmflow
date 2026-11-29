@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../lib/auth';
-import { uploadImage, createRecord, saveRecordFormData, stampTxHash, fetchBarns } from '../lib/db';
+import { uploadImage, createRecord, stampTxHash, fetchBarns, type RecordFormData } from '../lib/db';
 import { useNotifStore } from '../lib/notification-store';
 import { getCaptureUri, getCaptureBase64, getCaptureBarnId, getCaptureChecklistItem, clearCaptureUri } from '../lib/capture-store';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
@@ -137,17 +137,15 @@ export default function CapturedScreen() {
       const { title } = TYPES.find(t => t.key === selectedType)!;
       const isToday = recordedAt === todayStr;
       const createdAt = isToday ? undefined : `${recordedAt}T03:00:00.000Z`;
-      const record = await createRecord(userId, {
-        barn_id: selectedBarnId, type: selectedType, title,
-        image_url: imageUrl, tx_hash: null,
-        lat: loc?.lat ?? null, lon: loc?.lon ?? null,
-      }, createdAt);
+      // 세부 정보를 먼저 다 만든 뒤 기록과 한 번에 저장(#10). 소독필증 사진은 기록보다 먼저 올린다
       const baseFormData = checklistItem ? { checklist_item: checklistItem } : {};
+      let formData: Partial<RecordFormData> | undefined = checklistItem ? baseFormData : undefined;
       if (selectedType === '차량') {
+        // 소독필증 사진 업로드 실패도 저장 실패로 본다(예전에는 조용히 빼고 "사진 첨부"로 저장했다)
         const certImageUrl = (certStatus === 'confirmed' && certImageUri)
-          ? await uploadImage(certImageUri, userId, null).catch(() => undefined)
+          ? await uploadImage(certImageUri, userId, null)
           : undefined;
-        await saveRecordFormData(record.id, {
+        formData = {
           ...baseFormData,
           vehicleNumber: vehicleNum.trim(),
           vehicleOrg: certIssuer.trim(),
@@ -156,10 +154,13 @@ export default function CapturedScreen() {
                      : certStatus === 'unconfirmed' ? '소독필증 미확인'
                      : '미입력',
           ...(certImageUrl ? { certImageUrl } : {}),
-        });
-      } else if (checklistItem) {
-        await saveRecordFormData(record.id, baseFormData);
+        };
       }
+      const record = await createRecord(userId, {
+        barn_id: selectedBarnId, type: selectedType, title,
+        image_url: imageUrl, tx_hash: null,
+        lat: loc?.lat ?? null, lon: loc?.lon ?? null,
+      }, createdAt, formData);
       stampTxHash(record).catch(() => {});
       if (selectedType === '긴급') {
         upsertNotif({

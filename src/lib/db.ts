@@ -64,17 +64,25 @@ export async function fetchRecord(id: string): Promise<DbRecord | null> {
   return data ?? null;
 }
 
+// formData를 주면 기록과 세부 정보(form_data)를 한 번의 insert로 저장한다(Codex 검수 #10, 2026-11-29).
+// 예전에는 insert 뒤에 saveRecordFormData(update)를 따로 불러, 두 번째가 실패하면 세부 정보 없는 기록이 남았다.
 export async function createRecord(
   userId: string,
   payload: Pick<DbRecord, 'barn_id' | 'type' | 'title' | 'image_url' | 'tx_hash' | 'lat' | 'lon'>,
-  createdAt?: string
+  createdAt?: string,
+  formData?: Partial<RecordFormData>,
 ): Promise<DbRecord> {
   const { data, error } = await supabase
     .from('records')
-    .insert({ user_id: userId, ...payload, ...(createdAt ? { created_at: createdAt } : {}) })
+    .insert({
+      user_id: userId, ...payload,
+      ...(createdAt ? { created_at: createdAt } : {}),
+      ...(formData ? { form_data: formData } : {}),
+    })
     .select()
     .single();
   if (error) throw error;
+  if (!data) throw new Error('기록이 저장되지 않았습니다.');
   return data;
 }
 
@@ -153,8 +161,13 @@ export function recordMeta(type: string) {
   return TYPE_MAP[type] ?? { icon: 'document-text' as const, accent: 'forest' as Accent };
 }
 
+// 이미 있는 기록의 세부 정보를 바꾼다(방역일지 양식 화면). 오류와 실제로 바뀐 행이 있는지 확인한다.
+// RLS로 막히면 오류 없이 0행이 되므로, 바뀐 행이 없어도 실패로 본다(Codex 검수 #10).
+// 새 기록은 createRecord의 formData로 한 번에 저장할 것.
 export async function saveRecordFormData(id: string, formData: Partial<RecordFormData>): Promise<void> {
-  await supabase.from('records').update({ form_data: formData }).eq('id', id);
+  const { data, error } = await supabase.from('records').update({ form_data: formData }).eq('id', id).select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) throw new Error('세부 정보가 저장되지 않았습니다(기록을 찾지 못했거나 권한이 없음).');
 }
 
 export async function hasCctvCameras(userId: string): Promise<boolean> {

@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
-import { createRecord, saveRecordFormData, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
+import { createRecord, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
 import { supabase } from '../lib/supabase';
 import { useNotifStore } from '../lib/notification-store';
 // 항목 정의·완료 판정·축종 필터는 consultant-rag와 공유 (단일 소스)
@@ -219,13 +219,13 @@ export default function ChecklistScreen() {
     try {
       const now = new Date();
       const completedIds = tabTasks.filter(t => isDone(t)).map(t => t.id);
+      // 기록과 세부 정보를 한 번에 저장(#10). 실패하면 "저장되었습니다" 대신 아래 오류 안내
       const record = await createRecord(userId, {
         barn_id: null,
         type: '체크리스트',
         title: FREQ_TITLES[activeFreq],
         image_url: null, tx_hash: null, lat: null, lon: null,
-      });
-      await saveRecordFormData(record.id, {
+      }, undefined, {
         recDate: now.toLocaleDateString('ko-KR'),
         recTime: now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
         notes: JSON.stringify({

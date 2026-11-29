@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../lib/supabase';
-import { fetchRecord, fetchBarn, type DbRecord, type RecordFormData } from '../lib/db';
+import { fetchRecord, fetchBarn, saveRecordFormData, type DbRecord, type RecordFormData } from '../lib/db';
 import { useAuth } from '../lib/auth';
 import { analyzeImageForForm } from '../lib/ai';
 import { Semantic, Typography, Spacing, Radius, Shadow, Size } from '../lib/theme';
@@ -294,18 +294,21 @@ export default function FormFillScreen() {
     })();
   }, [id, userName]);
 
+  // 오류와 실제로 바뀐 행이 있는지 확인한다(saveRecordFormData, #10). 웹에서는 Alert가 뜨지 않아 화면에도 결과를 표시한다
+  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const handleSave = async () => {
     if (!record) return;
     setSaving(true);
-    const { error } = await supabase
-      .from('records')
-      .update({ form_data: form })
-      .eq('id', record.id);
-    setSaving(false);
-    if (error) {
-      Alert.alert('저장 실패', error.message);
-    } else {
+    setSaveMsg(null);
+    try {
+      await saveRecordFormData(record.id, form);
+      setSaveMsg({ ok: true, text: '양식 내용이 저장되었습니다.' });
       Alert.alert('저장 완료', '양식 내용이 저장되었습니다.');
+    } catch (e: any) {
+      setSaveMsg({ ok: false, text: `저장하지 못했어요: ${e?.message ?? '알 수 없는 오류'}` });
+      Alert.alert('저장 실패', e?.message ?? '알 수 없는 오류');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -471,6 +474,14 @@ export default function FormFillScreen() {
                    value={form.verifier} onChange={set('verifier')} placeholder="성명" />
             <Field label="기타 사항" value={form.notes} onChange={set('notes')} placeholder="추가 관찰사항" multiline />
           </Section>
+        )}
+
+        {/* 저장 결과 (웹에서는 Alert가 뜨지 않아 화면에 표시) */}
+        {saveMsg && (
+          <Text style={{ fontSize: 13, fontWeight: '600', color: saveMsg.ok ? Semantic.statusSuccess : Semantic.statusDanger }}
+                accessibilityRole="alert">
+            {saveMsg.text}
+          </Text>
         )}
 
         {/* 버튼 */}
