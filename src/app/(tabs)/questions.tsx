@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { useScaledStyles } from '../../lib/font-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -8,6 +9,7 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 
 // 질문창 하나 + 예시 질문. 어느 기능이 답할지는 qa-chat이 질문 내용으로 정한다(src/lib/qa-router.ts)
 export default function QuestionsScreen() {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const [input, setInput] = useState('');
 
@@ -80,7 +82,7 @@ export default function QuestionsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
   header: {
     height: 64,

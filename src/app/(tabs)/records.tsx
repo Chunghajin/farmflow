@@ -3,6 +3,7 @@ import {
   ScrollView, View, Text, TouchableOpacity, StyleSheet,
   ActivityIndicator, Image, Modal, FlatList,
 } from 'react-native';
+import { useScaledStyles } from '../../lib/font-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -44,6 +45,7 @@ function daysInMonth(y: number, m: number) {
 // ─── 피드 카드 ─────────────────────────────────────────────────────────────
 
 function StatusChip({ confirmed }: { confirmed: boolean }) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   return (
     <View style={[styles.statusChip, confirmed ? styles.chipDone : styles.chipPending]}>
       {confirmed
@@ -60,6 +62,7 @@ function StatusChip({ confirmed }: { confirmed: boolean }) {
 function PhotoCard({ item, photoUri, photoPending, onPhotoError, onPress }: {
   item: DbRecord; photoUri?: string; photoPending?: boolean; onPhotoError?: () => void; onPress: () => void;
 }) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const { icon, accent } = recordMeta(item.type);
   const fg = ACCENT_COLOR[accent] ?? Semantic.colorBrand;
   const bg = ACCENT_BG[accent] ?? Semantic.colorBrandSoft;
@@ -88,6 +91,7 @@ function PhotoCard({ item, photoUri, photoPending, onPhotoError, onPress }: {
 }
 
 function VideoCard({ item, onPress }: { item: DbRecord; onPress: () => void }) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const { icon } = recordMeta(item.type);
   const timeStr = new Date(item.created_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   return (
@@ -236,6 +240,7 @@ function MonthlyView({
   allItems: DbRecord[];
   onPressRecord: (id: string) => void;
 }) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const now = new Date();
   const [year,  setYear]  = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-based
@@ -456,6 +461,7 @@ function MonthlyView({
 // ─── 메인 화면 ─────────────────────────────────────────────────────────────
 
 export default function RecordsScreen() {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const { userId } = useAuth();
   const [groups,   setGroups]   = useState<RecordGroup[]>([]);
@@ -598,7 +604,7 @@ const COL_DATE  = 56;
 const COL_TYPE  = 46;   // "그 밖" 열을 더해 5열(56 + 46×5 + 36 = 322, 375px 화면 안)
 const COL_TOTAL = 36;
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
   header: {
     height: 64, flexDirection: 'row', alignItems: 'center',

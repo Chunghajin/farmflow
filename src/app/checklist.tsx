@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Animated } from 'react-native';
+import { useScaledStyles } from '../lib/font-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -75,6 +76,7 @@ function getFreqLabel(freq: Freq): string {
 // ─── 화면 ────────────────────────────────────────────────────────────────────
 
 export default function ChecklistScreen() {
+  const s = useScaledStyles(baseS);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const { userId } = useAuth();
   const upsertNotif = useNotifStore(s => s.upsertNotif);
@@ -520,7 +522,7 @@ export default function ChecklistScreen() {
 
 // ─── 스타일 ──────────────────────────────────────────────────────────────────
 
-const s = StyleSheet.create({
+const baseS = StyleSheet.create({
   root:   { flex: 1, backgroundColor: Semantic.bgCanvas },
   scroll: { flex: 1 },
   content: { padding: Spacing.s4, paddingBottom: Spacing.s12, gap: Spacing.s4 },

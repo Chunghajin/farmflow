@@ -1,4 +1,5 @@
 import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
+import { useFontSize, useScaledStyles } from '../../lib/font-size';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Semantic, Radius, Shadow } from '../../lib/theme';
 
@@ -22,6 +23,8 @@ const PALETTE: Record<Tone, { bg: string; fg: string; sub: string }> = {
 };
 
 export default function BigTile({ size = 'half', icon, title, sub, tone = 'brand', onPress }: Props) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
+  const { scale } = useFontSize();               // 아래 제목·부제목은 크기를 직접 지정하므로 배율을 곱한다
   const pal = PALETTE[tone];
   const hero = size === 'hero';
 
@@ -59,11 +62,11 @@ export default function BigTile({ size = 'half', icon, title, sub, tone = 'brand
       <View style={{ height: hero ? 80 : 56 }} />
 
       <View>
-        <Text style={[styles.title, { fontSize: hero ? 30 : 22, color: pal.fg }]}>
+        <Text style={[styles.title, { fontSize: Math.round((hero ? 30 : 22) * scale), color: pal.fg }]}>
           {title}
         </Text>
         {sub && (
-          <Text style={[styles.sub, { fontSize: hero ? 16 : 14, color: pal.sub, marginTop: hero ? 8 : 4 }]}>
+          <Text style={[styles.sub, { fontSize: Math.round((hero ? 16 : 14) * scale), color: pal.sub, marginTop: hero ? 8 : 4 }]}>
             {sub}
           </Text>
         )}
@@ -72,7 +75,7 @@ export default function BigTile({ size = 'half', icon, title, sub, tone = 'brand
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     position: 'relative',
     width: '100%',

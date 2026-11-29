@@ -8,7 +8,7 @@ import NoticeBar from '../../components/common/NoticeBar';
 import BigTile from '../../components/common/BigTile';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 import { useAuth } from '../../lib/auth';
-import { useFontSize } from '../../lib/font-size';
+import { useFontSize, useScaledStyles } from '../../lib/font-size';
 import { fetchRecords, fetchNotices } from '../../lib/db';
 import { setCaptureBarnId } from '../../lib/capture-store';
 import { NOTICES as NOTICE_DATA } from '../../lib/mock-data';
@@ -26,6 +26,7 @@ function getTodayLabel() {
 }
 
 export default function HomeScreen() {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const { userId, userName } = useAuth();
   const { scale } = useFontSize();
@@ -299,7 +300,7 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
 
   scroll: { flex: 1 },
