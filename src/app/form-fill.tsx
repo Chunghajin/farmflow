@@ -12,6 +12,7 @@ import { useAuth } from '../lib/auth';
 import { analyzeImageForForm } from '../lib/ai';
 import { Semantic, Typography, Spacing, Radius, Shadow, Size } from '../lib/theme';
 import { PdfViewer } from '../components/common/PdfViewer';
+import { AiMediaConsentModal, useAiMediaConsent } from '../components/common/AiMediaConsent';
 
 // ─── 타입 ────────────────────────────────────────────────────────────────────
 
@@ -234,6 +235,9 @@ export default function FormFillScreen() {
   const [record, setRecord] = useState<DbRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [aiLoading, setAiLoading] = useState(false);
+  // 사진 AI 분석은 안내 확인 뒤에만 보낸다(처음 한 번). 확인 전에는 분석 요청을 대기열에 둔다
+  const consent = useAiMediaConsent();
+  const [pendingAi, setPendingAi] = useState<{ imageUrl: string; barn?: { kind?: string; headCount?: string } } | null>(null);
   const [saving, setSaving] = useState(false);
   const [pdfHtml, setPdfHtml] = useState<string | null>(null);
   const [form, setForm] = useState<RecordFormData>(EMPTY_FORM);
@@ -274,25 +278,32 @@ export default function FormFillScreen() {
       setForm(base);
       setLoading(false);
 
-      // AI 분석 (이미지 있을 때만)
+      // AI 분석 (이미지 있을 때만, 안내 확인 뒤 아래 effect에서 보낸다)
       if (rec.image_url) {
-        setAiLoading(true);
-        analyzeImageForForm(rec.image_url, barn ? {
-          kind:      barn.kind ?? undefined,
-          headCount: barn.head_count ? String(barn.head_count) : undefined,
-        } : undefined)
-          .then(ai => setForm(prev => ({
-            ...prev,
-            method:   prev.method   || ai.method,
-            chemical: prev.chemical || ai.chemical,
-            area:     prev.area     || ai.area,
-            notes:    prev.notes    || ai.notes,
-          })))
-          .catch(() => {})
-          .finally(() => setAiLoading(false));
+        setPendingAi({
+          imageUrl: rec.image_url,
+          barn: barn ? { kind: barn.kind ?? undefined, headCount: barn.head_count ? String(barn.head_count) : undefined } : undefined,
+        });
       }
     })();
   }, [id, userName]);
+
+  useEffect(() => {
+    if (!pendingAi || !consent.ready || !consent.consented) return;
+    const { imageUrl, barn } = pendingAi;
+    setPendingAi(null);
+    setAiLoading(true);
+    analyzeImageForForm(imageUrl, barn)
+      .then(ai => setForm(prev => ({
+        ...prev,
+        method:   prev.method   || ai.method,
+        chemical: prev.chemical || ai.chemical,
+        area:     prev.area     || ai.area,
+        notes:    prev.notes    || ai.notes,
+      })))
+      .catch(() => {})
+      .finally(() => setAiLoading(false));
+  }, [pendingAi, consent.ready, consent.consented]);
 
   // 오류와 실제로 바뀐 행이 있는지 확인한다(saveRecordFormData, #10). 웹에서는 Alert가 뜨지 않아 화면에도 결과를 표시한다
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -514,6 +525,12 @@ export default function FormFillScreen() {
       </ScrollView>
     </SafeAreaView>
     {pdfHtml && <PdfViewer html={pdfHtml} onClose={() => setPdfHtml(null)} />}
+    <AiMediaConsentModal
+      visible={!!pendingAi && consent.ready && !consent.consented}
+      onConfirm={consent.confirm}
+      onCancel={() => setPendingAi(null)}
+      cancelLabel="AI 없이 직접 쓰기"
+    />
     </>
   );
 }

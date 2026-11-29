@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { AiMediaConsentModal, useAiMediaConsent } from '../components/common/AiMediaConsent';
 import { Colors, Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { GUIDED_SITUATIONS, GuidedSituation, GuidedStep } from '../lib/guided-situations';
 import { uploadImage, createRecord, stampTxHash, fetchBarns } from '../lib/db';
@@ -257,6 +258,12 @@ export default function GuidedCaptureScreen() {
   const beta = useDeviceTilt();
 
   const [phase, setPhase] = useState<Phase>('select');
+  // 찍은 사진은 방역일지 자동 채우기에서 AI로 전송된다 → 처음 한 번 안내 확인
+  const consent = useAiMediaConsent();
+  const goBackSafe = () => router.canGoBack() ? router.back() : router.replace('/(tabs)' as any);
+  const consentModal = (
+    <AiMediaConsentModal visible={consent.ready && !consent.consented} onConfirm={consent.confirm} onCancel={goBackSafe} />
+  );
   const [sitIdx, setSitIdx] = useState(0);
   const [stepIdx, setStepIdx] = useState(0);
   const [completed, setCompleted] = useState<CompletedStep[]>([]);
@@ -419,6 +426,7 @@ export default function GuidedCaptureScreen() {
   if (phase === 'select') {
     return (
       <SafeAreaView style={s.selectRoot} edges={['top', 'bottom']}>
+        {consentModal}
         <View style={s.selectHeader}>
           <TouchableOpacity onPress={goBack} style={s.backBtnDark}>
             <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
@@ -473,6 +481,7 @@ export default function GuidedCaptureScreen() {
       <View style={s.root}>
         <StatusBar barStyle="light-content" backgroundColor="#000" />
         <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" />
+        {consentModal}
 
         {/* Situation overlay */}
         <SituationOverlay step={step} beta={beta} gps={gps} />
