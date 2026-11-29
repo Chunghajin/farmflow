@@ -15,7 +15,8 @@ export type BarnContext = {
   headCount?: string;
 };
 
-// imageUrl은 본인 폴더(quarantine-images/{userId}/)에 올라간 사진이어야 한다(서버에서 검사).
+// imageUrl은 본인 폴더(quarantine-images/{userId}/)에 올라간 사진의 저장소 경로(또는 예전 공개 URL)여야 한다.
+// 서버가 본인 폴더인지 확인하고 secret 키로 직접 내려받는다(버킷 비공개).
 export async function analyzeImageForForm(imageUrl: string, barn?: BarnContext): Promise<FormAutoFill> {
   const empty: FormAutoFill = { method: '', chemical: '', area: '', notes: '' };
   try {

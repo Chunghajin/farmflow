@@ -183,6 +183,8 @@ export async function stampTxHash(record: DbRecord): Promise<string> {
 }
 
 // ─── 이미지 업로드 ───────────────────────────────────────────
+// 저장소 경로("{userId}/{시각}.jpg")를 돌려준다. 버킷이 비공개라 공개 URL은 쓰지 않는다(Codex 검수 #1).
+// 화면에 보여 줄 때는 src/lib/storage-image.ts의 서명 URL을 쓴다. 기록 확인 코드는 이 경로 문자열로 계산된다.
 export async function uploadImage(uri: string, userId: string, base64?: string | null): Promise<string> {
   const fileName = `${userId}/${Date.now()}.jpg`;
 
@@ -204,8 +206,7 @@ export async function uploadImage(uri: string, userId: string, base64?: string |
     .upload(fileName, payload, { contentType: 'image/jpeg', upsert: false });
   if (error) throw error;
 
-  const { data } = supabase.storage.from('quarantine-images').getPublicUrl(fileName);
-  return data.publicUrl;
+  return fileName;
 }
 
 // ─── 첨부 자료 (영수증·증빙) ──────────────────────────────────

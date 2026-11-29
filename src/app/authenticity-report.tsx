@@ -10,6 +10,7 @@ import { computeTxHash, fetchRecord, stampTxHash, updateRecordLocation, type DbR
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { PdfViewer } from '../components/common/PdfViewer';
 import { qrSvg } from '../lib/qr-svg';
+import { signImageRef, SIGNED_URL_TTL_PRINT } from '../lib/storage-image';
 
 // 기록 확인 코드(tx_hash)가 실제로 확인하는 것 (Codex 검수 #4, 2026-11-29)
 //   SHA-256(기록 ID | 저장 시각 | 사진 URL). 앱이 저장 직후 계산해 records.tx_hash에 넣는다.
@@ -23,7 +24,8 @@ const HASH_LIMITS = '사진 파일 내용과 기록 종류·메모·양식 내�
 
 // QR은 앱 안에서 SVG로 만든다(src/lib/qr-svg.ts). 예전에는 api.qrserver.com에 QR 내용(기록 ID·시각·해시·위치)을 보냈다
 
-function buildCertHtml(record: DbRecord, hashMatch: boolean | null): string {
+// photoUrl: 문서를 열기 직전에 받은 서명 URL(1시간). 사진 주소는 QR·본문 글자에는 넣지 않는다
+function buildCertHtml(record: DbRecord, hashMatch: boolean | null, photoUrl: string | null): string {
   const issueDate = new Date().toLocaleString('ko-KR', {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -189,8 +191,10 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
 
     <!-- 우측: 사진 + QR -->
     <div class="right">
-      ${record.image_url
-        ? `<div class="photo-box"><img src="${record.image_url}" alt="방역 기록 사진"/></div>`
+      ${photoUrl
+        ? `<div class="photo-box"><img src="${photoUrl}" alt="방역 기록 사진"/></div>`
+        : record.image_url
+        ? `<div class="photo-none"><span style="font-size:28px">📷</span><span>사진을 불러오지 못했습니다</span></div>`
         : `<div class="photo-none"><span style="font-size:28px">📷</span><span>사진 없음</span></div>`
       }
       <div class="qr-wrap">
@@ -271,9 +275,11 @@ export default function AuthenticityReportScreen() {
     }
   };
 
-  const handleOpen = () => {
+  const handleOpen = async () => {
     if (!record) return;
-    const html = buildCertHtml(record, hashMatch);
+    // 비공개 버킷: 문서용 사진은 인쇄할 시간을 고려해 1시간짜리 서명 URL을 열기 직전에 받는다
+    const photoUrl = await signImageRef(record.image_url, SIGNED_URL_TTL_PRINT).catch(() => null);
+    const html = buildCertHtml(record, hashMatch, photoUrl);
     if (Platform.OS === 'web') { setPdfHtml(html); return; }
   };
 
