@@ -238,7 +238,8 @@ export default function QaChatScreen() {
         addMessage('ai', r.answer, {
           route,
           routeReason: reason,
-          sources: route === 'consultant' && r.sources.length > 0 ? r.sources : undefined,
+          // 근거 문서는 지침·법령을 찾아 답하는 기능만(방역 도우미, 과태료 안내)
+          sources: (route === 'consultant' || route === 'defense') && r.sources.length > 0 ? r.sources : undefined,
         });
       } else if (forced.id === 'epidemiology') {
         const r = await callRag('graph-rag', { question: q, nearbyAlerts: await alertsRef.current });
@@ -249,7 +250,7 @@ export default function QaChatScreen() {
         addMessage('ai', r.answer);
       } else if (forced.id === 'defense') {
         const r = await callRag('defense-rag', { question: q });
-        addMessage('ai', r.answer);
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
       } else {
         // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
         const r = await callRag('consultant-rag', { question: q });
