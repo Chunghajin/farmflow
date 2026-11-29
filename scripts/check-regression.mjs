@@ -11,6 +11,8 @@
 // - q07: 소독조 소독액 교체 주기(2~3일, 또는 주 2~3회)를 답하는가 (v6, 정답 근거: 구제역 SOP 2.10.6·ASF SOP 7.1)
 // - 전체: "그 밖에 미완료:"는 최대 3개이고 감액 비율이 큰 순인가 (v6)
 // - q02: 데모 농장(소·돼지) 답에 꿀벌 질병이 없는가 (v7)
+// - q05: 감액 수치가 시행령 [별표 2](2026.4.21) 기준인가 — scripts/regression-expected.json(회귀 전용 기대값).
+//        별표 2에만 있는 수치를 하나 이상 쓰고, 2015 기준 수치는 쓰지 않아야 한다
 // - q03: 날짜를 답한 뒤 확인 불가·문의·미완료 안내를 붙이지 않는가 (v7)
 import { readFileSync } from 'fs';
 import { CHECK_TASKS, byPenaltyPriority } from '../supabase/functions/_shared/checklist.ts';
@@ -125,6 +127,14 @@ for (const r of rows) {
   }
 }
 add('전체', '"그 밖에 미완료:" 최대 3개·감액 순', tooLong.length === 0, tooLong.length ? tooLong.join(' / ') : '모두 3개 이하, 감액 순');
+
+// q05: 별표 2(2026.4.21) 기준 감액 수치 (회귀 전용 기대값, eval-questions.json은 그대로)
+const regExp = JSON.parse(readFileSync(new URL('./regression-expected.json', import.meta.url), 'utf8'));
+const q05 = answer('q05');
+const q05Hits = Object.entries(regExp.q05.mentionAny).filter(([, re]) => new RegExp(re).test(q05)).map(([k]) => k);
+const q05Old = Object.entries(regExp.q05.mentionNone).filter(([, re]) => new RegExp(re).test(q05)).map(([k]) => k);
+add('q05', '감액 수치가 별표 2(2026.4.21) 기준', !!q05 && q05Hits.length > 0 && q05Old.length === 0,
+  `별표 2 수치: ${q05Hits.join(', ') || '없음'} / 2015 기준 수치: ${q05Old.join(', ') || '없음'}`);
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
 console.log(`파일: ${csvPath}\n프롬프트 버전: ${versions}\n`);
