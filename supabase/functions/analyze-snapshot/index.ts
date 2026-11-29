@@ -1,6 +1,10 @@
 import { adminClient, getUserId, timingSafeEqual } from '../_shared/auth.ts';
 import { isRateLimitError, RATE_LIMIT_MESSAGE } from '../_shared/gemini.ts';
 import { llmGenerate } from '../_shared/llm.ts';
+import { storageImageUrl } from '../_shared/urls.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 // ── 호출자 확인 ──────────────────────────────────────────────
 // 수동 모드: 로그인 사용자 JWT + 카메라 소유자 일치
@@ -16,10 +20,15 @@ const DIGIT_TO_TYPE: Record<string, string> = {
 };
 
 // ── 이미지 URL → base64 변환 ─────────────────────────────────
-async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: string }> {
-  const res = await fetch(imageUrl, { redirect: 'error' });
+// 우리 Storage의 카메라 주인 폴더(quarantine-images/{ownerId}/) 객체만 가져온다 (Codex 검수 #2: 임의 주소 fetch 차단).
+// 수동 모드와 앞으로 붙일 스케줄 모드(제조사 스냅샷)가 모두 이 검사를 거친다.
+async function urlToBase64(imageUrl: string, ownerId: string): Promise<{ data: string; mimeType: string }> {
+  const target = storageImageUrl(imageUrl, SUPABASE_URL, ownerId);
+  if (!target) throw new Error('허용되지 않은 스냅샷 주소');
+  const res = await fetch(target, { redirect: 'error' });
   if (!res.ok) throw new Error(`이미지 fetch 실패: ${res.status}`);
   const buffer = await res.arrayBuffer();
+  if (buffer.byteLength > MAX_IMAGE_BYTES) throw new Error('이미지 용량 초과');
   const bytes = new Uint8Array(buffer);
   let binary = '';
   for (const b of bytes) binary += String.fromCharCode(b);
@@ -29,8 +38,8 @@ async function urlToBase64(imageUrl: string): Promise<{ data: string; mimeType: 
 }
 
 // ── Gemini Vision 분류 ────────────────────────────────────────
-async function classifyImage(imageUrl: string): Promise<string | null> {
-  const { data, mimeType } = await urlToBase64(imageUrl);
+async function classifyImage(imageUrl: string, ownerId: string): Promise<string | null> {
+  const { data, mimeType } = await urlToBase64(imageUrl, ownerId);
 
   const raw = await llmGenerate('vision', 'analyze-snapshot', {
     parts: [
@@ -101,12 +110,11 @@ Deno.serve(async (req) => {
     if (!body.camera_id || typeof body.snapshot_url !== 'string') {
       return Response.json({ error: 'camera_id와 snapshot_url이 모두 필요합니다.' }, { status: 400 });
     }
-    if (!/^https?:\/\//i.test(body.snapshot_url)) {
-      return Response.json({ error: 'snapshot_url은 http(s) 주소여야 합니다.' }, { status: 400 });
-    }
-
     const userId = await getUserId(req);
     if (!userId) return Response.json({ error: '로그인이 필요합니다.' }, { status: 401 });
+    if (!storageImageUrl(body.snapshot_url, SUPABASE_URL, userId)) {
+      return Response.json({ error: 'snapshot_url은 본인이 올린 사진(quarantine-images/{본인}/) 주소만 됩니다.' }, { status: 403 });
+    }
 
     const { data: camera } = await supabase
       .from('cameras').select('*').eq('id', body.camera_id).single();
@@ -117,7 +125,7 @@ Deno.serve(async (req) => {
     }
 
     try {
-      const type = await classifyImage(body.snapshot_url);
+      const type = await classifyImage(body.snapshot_url, camera.user_id);
 
       if (type) {
         const { data: record } = await supabase.from('records').insert({
@@ -167,7 +175,7 @@ Deno.serve(async (req) => {
         continue;
       }
 
-      const type = await classifyImage(snapshotUrl);
+      const type = await classifyImage(snapshotUrl, camera.user_id);
 
       if (type) {
         await supabase.from('records').insert({

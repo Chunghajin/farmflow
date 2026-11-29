@@ -6,6 +6,7 @@
 import { getUserId } from '../_shared/auth.ts';
 import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, type LlmPart } from '../_shared/llm.ts';
+import { storageImageUrl } from '../_shared/urls.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 
@@ -63,18 +64,9 @@ type BarnContext = { kind?: string; headCount?: string };
 async function formFill(userId: string, body: Record<string, unknown>) {
   const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : '';
   // 본인 폴더(quarantine-images/{userId}/)에 올라간 사진만 허용 → 남의 사진·임의 URL fetch 차단
-  let target: URL;
-  try { target = new URL(imageUrl); } catch { throw new HttpError(400, '사진 주소가 올바르지 않습니다.'); }
-  let path = '';
-  try { path = decodeURIComponent(target.pathname); } catch { /* 잘못된 인코딩은 아래에서 거절 */ }
-  const allowedPath = `/storage/v1/object/public/quarantine-images/${userId}/`;
-  if (
-    target.origin !== new URL(SUPABASE_URL).origin ||
-    !path.startsWith(allowedPath) ||
-    path.includes('..')
-  ) {
-    throw new HttpError(403, '본인이 올린 사진만 분석할 수 있습니다.');
-  }
+  // 검사는 _shared/urls.ts(analyze-snapshot과 같은 규칙)
+  const target = storageImageUrl(imageUrl, SUPABASE_URL, userId);
+  if (!target) throw new HttpError(403, '본인이 올린 사진만 분석할 수 있습니다.');
 
   const imgRes = await fetch(target, { redirect: 'error' });
   if (!imgRes.ok) throw new HttpError(400, `사진을 불러오지 못했습니다: ${imgRes.status}`);
