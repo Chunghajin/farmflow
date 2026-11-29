@@ -1,6 +1,6 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, formatDayItems, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
@@ -248,11 +248,21 @@ function minSimilarity(): number {
   return Number.isFinite(n) && n > 0 && n < 1 ? n : DEFAULT_MIN_SIMILARITY;
 }
 
+// 체크리스트 항목 이름을 우선순위 순으로: 감액 % 큰 것 → 감액 표시 없는 필수 → 그 밖 (같으면 원래 순서)
+// toolChecklist의 미완료 정렬과 같은 기준. 답의 "그 밖에 미완료:" 목록을 자를 때 쓴다(limitOtherIncomplete)
+const taskPenaltyPct = (t: typeof CHECK_TASKS[number]) => Number(t.penalty?.match(/(\d+)%/)?.[1] ?? 0);
+const PRIORITY_TITLES = [...CHECK_TASKS]
+  .sort((a, b) => (taskPenaltyPct(b) - taskPenaltyPct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory)))
+  .map(t => t.title);
+
+// v6: 3 → 5. q07 정답 청크(구제역 SOP 2.10.6 소독조 2~3일 교체)가 상위 3개 밖이었다(2026-11-29). 기준값 거름은 그대로
+const VECTOR_MATCH_COUNT = 5;
+
 async function toolVectorSearch(query: string): Promise<{ text: string; sources: Source[] }> {
   const embedding = await embedQuery(query);
   const { data, error } = await adminClient().rpc('search_legal_docs', {
     query_embedding: embedding,
-    match_count: 3,
+    match_count: VECTOR_MATCH_COUNT,
   });
   if (error || !data || data.length === 0) return { text: '', sources: [] };
   const threshold = minSimilarity();
@@ -307,9 +317,13 @@ async function generateConsultantAnswer(
   deadline?: number,
 ): Promise<LlmResult> {
   const prompt = buildConsultantPrompt(question, toolResults, todayLabel);
+  // 프롬프트 길이 로그 (대체 모델 gemma-4-31b-it 분당 16K 토큰 한도 확인용)
+  console.log(JSON.stringify({ consultant_prompt: { chars: prompt.length, estTokens: estimateTokens(prompt), version: CONSULTANT_PROMPT_VERSION } }));
 
   const r = await callModelText(prompt, temperature, deadline);
-  const text = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
+  const greetingless = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
+  // v6: "그 밖에 미완료:" 목록은 감액 비율이 큰 순으로 최대 3개 (모델이 길게 써도 코드에서 자른다)
+  const text = limitOtherIncomplete(greetingless, PRIORITY_TITLES);
   return { ...r, text: text || '답변을 생성할 수 없습니다.' };
 }
 

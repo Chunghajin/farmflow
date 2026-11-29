@@ -8,6 +8,8 @@
 // - q06: 체크리스트 항목 이름(_shared/checklist.ts의 CHECK_TASKS)이나 "미완료"가 답에 없는가
 // - q10: 농장 맞춤 질문이라 체크리스트가 context(tools_used)에 들어갔는가 (v5)
 // - 전체: "그 밖에 미완료:" 뒤에는 체크리스트 항목만 오는가 (v4 q10은 지침 항목을 미완료라고 썼다)
+// - q07: 소독조 소독액 교체 주기(2~3일, 또는 주 2~3회)를 답하는가 (v6, 정답 근거: 구제역 SOP 2.10.6·ASF SOP 7.1)
+// - 전체: "그 밖에 미완료:"는 최대 3개이고 감액 비율이 큰 순인가 (v6)
 import { readFileSync } from 'fs';
 import { CHECK_TASKS } from '../supabase/functions/_shared/checklist.ts';
 
@@ -88,6 +90,26 @@ for (const r of rows) {
   }
 }
 add('전체', '"그 밖에 미완료:" 뒤는 체크리스트 항목만', misuse.length === 0, misuse.length ? misuse.join(' / ') : '잘못 쓴 곳 없음');
+
+// q07: 교체 주기 2~3일(또는 주 2~3회)
+const q07 = answer('q07');
+const cycle = q07.match(/2\s*[~～∼-]\s*3\s*일|주(당)?\s*2\s*[~～∼-]\s*3\s*회/)?.[0];
+add('q07', '소독액 교체 주기(2~3일)를 답함', !!cycle, cycle ? `"${cycle}"` : `답: ${q07.replace(/\s+/g, ' ').slice(0, 60)}…`);
+
+// 전체: "그 밖에 미완료:" 최대 3개, 감액 순(감액 % 큰 것 → 필수 → 그 밖)
+const pct = (t) => Number(t.penalty?.match(/(\d+)%/)?.[1] ?? 0);
+const prio = [...CHECK_TASKS].sort((a, b) => (pct(b) - pct(a)) || (Number(!!b.mandatory) - Number(!!a.mandatory))).map((t) => norm(t.title));
+const rankOf = (x) => { const n = norm(x); const i = prio.findIndex((t) => t === n || t.includes(n) || n.includes(t)); return i < 0 ? 1e9 : i; };
+const tooLong = [];
+for (const r of rows) {
+  for (const m of r.answer.matchAll(/그\s*밖에\s*미완료\s*:\s*([^\n]+)/g)) {
+    const items = m[1].replace(/(입니다|임)?\.?\s*$/, '').split(/,\s*/).map((x) => x.trim()).filter(Boolean);
+    const ranks = items.map(rankOf);
+    const sorted = ranks.every((v, i) => i === 0 || ranks[i - 1] <= v);
+    if (items.length > 3 || !sorted) tooLong.push(`${r.question_id}: ${items.length}개${sorted ? '' : ', 순서 어긋남'}`);
+  }
+}
+add('전체', '"그 밖에 미완료:" 최대 3개·감액 순', tooLong.length === 0, tooLong.length ? tooLong.join(' / ') : '모두 3개 이하, 감액 순');
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
 console.log(`파일: ${csvPath}\n프롬프트 버전: ${versions}\n`);

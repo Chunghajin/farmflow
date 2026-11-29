@@ -46,13 +46,19 @@
 //       q06(뭘 적어야)·q07(며칠마다 갈아야)은 여전히 지침 질문이다.
 //   14. 체크리스트 규칙("그 밖에 미완료:" 형식 포함)과 빠진 날 규칙은 그 자료가 context에 있을 때만 넣는다.
 //       v4 q10이 체크리스트 없이 지침 항목에 "그 밖에 미완료:"를 붙였다. "그 밖에 미완료:"는 체크리스트 미완료 항목에만 쓰게 했다.
+// 2026-11-29 v6 (CONSULTANT_PROMPT_VERSION = 'v6-2026-11-29'). v5 회귀 결과(scripts/eval-results/v5/)는 그대로 둔다.
+//   15. q07(소독조 교체 주기): 정답 문장(구제역 SOP 2.10.6 "2~3일에 한 번씩 교체")이 든 청크가 지침 검색 상위 3개 밖이었다.
+//       검색 개수를 3 → 5로 늘렸다(index.ts VECTOR_MATCH_COUNT). 길이 상한은 아래 PROMPT_LIMITS 참고.
+//   16. q03처럼 묻지 않은 "그 밖에 미완료:" 목록이 길게(12개) 붙었다. 감액 비율이 큰 순으로 최대 3개만 쓰게 하고,
+//       모델이 지키지 않아도 limitOtherIncomplete가 답에서 감액 순으로 다시 정렬해 3개로 자른다.
 // 길이 상한 (교내 LLM 32,768토큰, 한국어 약 2자당 1토큰)
 //   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 24,000자(약 12k 토큰).
 //   전체가 넘으면 7일 기록 → 지침 순으로 줄인다. 보통은 2~4천 자다.
 
 // 이력: 'eval-fixed-2026-11-28'(평가용 고정, 3차 보정) → 'v2-2026-11-28'(유형별 빠진 날) → 'v3-2026-11-29'(진단 금지 항상, 조회 실패·전국 자료 구분)
 //       → 'v4-2026-11-29'(농장 상태·할 일을 물을 때만 체크리스트·기록) → 'v5-2026-11-29'(할 일 표현 추가, 자료 있을 때만 해당 규칙)
-export const CONSULTANT_PROMPT_VERSION = 'v5-2026-11-29';
+//       → 'v6-2026-11-29'(지침 5개, "그 밖에 미완료" 최대 3개)
+export const CONSULTANT_PROMPT_VERSION = 'v6-2026-11-29';
 
 // 질문이 우리 농장의 상태·기록·할 일을 묻는가 (체크리스트 현황·최근 7일 기록을 context에 넣을지 정한다)
 // '농장'만으로는 보지 않는다("농장 출입기록부에는 뭘 적어야 해?"는 지침 질문). '안 한'은 넣고 '안 지키면'은 안 걸리게 한다.
@@ -62,12 +68,43 @@ export function asksAboutFarm(question: string): boolean {
   return FARM_STATE_RE.test(question);
 }
 
+// promptChars: v6에서 24,000 → 16,000자. 대체 모델 Gemini API gemma-4-31b-it의 분당 토큰 한도가 16K라서,
+//   보수적으로 1.3자당 1토큰(scripts/ingest-legal.mjs estimateTokens와 같은 기준)으로 잡아도
+//   16,000자 ≈ 12.3K 토큰 + 출력 최대 1,524토큰(500 + 생각 여유 1,024) ≈ 13.8K로 한 번의 호출이 한도 안에 든다.
+//   실제 프롬프트는 2026-11-29 v6 회귀에서 q01~q10 최대 약 6천 자였다(DEVLOG). 넘으면 7일 기록 → 지침 순으로 줄인다.
 export const PROMPT_LIMITS = {
   questionChars: 1000,
   recordTitleChars: 40,
   recordsPerDay: 20,
-  promptChars: 24000,
+  promptChars: 16000,
+  otherIncomplete: 3,     // "그 밖에 미완료:" 최대 개수
 } as const;
+
+// 보수적 토큰 추정(1.3자당 1토큰). 로그·한도 확인용
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 1.3);
+}
+
+// 답의 "그 밖에 미완료: a, b, …" 목록을 감액 비율이 큰 순(priorityTitles 순서)으로 다시 정렬해 max개로 자른다.
+// priorityTitles: 체크리스트 항목 이름을 우선순위 순으로(감액 % 큰 것 → 필수 → 그 밖). 괄호·가운뎃점·공백 차이는 무시한다.
+// 목록에 없는 이름은 뒤로 보낸다. 목록이 비면 그 줄의 "그 밖에 미완료:" 부분을 지운다.
+export function limitOtherIncomplete(answer: string, priorityTitles: string[], max: number = PROMPT_LIMITS.otherIncomplete): string {
+  const norm = (t: string) => t.replace(/\([^)]*\)/g, '').replace(/[\s·,.]/g, '');
+  const rank = (item: string) => {
+    const n = norm(item);
+    const i = priorityTitles.findIndex((t) => { const m = norm(t); return m === n || m.includes(n) || n.includes(m); });
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return answer.replace(/그\s*밖에\s*미완료\s*:\s*([^\n]*)/g, (_all, list: string) => {
+    // 끝의 "입니다."·"." 는 떼어 두었다가 마침표만 다시 붙인다
+    const tail = /\s*(입니다|이에요|예요)?\s*([.。])?\s*$/.exec(list);
+    const body = tail ? list.slice(0, tail.index) : list;
+    const period = tail?.[2] ? '.' : '';
+    const items = body.split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean);
+    const kept = items.map((x, i) => ({ x, i, r: rank(x) })).sort((a, b) => a.r - b.r || a.i - b.i).slice(0, max).map((o) => o.x);
+    return kept.length ? `그 밖에 미완료: ${kept.join(', ')}${period}` : '';
+  });
+}
 
 export function clampQuestion(q: unknown): string {
   const s = typeof q === 'string' ? q.trim() : '';
@@ -143,7 +180,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
   const checklistRules = tr.checklist
     ? [
         `- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 먼저 근거로 답하고, 체크리스트는 우리 농장에서 아직 안 한 항목을 연결할 때만 쓸 것`,
-        `- 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로 최대 3가지를 제시. 순서는 보상금 감액 위험 %가 큰 항목부터(예: 20% 항목 → 10% 항목 → 감액 위험 표시가 없는 필수 항목 → 그 밖의 항목). 나머지 미완료 항목은 "그 밖에 미완료: 항목, 항목"처럼 한 줄로만 덧붙일 것`,
+        `- 아직 못 한 일·우선순위를 물으면 체크리스트의 "미완료" 항목만 근거로 최대 3가지를 제시. 순서는 보상금 감액 위험 %가 큰 항목부터(예: 20% 항목 → 10% 항목 → 감액 위험 표시가 없는 필수 항목 → 그 밖의 항목). 나머지 미완료 항목은 감액 위험이 큰 순으로 최대 3개만 "그 밖에 미완료: 항목, 항목, 항목"처럼 한 줄로 덧붙일 것`,
         `- "그 밖에 미완료:"는 체크리스트 현황의 미완료 항목에만 쓰고, 지침 내용을 더 덧붙일 때는 "그 밖에"로 쓸 것`,
       ].join('\n') + '\n'
     : '- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 근거로 답할 것\n';
