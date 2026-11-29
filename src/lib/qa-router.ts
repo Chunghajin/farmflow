@@ -42,6 +42,9 @@ export function routeQuestion(question: string): RouteResult {
   return { route: 'consultant', reason: '기본' };
 }
 
+// 질문창 아래 안내 (Codex 검수 #5: 질문은 교내 LLM·Gemini로 전송된다)
+export const PRIVACY_HINT = '이름·주소·연락처는 적지 마세요. 질문은 AI 모델로 전송됩니다.';
+
 // AI 질문 탭의 예시 질문 (예전 카드 5개에서 하나씩)
 export const EXAMPLE_QUESTIONS: string[] = [
   '소독은 얼마나 자주 해야 하나요?',

@@ -3,7 +3,7 @@ import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { EXAMPLE_QUESTIONS, ROUTE_INFO } from '../../lib/qa-router';
+import { EXAMPLE_QUESTIONS, PRIVACY_HINT, ROUTE_INFO } from '../../lib/qa-router';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 
 // 질문창 하나 + 예시 질문. 어느 기능이 답할지는 qa-chat이 질문 내용으로 정한다(src/lib/qa-router.ts)
@@ -54,6 +54,10 @@ export default function QuestionsScreen() {
           >
             <Ionicons name="send" size={18} color={input.trim() ? '#fff' : Semantic.fgPlaceholder} />
           </TouchableOpacity>
+        </View>
+        <View style={styles.privacyRow}>
+          <Ionicons name="lock-closed-outline" size={13} color={Semantic.fgSubtle} />
+          <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
         </View>
 
         {/* 예시 질문 */}
@@ -124,6 +128,8 @@ const styles = StyleSheet.create({
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
   },
+  privacyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.s3 },
+  privacyText: { flex: 1, fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
   examples: { gap: Spacing.s2 },
   examplesLabel: {
     fontSize: Typography.captionSize,

@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { RAG_CATEGORIES, RagCategory } from '../lib/rag-categories';
-import { routeQuestion, ROUTE_INFO, EXAMPLE_QUESTIONS, QaRoute } from '../lib/qa-router';
+import { routeQuestion, ROUTE_INFO, EXAMPLE_QUESTIONS, PRIVACY_HINT, QaRoute } from '../lib/qa-router';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
@@ -437,6 +437,7 @@ export default function QaChatScreen() {
             <Ionicons name="send" size={18} color={input.trim() ? '#fff' : Semantic.fgPlaceholder} />
           </TouchableOpacity>
         </View>
+        <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -502,6 +503,10 @@ const styles = StyleSheet.create({
   sendBtn: {
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
+  },
+  privacyText: {
+    fontSize: 11, color: Semantic.fgSubtle, textAlign: 'center',
+    paddingBottom: Spacing.s2, backgroundColor: Semantic.bgSurface,
   },
 
   disclaimer: {
