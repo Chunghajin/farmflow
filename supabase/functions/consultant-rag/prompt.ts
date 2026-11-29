@@ -52,13 +52,13 @@
 //   16. q03처럼 묻지 않은 "그 밖에 미완료:" 목록이 길게(12개) 붙었다. 감액 비율이 큰 순으로 최대 3개만 쓰게 하고,
 //       모델이 지키지 않아도 limitOtherIncomplete가 답에서 감액 순으로 다시 정렬해 3개로 자른다.
 // 길이 상한 (교내 LLM 32,768토큰, 한국어 약 2자당 1토큰)
-//   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 24,000자(약 12k 토큰).
+//   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 16,000자.
 //   전체가 넘으면 7일 기록 → 지침 순으로 줄인다. 보통은 2~4천 자다.
 
 // 이력: 'eval-fixed-2026-11-28'(평가용 고정, 3차 보정) → 'v2-2026-11-28'(유형별 빠진 날) → 'v3-2026-11-29'(진단 금지 항상, 조회 실패·전국 자료 구분)
 //       → 'v4-2026-11-29'(농장 상태·할 일을 물을 때만 체크리스트·기록) → 'v5-2026-11-29'(할 일 표현 추가, 자료 있을 때만 해당 규칙)
-//       → 'v6-2026-11-29'(지침 5개, "그 밖에 미완료" 최대 3개)
-export const CONSULTANT_PROMPT_VERSION = 'v6-2026-11-29';
+//       → 'v6-2026-11-29'(지침 5개, "그 밖에 미완료" 최대 3개) → 'v7-2026-11-29'(전국 발생 축종 필터, 차량 누락일 직접 응답)
+export const CONSULTANT_PROMPT_VERSION = 'v7-2026-11-29';
 
 // 질문이 우리 농장의 상태·기록·할 일을 묻는가 (체크리스트 현황·최근 7일 기록을 context에 넣을지 정한다)
 // '농장'만으로는 보지 않는다("농장 출입기록부에는 뭘 적어야 해?"는 지침 질문). '안 한'은 넣고 '안 지키면'은 안 걸리게 한다.
@@ -130,24 +130,43 @@ export function mentionsSymptom(question: string): boolean {
 // days: 오래된 날부터 7개 { label: '11월 25일 (수)', start, end(ms) }, rows: 기록
 // types: 유형별 설명. daily=true면 매일 해야 하는 기록이라 "빠진 날"을, 아니면 "기록한 날"을 적는다
 export type RecordTypeInfo = { type: string; fills: string[]; daily: boolean };
+type RecordDay = { label: string; start: number; end: number };
+type DatedRecord = { type: string; created_at: string };
+
+export function vehicleGapPeriod(question: string): 'week' | 'recent' | null {
+  // 날짜만 묻는 단일 질문에 적용한다. 후속 조치나 다른 기록도 물으면 모델에 맡긴다.
+  const match = question.match(/^(?:(이번\s*주)(?:에)?|최근\s*7일(?:간|에|\s*중)?)\s*(?:우리\s*농장(?:의|에서)?\s*)?(?:출입\s*)?차량(?:\s*(?:출입|소독|하부\s*소독))?\s*기록(?:이|은|에서)?\s*(?:빠진|누락된)\s*(?:날(?:짜)?|일자)\s*(?:이|은|을)?\s*(?:있어(?:요)?|있나요|언제(?:야|인가요)|알려\s*줘(?:요)?|알려\s*주세요)?\s*[?.!]*$/);
+  return match ? (match[1] ? 'week' : 'recent') : null;
+}
+
+function hasRecord(rows: DatedRecord[], type: string, { start, end }: RecordDay) {
+  return rows.some(r => {
+    const t = new Date(r.created_at).getTime();
+    return r.type === type && t >= start && t < end;
+  });
+}
+
+export function getRecordGaps(days: RecordDay[], rows: DatedRecord[], type: string, noVehicleType = '차량없음') {
+  const unrecorded = days.filter(d => !hasRecord(rows, type, d));
+  const noVehicleDays = type === '차량' ? unrecorded.filter(d => hasRecord(rows, noVehicleType, d)) : [];
+  return { missing: unrecorded.filter(d => !noVehicleDays.includes(d)), noVehicleDays };
+}
+
 export function buildRecordGaps(
-  days: { label: string; start: number; end: number }[],
-  rows: { type: string; created_at: string }[],
+  days: RecordDay[],
+  rows: DatedRecord[],
   types: RecordTypeInfo[],
   noVehicleType = '차량없음',
 ): string {
-  const on = (type: string, d: { start: number; end: number }) =>
-    rows.some((r) => { const t = new Date(r.created_at).getTime(); return r.type === type && t >= d.start && t < d.end; });
   const lines: string[] = [];
   for (const info of types) {
     const desc = `${info.type} 기록${info.fills.length ? `(체크리스트 ${info.fills.map((f) => `'${f}'`).join('·')} 항목을 채움)` : ''}`;
     if (info.daily) {
-      const noVehicleDays = info.type === '차량' ? days.filter((d) => on(noVehicleType, d) && !on('차량', d)) : [];
-      const missing = days.filter((d) => !on(info.type, d) && !noVehicleDays.includes(d));
+      const { missing, noVehicleDays } = getRecordGaps(days, rows, info.type, noVehicleType);
       const note = noVehicleDays.length ? ` (${noVehicleDays.map((d) => d.label).join(', ')}은 '차량 출입 없음'으로 기록해 빠진 날이 아님)` : '';
       lines.push(`${desc}, 매일 하는 기록: 빠진 날 ${missing.length ? missing.map((d) => d.label).join(', ') : '없음'}${note}`);
     } else {
-      const recorded = days.filter((d) => on(info.type, d));
+      const recorded = days.filter(d => hasRecord(rows, info.type, d));
       if (recorded.length) lines.push(`${desc}, 매일 하는 기록은 아님: 기록한 날 ${recorded.map((d) => d.label).join(', ')}`);
     }
   }
@@ -161,7 +180,7 @@ export type ConsultantContext = {
   recordGaps?: string;
   vector?: string;
   kahisLocal?: string;     // 질문에 나온 지역의 발생 자료 (없으면 "발생 없음" 문장)
-  kahisNational?: string;  // 전국 최근 발생 자료 (우리 지역 자료가 아님)
+  kahisNational?: string;  // 전국 최근 발생 자료 중 우리 농장 축종과 일치하는 발생
 };
 
 function assemble(question: string, tr: ConsultantContext, todayLabel: string): string {
@@ -172,7 +191,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
   if (tr.recordGaps) sections.push(`=== 유형별 기록이 빠진 날 (최근 7일, 앱이 기록에서 계산한 값) ===\n${tr.recordGaps}`);
   if (tr.vector) sections.push(`=== 관련 법령·지침 ===\n${tr.vector}`);
   if (tr.kahisLocal) sections.push(`=== 질문한 지역의 발생 현황 (KAHIS) ===\n${tr.kahisLocal}`);
-  if (tr.kahisNational) sections.push(`=== 전국 최근 발생 (KAHIS 전국 자료, 우리 지역 자료가 아님) ===\n${tr.kahisNational}`);
+  if (tr.kahisNational) sections.push(`=== 전국 최근 발생 (KAHIS 전국 자료, 우리 농장 축종 기준) ===\n${tr.kahisNational}`);
   const context = sections.join('\n\n');
   const hasFarmData = !!(tr.records || tr.checklist);
   // v5: 체크리스트·빠진 날 규칙은 그 자료가 context에 있을 때만 넣는다
@@ -185,7 +204,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
       ].join('\n') + '\n'
     : '- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 근거로 답할 것\n';
   const recordGapRule = tr.recordGaps
-    ? `- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것\n`
+    ? `- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 날짜를 그대로 답할 것. 섹션에 적힌 과거 날짜도 조회된 결과다. 조회 범위 제한은 질문에서 최근 7일보다 오래된 날짜를 명시한 경우에만 설명할 것. 날짜만 물었으면 날짜를 답하고 끝낼 것\n`
     : '';
 
   // 진단 금지는 항상. 신고 안내는 관련 있을 때만(모델 판단), 증상 단어가 보이면 첫 문장에서

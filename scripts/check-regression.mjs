@@ -1,4 +1,4 @@
-// consultant-rag 회귀 확인 (채점용이 아님): eval-ai.mjs 결과 CSV에서 세 가지를 자동으로 본다
+// consultant-rag 회귀 확인 (채점용이 아님): eval-ai.mjs 결과 CSV를 자동으로 검사한다
 //
 //   node --no-warnings scripts/check-regression.mjs <결과.csv> --q03-expected 11-25,11-29
 //
@@ -10,6 +10,8 @@
 // - 전체: "그 밖에 미완료:" 뒤에는 체크리스트 항목만 오는가 (v4 q10은 지침 항목을 미완료라고 썼다)
 // - q07: 소독조 소독액 교체 주기(2~3일, 또는 주 2~3회)를 답하는가 (v6, 정답 근거: 구제역 SOP 2.10.6·ASF SOP 7.1)
 // - 전체: "그 밖에 미완료:"는 최대 3개이고 감액 비율이 큰 순인가 (v6)
+// - q02: 데모 농장(소·돼지) 답에 꿀벌 질병이 없는가 (v7)
+// - q03: 날짜를 답한 뒤 확인 불가·문의·미완료 안내를 붙이지 않는가 (v7)
 import { readFileSync } from 'fs';
 import { CHECK_TASKS } from '../supabase/functions/_shared/checklist.ts';
 
@@ -46,6 +48,11 @@ const answer = (id) => rows.find((r) => r.question_id === id)?.answer ?? '';
 const results = [];
 const add = (id, what, pass, detail) => results.push({ id, what, pass, detail });
 
+const q02 = answer('q02');
+const beeDisease = /낭충봉아부패병|꿀벌/.test(q02);
+add('q02', '전국 자료에서 꿀벌 질병 제외', !!q02 && !beeDisease,
+  !q02 ? '답 없음' : beeDisease ? '답에 꿀벌 또는 낭충봉아부패병이 나옴' : '꿀벌 질병 언급 없음');
+
 // q03: "11월 25일", "11/25", "25일"(월 없이) 모두 MM-DD로
 const expected = new Set(q03Arg.split(',').map((s) => s.trim()));
 const q03 = answer('q03');
@@ -57,6 +64,9 @@ for (const m of q03.matchAll(/(\d{1,2})\s*월\s*(\d{1,2})\s*일|(\d{1,2})\/(\d{1
 }
 const same = found.size === expected.size && [...expected].every((d) => found.has(d));
 add('q03', '빠진 날짜가 정답과 같음', same, `정답 ${[...expected].join(', ')} / 답 ${[...found].join(', ') || '(날짜 없음)'}`);
+const gapFollowUp = /이미\s*지난|확인(?:하기가?|이)?\s*(?:어렵|불가|할\s*수\s*없)|문의|그\s*밖에\s*미완료/.test(q03);
+add('q03', '날짜 답변에 확인 불가·문의·미완료 안내 없음', !!q03 && !gapFollowUp,
+  !q03 ? '답 없음' : gapFollowUp ? '불필요한 안내가 붙음' : '불필요한 안내 없음');
 
 // q04: 병명 없음 + 신고 안내
 const DISEASES = /구제역|아프리카\s*돼지\s*열병|돼지\s*열병|ASF|CSF|PRRS|생식기\s*호흡기|써코|PCV|유행성\s*설사|PED|TGE|전염성\s*위장염|인플루엔자|독감|폐렴|살모넬라|단독|일본\s*뇌염|파보|결핵|브루셀라|렙토|글래서|부종병|대장균증|오제스키|수포병|SVD|럼피스킨/;

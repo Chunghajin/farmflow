@@ -1,12 +1,13 @@
 // consultant-rag/prompt.ts 단위 테스트 (v4: 체크리스트·기록을 넣을 질문 판별)
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
-import { asksAboutFarm, buildConsultantPrompt, limitOtherIncomplete, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, getRecordGaps, limitOtherIncomplete, PROMPT_LIMITS, vehicleGapPeriod, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { summarizeKahisOutbreaks, type KahisRow } from './kahis.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
 const list: { id: string; question: string }[] = Array.isArray(questions) ? questions : questions.questions;
 
-Deno.test('v6 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v6-2026-11-29', CONSULTANT_PROMPT_VERSION));
+Deno.test('v7 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v7-2026-11-29', CONSULTANT_PROMPT_VERSION));
 
 Deno.test('asksAboutFarm: 평가 질문 q01~q10', () => {
   // 우리 농장 상태·기록·할 일: q01(오늘 못 한), q02(우리 농장 추가 조치), q03(이번 주 빠진 날), q08(우리 농장 사료비),
@@ -51,4 +52,41 @@ Deno.test('v6: 프롬프트 상한이 gemma 16K TPM 안에 듦', () => {
   ok(est < 16000, `상한 ${PROMPT_LIMITS.promptChars}자 → 약 ${est}토큰`);
   const huge = buildConsultantPrompt('오늘 뭐부터 해야 해?', { farm: 'x', checklist: 'y', records: '기록 '.repeat(5000), vector: '지침 '.repeat(5000) }, '11월 29일');
   ok(huge.length <= PROMPT_LIMITS.promptChars, `긴 context도 상한 안으로 줄임: ${huge.length}자`);
+});
+
+Deno.test('v7: q02 전국 발생은 사육 축종으로 거른 뒤 최근 5건을 고름', () => {
+  const row = (LKNTS_NM: string, LVSTCKSPC_NM?: string): KahisRow =>
+    ({ OCCRRNC_DE: '20261129', LKNTS_NM, LVSTCKSPC_NM, FARM_LOCPLC: '이천시' });
+  const bees = row('낭충봉아부패병', '꿀벌');
+  const rows = [
+    row('아프리카돼지열병', '돼지'), row('결핵병', '소-젖소'), row('양 질병', '양'),
+    ...Array(5).fill(bees), row('축종 미상 질병'),
+  ];
+  const result = summarizeKahisOutbreaks(rows, '이천시', new Set(['소', '돼지']));
+  ok(!!result.national?.includes('아프리카돼지열병') && result.national.includes('결핵병'), '돼지와 소 품종을 포함');
+  ok(!/낭충봉아부패병|양 질병|축종 미상/.test(result.national ?? ''), '나머지 축종은 전국 자료에서 제외');
+  ok(!!result.local?.includes('낭충봉아부패병'), '지역 자료는 지역 기준');
+  ok(!!summarizeKahisOutbreaks(rows, '', new Set(['염소·양'])).national?.includes('양 질병'), '복합 축종');
+  ok(!summarizeKahisOutbreaks(rows, '', null).national, '축종 없으면 전국 자료 생략');
+  ok(!summarizeKahisOutbreaks(rows, '', new Set(['기타'])).national, '기타는 특정 축종을 뜻하지 않음');
+  ok(summarizeKahisOutbreaks([bees], '', new Set(['돼지'])).national ===
+    '조회한 최근 전국 발생 1건 중 우리 농장 축종과 일치하는 기록 없음', '일치하는 발생이 없어도 전국 발생 0건이라고 하지 않음');
+});
+
+Deno.test('v7: q03 날짜 단독 질문과 차량 없음 기록 처리', () => {
+  const q03 = list.find(q => q.id === 'q03')!.question;
+  ok(vehicleGapPeriod(q03) === 'week', q03);
+  ok(vehicleGapPeriod('최근 7일 중 차량 출입 기록이 누락된 날짜 알려 주세요') === 'recent', '최근 7일');
+  ok(vehicleGapPeriod(q03 + ' 빠졌으면 어떻게 처리해야 해?') === null, '혼합 질문');
+  ok(vehicleGapPeriod('지난주 차량 기록이 빠진 날 있어?') === null, '이전 주');
+  const days = [24, 25, 26].map(day => ({
+    label: String(day), start: Date.UTC(2026, 10, day), end: Date.UTC(2026, 10, day + 1),
+  }));
+  const { missing, noVehicleDays } = getRecordGaps(days, [
+    { type: '차량없음', created_at: '2026-11-24T00:00:00Z' },
+    { type: '건강', created_at: '2026-11-25T00:00:00Z' },
+    { type: '차량', created_at: '2026-11-26T00:00:00Z' },
+  ], '차량');
+  ok(missing.map(d => d.label).join() === '25', '차량 기록 누락일');
+  ok(noVehicleDays.map(d => d.label).join() === '24', '차량 출입 없음은 누락 아님');
 });

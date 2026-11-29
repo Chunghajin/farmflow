@@ -1,6 +1,7 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, getRecordGaps, limitOtherIncomplete, vehicleGapPeriod, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { summarizeKahisOutbreaks, type KahisRow } from './kahis.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
@@ -22,37 +23,27 @@ type Source = { source: string; chunk: string };
 type RecordRow = { type: string; title: string; created_at: string; form_data: unknown };
 
 // ── 농림축산검역본부 가축질병발생정보 API ──────────────────────────
-// 최신 50건에서 질문에 나온 지역(region)을 찾는다. 지역 자료와 전국 자료는 따로 돌려준다
-// (예전에는 지역 자료가 없으면 전국 자료를 같은 "지역 발생 현황" 섹션에 넣었다).
-// 키가 없으면 null(섹션 없음), 조회에 실패하면 national에 "조회 실패"를 적는다.
-type KahisResult = { local?: string; national?: string };
-async function toolMafraOutbreakRisk(region: string): Promise<KahisResult | null> {
+// 최신 50건을 조회한다. 키가 없는 경우와 조회 실패, 빈 결과를 구분한다.
+async function loadKahisOutbreaks(): Promise<KahisRow[] | 'failed' | null> {
   const apiKey = Deno.env.get('MAFRA_API_KEY');
   if (!apiKey) return null;
-  const failed: KahisResult = { national: '(KAHIS 조회 실패: 발생 정보를 확인할 수 없음. 발생이 없다는 뜻이 아님)' };
   try {
     const BASE = `http://211.237.50.150:7080/openapi/${apiKey}/json/Grid_20151204000000000316_1`;
     const r1 = await fetch(`${BASE}/1/1`, { signal: AbortSignal.timeout(5000) });
-    if (!r1.ok) return failed;
+    if (!r1.ok) return 'failed';
     const j1 = await r1.json();
-    const total: number = j1.Grid_20151204000000000316_1?.totalCnt ?? 0;
-    if (total === 0) return { national: '전국 발생 기록 0건' };
-    const start = Math.max(1, total - 49); // 최신 50건에서 지역 필터
+    const count = j1.Grid_20151204000000000316_1?.totalCnt;
+    const total = typeof count === 'string' && /^\d+$/.test(count) ? Number(count) : count;
+    if (!Number.isInteger(total) || total < 0) return 'failed';
+    if (total === 0) return [];
+    const start = Math.max(1, total - 49);
     const r2 = await fetch(`${BASE}/${start}/${total}`, { signal: AbortSignal.timeout(5000) });
-    if (!r2.ok) return failed;
+    if (!r2.ok) return 'failed';
     const j2 = await r2.json();
-    const rows: any[] = j2.Grid_20151204000000000316_1?.row ?? [];
-    if (rows.length === 0) return { national: '전국 발생 기록 0건' };
-    const line = (r: any) => `${r.OCCRRNC_DE} ${r.LKNTS_NM} 발생 (${r.FARM_LOCPLC}, ${r.LVSTCKSPC_NM})`;
-    const recent = (list: any[]) => list.slice(-5).reverse().map(line).join('\n');
-    const result: KahisResult = { national: recent(rows) };
-    if (region) {
-      const local = rows.filter((r: any) => r.FARM_LOCPLC?.includes(region));
-      result.local = local.length > 0 ? recent(local) : `최근 전국 발생 ${rows.length}건 중 ${region} 발생 없음`;
-    }
-    return result;
+    const rows = j2.Grid_20151204000000000316_1?.row;
+    return Array.isArray(rows) ? rows : 'failed';
   } catch {
-    return failed;
+    return 'failed';
   }
 }
 
@@ -124,7 +115,8 @@ async function loadUserRecords(userId: string, now: Date): Promise<RecordRow[] |
     .eq('user_id', userId)
     .gte('created_at', new Date(since).toISOString())
     .order('created_at', { ascending: false })
-    .limit(500);
+    .limit(500)
+    .abortSignal(AbortSignal.timeout(TOOLS_BUDGET_MS));
   if (error || !data) {
     console.error(`[consultant-rag] 기록 조회 실패: ${error?.message ?? 'no data'}`);
     return null;
@@ -165,13 +157,12 @@ const RECORD_TYPES: RecordTypeInfo[] = Object.entries(AUTO_CHECK_MAP).map(([type
     daily: tasks.some(t => t.freq === 'daily' && t.mandatory),
   };
 });
-function toolRecordGaps(rows: RecordRow[], now: Date): string {
+function recentRecordDays(now: Date) {
   const p = periodStarts(now, KST_OFFSET_MIN);
-  const days = Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
+  return Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
     const start = p.day - i * DAY_MS;
     return { label: `${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}`, start, end: start + DAY_MS };
   });
-  return buildRecordGaps(days, rows, RECORD_TYPES);
 }
 
 // ── Tool 1-2: 농장 정보 — 축종·두수 (축사명·주소는 넣지 않음) ─────────
@@ -347,6 +338,7 @@ Deno.serve(async (req) => {
     if (!question) throw new Error('질문이 없습니다.');
     const evalOpts = parseEvalOptions(req, body?.eval);
     const temperature = evalOpts?.temperature ?? DEFAULT_TEMPERATURE;
+    const evalMetadata = evalOpts ? { eval: evalOpts } : {};
 
     // 평가 기준선: 도구·자료·규칙 없이 바로 답변
     if (evalOpts && !evalOpts.useContext) {
@@ -354,9 +346,29 @@ Deno.serve(async (req) => {
       return respond({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, promptVersion: 'baseline', sources: [], toolsUsed: [], eval: evalOpts });
     }
 
+    const now = new Date();
+
+    // 날짜만 묻는 질문은 차량 기록에서 직접 답한다.
+    const gapPeriod = vehicleGapPeriod(question);
+    if (gapPeriod) {
+      const rows = await loadUserRecords(userId, now);
+      let answer = '방역 기록을 불러오지 못해 빠진 날짜를 확인할 수 없습니다.';
+      if (rows) {
+        const weekStart = periodStarts(now, KST_OFFSET_MIN).week;
+        const days = recentRecordDays(now).filter(d => gapPeriod === 'recent' || d.start >= weekStart);
+        const { missing } = getRecordGaps(days, rows, '차량');
+        const period = gapPeriod === 'week' ? '이번 주' : '최근 7일 중';
+        const dates = missing.map(d => kstDateLabel(d.start)).join(', ');
+        answer = dates
+          ? `${period} 출입 차량 소독 기록이 빠진 날은 ${dates}입니다.`
+          : `${period} 출입 차량 소독 기록이 빠진 날은 없습니다.`;
+      }
+      return respond({ answer, provider: null, model: null, modelFallback: false,
+        promptVersion: CONSULTANT_PROMPT_VERSION, sources: [], toolsUsed: rows ? ['recordGaps'] : ['records'], ...evalMetadata });
+    }
+
     // Step 1: Plan
     const planResult = plan(question);
-    const now = new Date();
 
     // Step 2: Execute tools in parallel
     // 농장 정보(축종·두수)는 항상, 체크리스트 현황은 농장 상태·할 일을 묻는 질문에만 포함한다(v4).
@@ -367,10 +379,11 @@ Deno.serve(async (req) => {
     // 농장 정보(축종·두수)는 항상 넣는다.
     const aboutFarm = asksAboutFarm(question);
     const useRecords = planResult.useRecords && aboutFarm;
+    const farmProfile = toolFarmProfile(userId);
     const farmTask = (async () => {
       const [rows, farm] = await Promise.all([
         aboutFarm ? loadUserRecords(userId, now) : Promise.resolve([] as RecordRow[]),
-        toolFarmProfile(userId),
+        farmProfile,
       ]);
       toolResults.farm = farm.text;
       if (!aboutFarm) return;
@@ -383,7 +396,7 @@ Deno.serve(async (req) => {
       toolResults.checklist = toolChecklist(rows, farm.kinds, now);
       if (useRecords) {
         toolResults.records = toolRecentRecords(rows, now);
-        toolResults.recordGaps = toolRecordGaps(rows, now);
+        toolResults.recordGaps = buildRecordGaps(recentRecordDays(now), rows, RECORD_TYPES);
       }
     })();
 
@@ -397,9 +410,15 @@ Deno.serve(async (req) => {
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
     }
     if (planResult.useKahis) {
-      promises.push(toolMafraOutbreakRisk(planResult.region).then(r => {
-        if (r?.local) toolResults.kahisLocal = r.local;
-        if (r?.national) toolResults.kahisNational = r.national;
+      promises.push(Promise.all([loadKahisOutbreaks(), farmProfile]).then(([rows, farm]) => {
+        if (rows === null) return;
+        if (rows === 'failed') {
+          toolResults.kahisNational = '(KAHIS 조회 실패: 발생 정보를 확인할 수 없음. 발생이 없다는 뜻이 아님)';
+          return;
+        }
+        const { local, national } = summarizeKahisOutbreaks(rows, planResult.region, farm.kinds);
+        if (local) toolResults.kahisLocal = local;
+        if (national) toolResults.kahisNational = national;
       }));
     }
 
@@ -424,7 +443,7 @@ Deno.serve(async (req) => {
       promptVersion: CONSULTANT_PROMPT_VERSION,   // 평가용 고정 버전 (prompt.ts)
       sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
       toolsUsed: Object.keys(snapshot),
-      ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
+      ...evalMetadata,    // 평가 모드일 때만: 실제 적용된 조건
     });
   } catch (e: any) {
     // Gemini 429는 다른 오류와 구분해 429로 돌려준다
