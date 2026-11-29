@@ -12,7 +12,9 @@ import DemoAccountNotice from '../components/common/DemoAccountNotice';
 
 export default function CameraScreen() {
   const router = useRouter();
-  const { checklist_item } = useLocalSearchParams<{ checklist_item?: string }>();
+  // type: 저장 화면에서 미리 고를 기록 유형(교육 화면에서 '교육'으로 연다, 2026-11-30)
+  const { checklist_item, type } = useLocalSearchParams<{ checklist_item?: string; type?: string }>();
+  const capturedPath = type ? `/captured?type=${encodeURIComponent(type)}` : '/captured';
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>('back');
@@ -38,7 +40,7 @@ export default function CameraScreen() {
       setCaptureUri(asset.uri);
       if (asset.base64) setCaptureBase64(asset.base64);
       setCaptureChecklistItem(checklist_item ?? null);
-      router.replace('/captured' as any);
+      router.replace(capturedPath as any);
     }
   };
 
@@ -51,7 +53,7 @@ export default function CameraScreen() {
         setCaptureUri(photo.uri);
         if (photo.base64) setCaptureBase64(photo.base64);
         setCaptureChecklistItem(checklist_item ?? null);
-        router.replace('/captured' as any);
+        router.replace(capturedPath as any);
       } else {
         setShooting(false);
       }

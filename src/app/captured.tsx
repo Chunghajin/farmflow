@@ -3,7 +3,7 @@ import { kstDateString } from '../lib/kst';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ActivityIndicator, Modal, TextInput, FlatList, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../lib/auth';
 import DemoAccountNotice from '../components/common/DemoAccountNotice';
@@ -20,6 +20,7 @@ const TYPES = [
   { key: '접종',   icon: 'medkit',       title: '예방 접종'       },
   { key: '점검',   icon: 'alert-circle', title: '시설 점검'       },
   { key: '긴급',   icon: 'warning',      title: '긴급 방역'       },
+  { key: '교육',   icon: 'school',       title: '방역 교육'       },   // 교육 관리 → 교육 현장 사진(QA C, 2026-11-30)
 ] as const;
 
 type TypeKey = typeof TYPES[number]['key'];
@@ -70,9 +71,12 @@ export default function CapturedScreen() {
   const [base64] = useState<string | null>(() => getCaptureBase64());
   const [storeChecklistItem] = useState<string | null>(() => getCaptureChecklistItem());
   const [checklistItem, setChecklistItem] = useState<string | null>(() => getCaptureChecklistItem());
+  const { type: typeParam } = useLocalSearchParams<{ type?: string }>();
   const [selectedType, setSelectedType] = useState<TypeKey>(() => {
     const item = getCaptureChecklistItem();
-    return (item && ITEM_TO_TYPE[item]) ? ITEM_TO_TYPE[item] : '소독';
+    if (item && ITEM_TO_TYPE[item]) return ITEM_TO_TYPE[item];
+    if (typeParam && TYPES.some(t => t.key === typeParam)) return typeParam as TypeKey;
+    return '소독';
   });
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(() => getCaptureBarnId());
   const [barns, setBarns] = useState<Barn[]>([]);
