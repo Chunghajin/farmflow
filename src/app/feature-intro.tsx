@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  ScrollView, Dimensions, Platform,
+  ScrollView, Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,8 +9,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Semantic, Typography, Spacing, Radius, Size } from '../lib/theme';
 
+// 슬라이드 폭은 실제 슬라이드 영역 폭(onLayout)으로 정한다. 예전에는 웹에서 390px로 고정해서
+// 360px 폰에서는 오른쪽이 잘리고, 412px 폰에서는 마지막 장이 22px 밀려 이전 장이 비쳤다(2026-11-30)
 const { width: SCREEN_W } = Dimensions.get('window');
-const SLIDE_W = Platform.OS === 'web' ? 390 : SCREEN_W;
 
 type Slide = {
   icon: 'camera' | 'chatbubble-ellipses' | 'notifications';
@@ -56,11 +57,12 @@ export default function FeatureIntroScreen() {
   const isReplay = replay === '1';
   const scrollRef = useRef<ScrollView>(null);
   const [current, setCurrent] = useState(0);
+  const [slideW, setSlideW] = useState(SCREEN_W);
 
   const goNext = () => {
     if (current < SLIDES.length - 1) {
       const next = current + 1;
-      scrollRef.current?.scrollTo({ x: SLIDE_W * next, animated: true });
+      scrollRef.current?.scrollTo({ x: slideW * next, animated: true });
       setCurrent(next);
     } else {
       finish();
@@ -104,9 +106,16 @@ export default function FeatureIntroScreen() {
         showsHorizontalScrollIndicator={false}
         scrollEnabled={false}
         style={styles.scroll}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0 && Math.abs(w - slideW) > 0.5) {
+            setSlideW(w);
+            scrollRef.current?.scrollTo({ x: w * current, animated: false });   // 화면 폭이 바뀌어도 보던 장 유지
+          }
+        }}
       >
         {SLIDES.map((s, i) => (
-          <View key={i} style={[styles.slide, { width: SLIDE_W }]}>
+          <View key={i} style={[styles.slide, { width: slideW }]}>
             <View style={[styles.illustBox, { backgroundColor: s.bg }]}>
               <View style={[styles.deco1, { backgroundColor: s.iconBg }]} />
               <View style={[styles.deco2, { backgroundColor: s.iconBg }]} />
