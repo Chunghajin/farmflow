@@ -1,4 +1,4 @@
-import { mergeDocRows, type DocRow } from './doc-merge.ts';
+import { mergeDocRows, pickDocRows, type DocRow } from './doc-merge.ts';
 
 const eq = (a: unknown, b: unknown) => {
   const x = JSON.stringify(a), y = JSON.stringify(b);
@@ -31,4 +31,16 @@ Deno.test('유사도가 같으면 먼저 찾은 쪽이 앞', () => {
 Deno.test('빈 결과와 합쳐도 그대로', () => {
   eq(mergeDocRows([r(1, 0.8), r(2, 0.7)], []).map((d) => d.id), [1, 2]);
   eq(mergeDocRows([], []).length, 0);
+});
+
+Deno.test('pickDocRows: 추가 검색의 1순위는 유사도가 낮아도 남긴다', () => {
+  const main = [r(1, 0.90), r(2, 0.89), r(3, 0.88), r(4, 0.87)];
+  const extraA = [r(5, 0.75), r(6, 0.74)];
+  const extraB = [r(1, 0.95)];                      // 이미 있는 조각이면 중복 없이
+  eq(pickDocRows([main, extraA, extraB], 3, 0.68).map((d) => d.id), [1, 2, 5]);
+});
+
+Deno.test('pickDocRows: 기준값 아래는 1순위라도 빼고, limit을 넘지 않는다', () => {
+  eq(pickDocRows([[r(1, 0.9), r(2, 0.8)], [r(3, 0.5)]], 5, 0.68).map((d) => d.id), [1, 2]);
+  eq(pickDocRows([[r(1, 0.9), r(2, 0.8), r(3, 0.7)]], 2, 0.68).map((d) => d.id), [1, 2]);
 });
