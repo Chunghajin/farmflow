@@ -10,6 +10,7 @@
     "test:db": "node scripts/test-migrations.mjs",
     "test:ingest": "node scripts/test-ingest.mjs",
     "test:router": "node --no-warnings scripts/test-qa-router.mjs",
+    "test:calc": "node --no-warnings scripts/test-compensation.mjs",
     "test:llm": "deno test --allow-env supabase/functions/_shared/llm_test.ts",
     "test:edge": "deno test --allow-env --allow-read supabase/functions/"
   },
