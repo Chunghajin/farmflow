@@ -89,10 +89,10 @@ function ActRow({ act, on, hint, onToggle, isLast, excluded }: {
 }
 
 // 발생 여부 선택지. 'unknown'(고르지 않음)은 예전처럼 나목 없이 고른 행위만 계산한다
-const OUTBREAK_OPTIONS: { key: OutbreakStatus; label: string; sub: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { key: 'outbreak', label: '발생했어요',        sub: `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}%`, icon: 'warning-outline' },
-  { key: 'none',     label: '발생하지 않았어요', sub: '예방적 살처분 등',                         icon: 'shield-checkmark-outline' },
-  { key: 'unknown',  label: '아직 모르겠어요',   sub: '고르지 않음 · 발생 농가 감액 없이 계산',   icon: 'help-circle-outline' },
+const OUTBREAK_OPTIONS: { key: OutbreakStatus; label: string; sub: string; emoji: string }[] = [
+  { key: 'outbreak', label: '발생했어요',        sub: `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}%`, emoji: '🦠' },
+  { key: 'none',     label: '발생하지 않았어요', sub: '예방적 살처분 등',                         emoji: '🛡️' },
+  { key: 'unknown',  label: '아직 모르겠어요',   sub: '고르지 않음 · 발생 농가 감액 없이 계산',   emoji: '🤔' },
 ];
 
 export default function CompensationScreen() {
@@ -319,7 +319,7 @@ export default function CompensationScreen() {
         {OUTBREAK_OPTIONS.map(o => (
           <RadioCard
             key={o.key}
-            icon={o.icon}
+            emoji={o.emoji}
             label={o.label}
             sub={o.sub}
             selected={outbreakDraft === o.key}

@@ -210,18 +210,20 @@ const styles = StyleSheet.create({
   },
   countInput: { textAlign: 'center', fontSize: Typography.h3Size, fontWeight: '700' },
 
-  kindGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  kindGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },   // 06_select_grid 2열 타일
   kindTile: {
-    flex: 1, minWidth: 90, aspectRatio: 1, maxHeight: 96,
-    borderRadius: Radius.lg, borderWidth: 2,
+    width: '48.6%', minHeight: 104,
+    borderRadius: 16, borderWidth: 1.5,
     borderColor: Semantic.borderDefault,
-    backgroundColor: Semantic.bgCanvas,
-    alignItems: 'center', justifyContent: 'center', gap: 4,
+    backgroundColor: Semantic.bgSurface,
+    alignItems: 'flex-start', justifyContent: 'space-between', gap: 8,
+    paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s4,
+    position: 'relative',
   },
-  kindTileOn: { borderColor: Semantic.colorBrand, backgroundColor: Semantic.colorBrandSoft },
-  kindEmoji: { fontSize: 30 },
-  kindLabel: { fontSize: Typography.captionSize + 1, fontWeight: '600', color: Semantic.fgMuted },
-  kindLabelOn: { color: Semantic.colorBrand },
+  kindTileOn: { borderColor: Semantic.colorBrand, borderWidth: 2, backgroundColor: Semantic.colorBrandTint },
+  kindEmoji: { fontSize: 34, lineHeight: 42 },
+  kindLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
+  kindLabelOn: { color: Semantic.colorBrandStrong },
 
   formError: {
     flexDirection: 'row', alignItems: 'center', gap: 8,

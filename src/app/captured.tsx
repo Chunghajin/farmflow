@@ -11,8 +11,8 @@ import { uploadImage, createRecord, stampTxHash, fetchBarns, type RecordFormData
 import { useNotifStore } from '../lib/notification-store';
 import { getCaptureUri, getCaptureBase64, getCaptureBarnId, getCaptureChecklistItem, clearCaptureUri } from '../lib/capture-store';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
-import { BottomSheet, RadioCard } from '../components/common/BottomSheet';
-import { Button } from '../components/common/ui';
+import { SelectGrid, SelectTile } from '../components/common/ui';
+import { recordEmoji } from '../lib/record-emoji';
 import type { Barn } from '../lib/supabase';
 
 const TYPES = [
@@ -80,8 +80,6 @@ export default function CapturedScreen() {
     if (typeParam && TYPES.some(t => t.key === typeParam)) return typeParam as TypeKey;
     return '소독';
   });
-  const [typeSheet, setTypeSheet] = useState(false);
-  const [typeDraft, setTypeDraft] = useState<TypeKey>(selectedType);
   // 유형을 바꾸면 예전 칩을 누를 때와 같이 체크리스트 항목·차량 입력을 비운다
   const selectType = (key: TypeKey) => {
     setSelectedType(key);
@@ -255,27 +253,22 @@ export default function CapturedScreen() {
           )}
         </View>
 
-        {/* 기록 유형: 지금 유형을 한 줄로 보여 주고, 누르면 바텀시트에서 고른다(2026-11-30 개편) */}
-        <View style={[styles.card, Shadow.sm]}>
-          <TouchableOpacity
-            style={styles.typeRow}
-            onPress={() => { setTypeDraft(selectedType); setTypeSheet(true); }}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-            accessibilityLabel={`기록 유형: ${selectedType}. 눌러서 바꾸기`}
-          >
-            <View style={styles.typeIcon}>
-              <Ionicons name={TYPES.find(t => t.key === selectedType)!.icon as any} size={26} color={Semantic.colorBrand} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.typeRowLabel}>기록 유형</Text>
-              <Text style={styles.typeRowValue}>{TYPES.find(t => t.key === selectedType)!.title}</Text>
-            </View>
-            <View style={styles.typeChange}>
-              <Text style={styles.typeChangeText}>바꾸기</Text>
-              <Ionicons name="chevron-down" size={20} color={Semantic.colorBrandStrong} />
-            </View>
-          </TouchableOpacity>
+        {/* 기록 유형(06_select_grid): 큰 제목 + 2열 이모지 타일 */}
+        <View style={styles.typeSection}>
+          <Text style={styles.typeTitle}>어떤 기록을 남기시나요?</Text>
+          <Text style={styles.typeSub}>가장 가까운 것을 골라 주세요</Text>
+          <SelectGrid>
+            {TYPES.map((t, i) => (
+              <SelectTile
+                key={t.key}
+                emoji={recordEmoji(t.key)}
+                label={t.title}
+                selected={selectedType === t.key}
+                wide={i === TYPES.length - 1 && TYPES.length % 2 === 1}
+                onPress={() => selectType(t.key)}
+              />
+            ))}
+          </SelectGrid>
         </View>
 
         {/* 체크리스트 항목 선택 (직접 촬영 시) */}
@@ -489,54 +482,31 @@ export default function CapturedScreen() {
           ))}
         </View>
       </Modal>
-      <BottomSheet
-        visible={typeSheet}
-        onClose={() => setTypeSheet(false)}
-        title="어떤 기록인가요?"
-        footer={<Button label="이 유형으로 기록" onPress={() => { selectType(typeDraft); setTypeSheet(false); }} />}
-      >
-        {TYPES.map(t => (
-          <RadioCard
-            key={t.key}
-            icon={(t.icon + '-outline') as any}
-            label={t.title}
-            selected={typeDraft === t.key}
-            onPress={() => setTypeDraft(t.key)}
-          />
-        ))}
-      </BottomSheet>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },   // 06_select_grid처럼 흰 화면
   header: {
     height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
-    borderBottomWidth: 1, borderBottomColor: Semantic.hairline, backgroundColor: Semantic.bgSurface,
+    backgroundColor: Semantic.bgSurface,
   },
   backBtn: { width: 48, height: 48, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: Typography.h3Size, fontWeight: Typography.h3Weight, color: Semantic.fgDefault, letterSpacing: -0.3 },
-  content: { padding: Spacing.s5, paddingBottom: Spacing.s10, gap: Spacing.s4 },
+  content: { padding: Spacing.s4, paddingBottom: Spacing.s10, gap: Spacing.s5 },
   imageBox: { borderRadius: Radius.lg, overflow: 'hidden' },
   image: { width: '100%', height: 260 },
   imagePlaceholder: { height: 200, backgroundColor: Semantic.bgSubtle, alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: Radius.lg },
   imagePlaceholderText: { fontSize: Typography.bodySize, color: Semantic.fgPlaceholder },
-  card: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s4, gap: Spacing.s3 },
+  card: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, padding: Spacing.s4, gap: Spacing.s3, borderWidth: 1.5, borderColor: Semantic.borderDefault },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionLabel: { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault },
   aiBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
   aiBadgeText: { fontSize: 13, fontWeight: '600', color: Semantic.colorBrand },
-  typeRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 64 },
-  typeIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: Semantic.colorBrandSoft, alignItems: 'center', justifyContent: 'center' },
-  typeRowLabel: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle },
-  typeRowValue: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '800', color: Semantic.fgDefault },
-  typeChange: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    minHeight: 48, paddingHorizontal: Spacing.s4, borderRadius: Radius.pill,
-    backgroundColor: Semantic.colorBrandSoft,
-  },
-  typeChangeText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
+  typeSection: { gap: Spacing.s2, paddingTop: Spacing.s2 },
+  typeTitle: { fontSize: Typography.h1Size, lineHeight: Typography.h1Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.6 },
+  typeSub: { fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgSubtle, marginBottom: Spacing.s3 },
 
   dateRow: {
     flexDirection: 'row', alignItems: 'center', gap: 12,

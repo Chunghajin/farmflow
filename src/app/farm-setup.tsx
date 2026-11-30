@@ -275,41 +275,20 @@ const styles = StyleSheet.create({
     marginTop: -Spacing.s2,
   },
 
-  typeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
+  typeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },   // 06_select_grid 2열 타일
   typeTile: {
-    width: '30%',
-    minWidth: 96,
-    flex: 1,
-    aspectRatio: 1,
-    maxHeight: 108,
-    borderRadius: Radius.lg,
-    borderWidth: 2,
+    width: '48.6%', minHeight: 104,
+    borderRadius: 16, borderWidth: 1.5,
     borderColor: Semantic.borderDefault,
     backgroundColor: Semantic.bgSurface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.s1,
+    alignItems: 'flex-start', justifyContent: 'space-between', gap: 8,
+    paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s4,
     position: 'relative',
   },
-  typeTileOn: {
-    borderColor: Semantic.colorBrand,
-    backgroundColor: Semantic.colorBrandSoft,
-  },
-  typeEmoji: {
-    fontSize: 36,
-  },
-  typeLabel: {
-    fontSize: Typography.captionSize + 1,
-    fontWeight: '600',
-    color: Semantic.fgMuted,
-  },
-  typeLabelOn: {
-    color: Semantic.colorBrand,
-  },
+  typeTileOn: { borderColor: Semantic.colorBrand, borderWidth: 2, backgroundColor: Semantic.colorBrandTint },
+  typeEmoji: { fontSize: 34, lineHeight: 42 },
+  typeLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
+  typeLabelOn: { color: Semantic.colorBrandStrong },
   typeBadge: {
     position: 'absolute',
     top: 8,
