@@ -71,7 +71,7 @@ export default function SettingsScreen() {
             columns={4}
             items={[
               { key: 'notif',   emoji: '🔔', label: '알림 설정',  onPress: () => router.push('/notification-settings' as any) },
-              { key: 'contact', emoji: '📞', label: '전화번호부', onPress: () => router.push('/contacts' as any) },
+              { key: 'contact', emoji: '📞', label: '연락처',     onPress: () => router.push('/contacts' as any) },
               { key: 'family',  emoji: '👨‍👩‍👧', label: '가족 연결',  onPress: () => router.push('/family-connect' as any) },
               { key: 'sos',     emoji: '🚨', label: '비상 연락처', onPress: () => router.push('/emergency-contact' as any) },
               { key: 'barns',   emoji: '🏠', label: '축사 관리',  onPress: () => router.push('/(tabs)/barns' as any) },

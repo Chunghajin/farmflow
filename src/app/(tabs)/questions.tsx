@@ -54,7 +54,7 @@ export default function QuestionsScreen() {
             accessibilityLabel="질문 보내기"
             activeOpacity={0.8}
           >
-            <Ionicons name="send" size={18} color={input.trim() ? Semantic.fgOnBrand : Semantic.fgPlaceholder} />
+            <Ionicons name="send" size={20} color={input.trim() ? Semantic.fgOnBrand : Semantic.fgPlaceholder} />
           </TouchableOpacity>
         </View>
         <View style={styles.privacyRow}>
@@ -67,7 +67,7 @@ export default function QuestionsScreen() {
           <Text style={styles.examplesLabel}>이렇게 물어볼 수 있어요</Text>
           {EXAMPLE_QUESTIONS.map((q) => (
             <TouchableOpacity key={q} style={styles.exampleBtn} onPress={() => ask(q)} activeOpacity={0.75}>
-              <Ionicons name="chatbubble-ellipses-outline" size={16} color={Semantic.colorBrand} />
+              <Text style={styles.exampleEmoji}>💬</Text>
               <Text style={styles.exampleText}>{q}</Text>
             </TouchableOpacity>
           ))}
@@ -82,85 +82,39 @@ export default function QuestionsScreen() {
   );
 }
 
+// AI 질문 탭(2026-11-30 개편): 흰 화면, 입력창은 흰 카드 + 회색 테두리, 예시 질문은 10_review_list처럼 구분선 목록
 const baseStyles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
-  header: {
-    height: 64,
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.s5,
-    borderBottomWidth: 1,
-    borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
-  },
-  headerTitle: {
-    fontSize: Typography.h3Size,
-    fontWeight: Typography.h3Weight,
-    color: Semantic.fgDefault,
-    letterSpacing: -0.3,
-  },
-  content: { padding: Spacing.s5, gap: Spacing.s5, paddingBottom: Spacing.s10 },
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },
+  header: { minHeight: 64, justifyContent: 'center', paddingHorizontal: Spacing.s4, backgroundColor: Semantic.bgSurface },
+  headerTitle: { fontSize: Typography.h3Size + 1, lineHeight: 30, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.4 },
+  content: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s2, gap: Spacing.s5, paddingBottom: Spacing.s10 },
   intro: { gap: Spacing.s2 },
-  introTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: Semantic.fgDefault,
-    letterSpacing: -0.4,
-  },
-  introSub: {
-    fontSize: Typography.bodySize,
-    color: Semantic.fgSubtle,
-    lineHeight: 22,
-  },
+  introTitle: { fontSize: Typography.h1Size, lineHeight: Typography.h1Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.6 },
+  introSub: { fontSize: Typography.bodySize, color: Semantic.fgSubtle, lineHeight: 27 },
   inputCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 10,
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.lg,
-    padding: Spacing.s3,
+    flexDirection: 'row', alignItems: 'flex-end', gap: 10,
+    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md,
+    borderWidth: 1.5, borderColor: Semantic.borderDefault,
+    paddingLeft: Spacing.s4, paddingRight: Spacing.s2, paddingVertical: Spacing.s2,
   },
   textInput: {
-    flex: 1, minHeight: 44, maxHeight: 140,
-    backgroundColor: Semantic.bgCanvas, borderRadius: Radius.md,
-    paddingHorizontal: 14, paddingVertical: 10,
+    flex: 1, minHeight: 48, maxHeight: 140,
+    backgroundColor: Semantic.bgSurface,
+    paddingVertical: 12,
     fontSize: Typography.bodySize, color: Semantic.fgDefault,
-    borderWidth: 1.5, borderColor: Semantic.hairline,
   },
-  sendBtn: {
-    width: 44, height: 44, borderRadius: 22,
-    alignItems: 'center', justifyContent: 'center',
-  },
+  sendBtn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   privacyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.s3 },
   privacyText: { flex: 1, fontSize: 16, color: Semantic.fgSubtle, lineHeight: 22 },   // 12 → 16 (QA 13)
-  examples: { gap: Spacing.s2 },
-  examplesLabel: {
-    fontSize: Typography.captionSize,
-    fontWeight: '600',
-    color: Semantic.fgSubtle,
-  },
+  examples: { gap: 0 },
+  examplesLabel: { fontSize: Typography.captionSize + 1, lineHeight: 24, color: Semantic.fgSubtle, marginBottom: Spacing.s1 },
   exampleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Semantic.hairline,
-    paddingHorizontal: Spacing.s3,
-    paddingVertical: 12,
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.s3,
+    minHeight: 64, paddingVertical: Spacing.s4,
+    borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
   },
-  exampleText: {
-    flex: 1,
-    fontSize: Typography.bodySize - 1,
-    color: Semantic.fgDefault,
-    lineHeight: 21,
-  },
-  historyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: Spacing.s2,
-  },
+  exampleEmoji: { fontSize: 22 },
+  exampleText: { flex: 1, fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 27 },
+  historyBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48 },
   historyText: { fontSize: Typography.captionSize, fontWeight: '600', color: Semantic.fgSubtle },
 });

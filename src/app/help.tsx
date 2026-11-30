@@ -9,7 +9,7 @@ import { ScreenHeader, AccordionItem, Button } from '../components/common/ui';
 const FAQS = [
   {
     q: 'CCTV 연동은 어떻게 하나요?',
-    a: '설정 없이 앱에서 CCTV 등록 버튼을 누르면 됩니다. 카메라 뒷면의 시리얼 번호(S/N)만 있으면 원격으로 팜플 팀이 도와드려요. 문의: ook1119@yonsei.ac.kr',
+    a: '설정 없이 앱에서 CCTV 등록 버튼을 누르면 됩니다. 카메라 뒷면의 시리얼 번호(S/N)만 있으면 원격으로 팜플 팀이 도와드려요. 문의: ethajin1203@yonsei.ac.kr',
   },
   {
     q: 'AI가 방역 장면을 못 잡으면 어떻게 하나요?',
@@ -25,7 +25,7 @@ const FAQS = [
   },
   {
     q: '앱 사용 중 문제가 생겼어요',
-    a: '아래 이메일로 문의해 주세요. 빠르게 도와드리겠습니다.\n\nook1119@yonsei.ac.kr',
+    a: '아래 이메일로 문의해 주세요. 빠르게 도와드리겠습니다.\n\nethajin1203@yonsei.ac.kr',
   },
   {
     q: '내 기록은 안전하게 보관되나요?',
@@ -65,7 +65,7 @@ export default function HelpScreen() {
             label="이메일로 문의하기"
             icon="mail-outline"
             variant="outline"
-            onPress={() => Linking.openURL('mailto:ook1119@yonsei.ac.kr')}
+            onPress={() => Linking.openURL('mailto:ethajin1203@yonsei.ac.kr')}
           />
         </View>
       </ScrollView>

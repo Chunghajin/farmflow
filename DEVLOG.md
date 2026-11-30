@@ -2706,3 +2706,15 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - **PR 정리(승인받고 진행)**: PR #6(`hajin/upgrade` → `main`)을 머지했다(2026-11-30 17:14 KST, merge commit). PR #7 대상을 `main`으로 바꿨다(커밋 28개, 파일 162개, `supabase/`·`scripts/` 변경 0, 충돌 없음).
 - 미리보기: https://farmflow-git-hajin-ui-redesign-mikechung0918.vercel.app (Vercel 배포 보호가 켜져 있어 Vercel에 로그인한 브라우저에서만 열린다).
 - 남은 일: PR #7 머지 뒤 `docs/screenshots/`를 새 화면으로 다시 찍는다.
+
+### PR #7 머지, docs/screenshots 재촬영
+- PR #7(UI 개편)을 Vercel 검사 통과 확인 후 머지(2026-11-30 17:18 KST).
+- 운영 사이트에서 docs/screenshots 10장 재촬영(데모 계정, 375px, 운영 DB 쓰기 차단 0건, AI 대화 3장은 실제 답), README 갱신. PR #8.
+- 첨부 화면은 쓰기를 막아 새 첨부가 없고 아래로 넘기지 못해 기록 상세와 같은 화면이 찍혔다(다음 촬영 때 보완).
+- PR #8에 추가: AI 질문 탭·대화 화면을 새 토큰으로(흰 입력 카드 + 회색 테두리, 예시 질문 구분선 목록, 내 말풍선 초록·AI 흰 카드, 신고 안내 띠 주황 4.99). 보고서용 5장(report-*.png)과 AI 화면 5장을 로컬 웹에서 다시 찍음(375px, 데모 계정, 운영 DB 쓰기 0건, 파일 크기만 확인).
+
+### 2026-12-01 PR #8 보완
+- AI 대화의 "내 농장 인근 방역 공지" 빨간 상자: 통합 질문 화면을 열 때 최근 7일 인근 공지(축사 지역명이 제목에 있는 공지)가 있으면 질문 종류와 상관없이 입력창 위에 떴다. → 화면 위쪽으로 옮기고, 감염 경로 답(graph)이 있을 때(또는 감염 경로 카테고리 고정)만 빨간 상자, 그 밖에는 작은 회색 안내 한 줄. 공지를 graph-rag에 넘기는 동작은 그대로.
+- 설정 자주 찾는 서비스 "전화번호부" → "연락처"(두 줄 꺾임).
+- report-record-type: 데모 바닥 사진(시드 4df212fd, 사람·위치 없음, EXIF 지움)을 갤러리 고르기로 넣고 다시 찍음. report-settings와 AI 대화 3장도 다시 찍음(DB 쓰기 0건, 크기만 확인).
+- 문의처 이메일 교체(공개 전환 점검): 도움말 3곳과 send-push VAPID subject를 ethajin1203@yonsei.ac.kr로. send-push는 다시 배포해야 운영에 반영된다.
