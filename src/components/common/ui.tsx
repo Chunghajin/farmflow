@@ -425,7 +425,7 @@ const stepStyles = StyleSheet.create({
 
 // ── SectionBand: 구역 사이 굵은 회색 띠(09) ──────────────────
 export function SectionBand() {
-  return <View style={{ height: 10, backgroundColor: Semantic.bgSubtle }} />;
+  return <View style={{ height: 8, backgroundColor: Semantic.bgSubtle }} />;
 }
 
 // ── AccordionItem: 접고 펴는 질문 한 줄(11·12) ─────────────
@@ -492,7 +492,7 @@ const listStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 64, paddingVertical: 14 },
   divider: { borderBottomWidth: 1, borderBottomColor: Semantic.hairline },
   emoji: { fontSize: 28, width: 36, textAlign: 'center' },
-  title: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '500', color: Semantic.fgDefault },
+  title: { fontSize: Typography.bodySize + 1, lineHeight: 27, fontWeight: '500', color: Semantic.fgDefault },
   sub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
 });
 

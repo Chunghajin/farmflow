@@ -14,7 +14,7 @@ import { signImageRef, SIGNED_URL_TTL_PRINT } from '../lib/storage-image';
 import { useAuth } from '../lib/auth';
 import { DEMO_NO_LOCATION } from '../lib/demo-account';
 import { useScaledStyles } from '../lib/font-size';
-import { ScreenHeader, Stepper, Button, Card, InfoBox } from '../components/common/ui';
+import { ScreenHeader, Stepper, Button, InfoBox, StatusHead, SectionBand, SectionTitle } from '../components/common/ui';
 
 // 기록 확인 코드(tx_hash)가 실제로 확인하는 것 (Codex 검수 #4, 2026-11-29)
 //   SHA-256(기록 ID | 저장 시각 | 사진 주소). 사진 주소는 records.image_url에 저장된 문자열 그대로다
@@ -325,88 +325,85 @@ export default function AuthenticityReportScreen() {
         {/* 상태 문장 + 단계 표시 + 핵심 버튼 하나(2026-11-30 개편)
             확인하는 것은 "저장된 확인 코드 = 다시 계산한 값"뿐이다. 위변조·블록체인 같은 표현은 쓰지 않는다 */}
         <View style={styles.top}>
-          <Text style={[styles.statusTitle, hashMatch === false && { color: Semantic.statusDanger }]}>
-            {!hasHash ? '아직 확인 코드가 없는 기록이에요'
+          <StatusHead
+            title={!hasHash ? '아직 확인 코드가 없는 기록이에요'
               : hashMatch === false ? '저장된 확인 코드와 다시 계산한 값이 달라요'
               : hashMatch === true ? '확인 코드가 다시 계산한 값과 같아요'
               : '확인 코드를 확인하고 있어요'}
-          </Text>
-          <Text style={styles.statusSub}>
-            {hasHash
+            titleColor={hashMatch === false ? Semantic.statusDanger : undefined}
+            sub={hasHash
               ? '공무원에게 보여 주거나 인쇄할 수 있는 문서를 열 수 있어요.'
               : '최근 기록은 저장할 때 확인 코드가 자동으로 만들어져요. 이전 기록은 아래 버튼을 눌러 주세요.'}
-          </Text>
+          />
           <Stepper steps={['기록 저장', '확인 코드', '확인서']} current={hasHash ? 2 : 1} />
           {hasHash ? (
-            <Button label="공무원 제시용 문서 열기" icon="document-text-outline" onPress={handleOpen} />
+            <Button label="공무원 제시용 문서 열기" onPress={handleOpen} />
           ) : (
-            <Button label="확인 코드 만들기" icon="finger-print" onPress={handleStamp} loading={stamping} />
+            <Button label="확인 코드 만들기" onPress={handleStamp} loading={stamping} />
           )}
         </View>
 
-        <View style={styles.body}>
-        {/* 증명 항목 체크리스트 */}
-        <Card style={{ gap: Spacing.s3 }}>
-          <Text style={styles.cardTitle}>문서에 담기는 내용</Text>
-          {[
-            { ok: true,           icon: 'document-text', label: '기록 종류 · 날짜 · 시각' },
-            { ok: hasHash,        icon: 'finger-print',  label: '기록 확인 코드 (기록 ID·저장 시각·사진 주소로 계산한 값)' },
-            { ok: hasLoc,         icon: 'location',      label: isDemo ? `촬영 위치 (${DEMO_NO_LOCATION})` : hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: !isDemo },
-            { ok: true,           icon: 'qr-code',       label: 'QR코드 (스캔하면 기록 내용 확인)' },
-            { ok: !!record.image_url, icon: 'camera',    label: '방역 사진' },
-            { ok: true,           icon: 'pencil',        label: '서명란 (담당 공무원 · 농장주)' },
-          ].map(item => (
-            <View key={item.label} style={styles.checkRow}>
-              <View style={[styles.checkIcon, { backgroundColor: item.ok ? Semantic.colorBrandSoft : Semantic.bgSubtle }]}>
-                <Ionicons
-                  name={item.icon as any}
-                  size={20}
-                  color={item.ok ? Semantic.colorBrand : Semantic.fgSubtle}
-                />
+        <SectionBand />
+
+        {/* 문서에 담기는 내용(09 "받은 진료 서류"처럼 구분선 목록) */}
+        <View style={styles.section}>
+          <SectionTitle>문서에 담기는 내용</SectionTitle>
+          <View>
+            {[
+              { ok: true,           emoji: '📄', label: '기록 종류 · 날짜 · 시각' },
+              { ok: hasHash,        emoji: '🔢', label: '기록 확인 코드 (기록 ID·저장 시각·사진 주소로 계산한 값)' },
+              { ok: hasLoc,         emoji: '📍', label: isDemo ? `촬영 위치 (${DEMO_NO_LOCATION})` : hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: !isDemo },
+              { ok: true,           emoji: '🔳', label: 'QR코드 (스캔하면 기록 내용 확인)' },
+              { ok: !!record.image_url, emoji: '📷', label: '방역 사진' },
+              { ok: true,           emoji: '✍️', label: '서명란 (담당 공무원 · 농장주)' },
+            ].map((item, i, arr) => (
+              <View key={item.label} style={[styles.checkRow, i < arr.length - 1 && styles.checkDivider]}>
+                <Text style={styles.checkEmoji}>{item.emoji}</Text>
+                <Text style={[styles.checkLabel, !item.ok && { color: Semantic.fgSubtle }]}>
+                  {item.label}
+                </Text>
+                {(item as any).isGps && !item.ok ? (
+                  <TouchableOpacity
+                    style={styles.gpsAddBtn}
+                    onPress={handleFetchGps}
+                    disabled={gpsLoading}
+                    activeOpacity={0.8}
+                  >
+                    {gpsLoading
+                      ? <ActivityIndicator size="small" color={Semantic.colorBrand} />
+                      : <Text style={styles.gpsAddBtnText}>위치 추가</Text>}
+                  </TouchableOpacity>
+                ) : (
+                  <Ionicons
+                    name={item.ok ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={26}
+                    color={item.ok ? Semantic.colorBrand : Semantic.borderDefault}
+                  />
+                )}
               </View>
-              <Text style={[styles.checkLabel, !item.ok && { color: Semantic.fgSubtle }]}>
-                {item.label}
-              </Text>
-              {(item as any).isGps && !item.ok ? (
-                <TouchableOpacity
-                  style={styles.gpsAddBtn}
-                  onPress={handleFetchGps}
-                  disabled={gpsLoading}
-                  activeOpacity={0.8}
-                >
-                  {gpsLoading
-                    ? <ActivityIndicator size="small" color={Semantic.colorBrand} />
-                    : <Text style={styles.gpsAddBtnText}>위치 추가</Text>}
-                </TouchableOpacity>
-              ) : (
-                <Ionicons
-                  name={item.ok ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={22}
-                  color={item.ok ? Semantic.colorBrand : Semantic.fgSubtle}
-                />
-              )}
-            </View>
-          ))}
+            ))}
+          </View>
           {gpsError && (
             <Text style={styles.gpsErrorText}>{gpsError}</Text>
           )}
-        </Card>
-
-        {/* 해시 전체 표시 */}
-        {hasHash && (
-          <Card style={{ gap: Spacing.s3 }}>
-            <Text style={styles.cardTitle}>기록 확인 코드</Text>
-            <InfoBox>
-              <Text style={styles.hashText}>{record.tx_hash}</Text>
-            </InfoBox>
-            <Text style={styles.hashDesc}>
-              기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요(계산 방식 이름: SHA-256). 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
-            </Text>
-            <Text style={styles.hashDesc}>{HASH_LIMITS}</Text>
-          </Card>
-        )}
         </View>
 
+        {/* 기록 확인 코드 전체 */}
+        {hasHash && (
+          <>
+            <SectionBand />
+            <View style={styles.section}>
+              <SectionTitle>기록 확인 코드</SectionTitle>
+              <InfoBox>
+                <Text style={styles.hashText}>{record.tx_hash}</Text>
+              </InfoBox>
+              <Text style={styles.hashDesc}>
+                기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요(계산 방식 이름: SHA-256). 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
+              </Text>
+              <Text style={styles.hashDesc}>{HASH_LIMITS}</Text>
+            </View>
+          </>
+        )}
       </ScrollView>
       {pdfHtml && <PdfViewer html={pdfHtml} onClose={() => setPdfHtml(null)} />}
     </SafeAreaView>
@@ -416,40 +413,34 @@ export default function AuthenticityReportScreen() {
 // ─── 헤더 ──────────────────────────────────────────────────────────────────
 
 function Header({ onBack }: { onBack: () => void }) {
-  return <ScreenHeader title="기록 확인서" onBack={onBack} />;
+  return <ScreenHeader onBack={onBack} />;
 }
 
 // ─── 스타일 ────────────────────────────────────────────────────────────────
 
 const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgSurface },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Semantic.bgCanvas },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   empty: { fontSize: Typography.bodySize, color: Semantic.fgSubtle },
 
-  content: { flexGrow: 1, backgroundColor: Semantic.bgCanvas },
-  top: { backgroundColor: Semantic.bgSurface, paddingHorizontal: Spacing.s5, paddingTop: Spacing.s3, paddingBottom: Spacing.s6, gap: Spacing.s5 },
-  statusTitle: { fontSize: Typography.h1Size - 4, lineHeight: 38, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.5 },
-  statusSub: { fontSize: Typography.bodySize, lineHeight: 28, color: Semantic.fgSubtle, marginTop: -Spacing.s3 },
-  body: { padding: Spacing.s4, paddingBottom: 60, gap: Spacing.s3 },
+  content: { flexGrow: 1, paddingBottom: 60 },
+  top: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s4, paddingBottom: Spacing.s6, gap: Spacing.s6 },
+  section: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s6, paddingBottom: Spacing.s6, gap: Spacing.s3 },
 
-  cardTitle: { fontSize: Typography.h3Size, lineHeight: Typography.h3Line, fontWeight: '800', color: Semantic.fgDefault },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 64, paddingVertical: 12 },
+  checkDivider: { borderBottomWidth: 1, borderBottomColor: Semantic.hairline },
+  checkEmoji: { fontSize: 28, width: 36, textAlign: 'center' },
+  checkLabel: { flex: 1, fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 26 },
 
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 44 },
-  checkIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  checkLabel: { flex: 1, fontSize: Typography.bodySize - 1, color: Semantic.fgDefault, lineHeight: 24 },
-
-  hashText: { fontFamily: 'monospace', fontSize: 14, color: Semantic.fgDefault, lineHeight: 22 },
+  hashText: { fontFamily: 'monospace', fontSize: 15, color: Semantic.fgDefault, lineHeight: 24 },
   hashDesc: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 24 },
 
   gpsAddBtn: {
     backgroundColor: Semantic.colorBrandSoft,
-    borderRadius: Radius.pill,
-    paddingHorizontal: Spacing.s4, minHeight: 44, justifyContent: 'center',
+    borderRadius: 12,
+    paddingHorizontal: Spacing.s4, minHeight: 48, justifyContent: 'center',
     minWidth: 60, alignItems: 'center',
   },
-  gpsAddBtnText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
-  gpsErrorText: {
-    fontSize: Typography.captionSize, color: Semantic.statusDanger,
-    lineHeight: 22, marginTop: 2,
-  },
+  gpsAddBtnText: { fontSize: Typography.captionSize + 1, fontWeight: '700', color: Semantic.colorBrandStrong },
+  gpsErrorText: { fontSize: Typography.captionSize, color: Semantic.statusDanger, lineHeight: 22, marginTop: 2 },
 });

@@ -15,7 +15,8 @@ import {
 import { supabase } from '../lib/supabase';
 import { Semantic, Typography, Spacing, Radius } from '../lib/theme';
 import { useScaledStyles } from '../lib/font-size';
-import { ScreenHeader, Stepper, Button, Card, InfoBox, InfoRow } from '../components/common/ui';
+import { ScreenHeader, Stepper, Button, Card, InfoRow, StatusHead, SectionBand, SectionTitle, ListRow } from '../components/common/ui';
+import { recordEmoji } from '../lib/record-emoji';
 import { useSignedImageUrls } from '../lib/storage-image';
 import LoadingImage from '../components/common/LoadingImage';
 
@@ -97,7 +98,7 @@ export default function RecordDetailScreen() {
   if (loading) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="기록 상세" onBack={goBack} />
+        <ScreenHeader onBack={goBack} />
         <View style={styles.center}>
           <ActivityIndicator size="large" color={Semantic.colorBrand} />
         </View>
@@ -108,7 +109,7 @@ export default function RecordDetailScreen() {
   if (!record) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="기록 상세" onBack={goBack} />
+        <ScreenHeader onBack={goBack} />
         <View style={styles.center}>
           <Ionicons name="alert-circle-outline" size={48} color={Semantic.fgPlaceholder} />
           <Text style={styles.notFound}>기록을 찾을 수 없습니다.</Text>
@@ -132,110 +133,42 @@ export default function RecordDetailScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScreenHeader title="기록 상세" onBack={goBack} />
+      <ScreenHeader onBack={goBack} />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {/* 09_detail_stepper: 상태 문장 + 회색 설명 + 1~3 단계 + 꽉 찬 파랑 버튼 */}
         <View style={styles.top}>
-          <Text style={styles.statusTitle}>{hasCode ? '기록 확인 코드가 저장됐어요' : '기록이 저장됐어요'}</Text>
-          <Text style={styles.statusSub}>
-            {hasCode
+          <StatusHead
+            title={hasCode ? '기록 확인 코드가 저장됐어요' : '기록이 저장됐어요'}
+            sub={hasCode
               ? '확인서를 열어 공무원에게 보여 주거나 PDF로 출력할 수 있어요.'
               : '아직 기록 확인 코드가 없어요. 확인서 화면에서 "확인 코드 만들기"를 누르면 만들어져요.'}
-          </Text>
-          <Stepper steps={['기록 저장', '확인 코드', '확인서']} current={stepNow} />
-          <Button
-            label="기록 확인서 보기"
-            icon="document-text-outline"
-            onPress={() => router.push(`/authenticity-report?id=${record.id}` as any)}
           />
+          <Stepper steps={['기록 저장', '확인 코드', '확인서']} current={stepNow} />
+          <Button label="기록 확인서 보기" onPress={() => router.push(`/authenticity-report?id=${record.id}` as any)} />
         </View>
 
-        <View style={styles.body}>
-          {/* 사진 */}
-          <View style={styles.imageBox}>
-            {record.image_url && !imageError && (photoUri || photosSigning) ? (
-              <LoadingImage
-                uri={photoUri}
-                pending={photosSigning}
-                style={styles.image}
-                // 만료 등으로 실패하면 한 번 새 서명 URL을 받아 보고, 그래도 안 되면 자리표시자
-                onError={() => { if (photoRetried) setImageError(true); else { setPhotoRetried(true); retryPhotos(); } }}
-              />
-            ) : (
-              <View style={[styles.imagePlaceholder, { backgroundColor: bg }]}>
-                <Ionicons name={icon} size={64} color={fg} />
-                <Text style={[styles.imagePlaceholderText, { color: fg }]}>{record.type} 방역</Text>
-              </View>
-            )}
+        <SectionBand />
+
+        {/* 기록 서류(09 "받은 진료 서류") */}
+        <View style={styles.section}>
+          <SectionTitle>기록 서류</SectionTitle>
+          <View>
+            <ListRow
+              emoji="📄"
+              title="법정 양식 · PDF"
+              sub={record.form_data ? '작성된 양식 보기 · 수정' : 'AI가 자동으로 채워드립니다'}
+              onPress={() => router.push(`/form-fill?id=${record.id}` as any)}
+            />
+            <ListRow
+              emoji="🧾"
+              title="영수증 · 증빙 자료"
+              sub={attachments.length > 0 ? `${attachments.length}장 · 길게 누르면 삭제` : '소독약·백신 구매 영수증 등'}
+              divider={false}
+            />
           </View>
-
-          {/* 기록 정보 */}
-          <Card style={{ gap: Spacing.s3 }}>
-            <Text style={styles.cardTitle}>기록 정보</Text>
-            <InfoBox>
-              <InfoRow label="기록 유형" value={record.title} />
-              <InfoRow label="기록 시각" value={timeStr} />
-              <InfoRow
-                label="확인 코드"
-                value={hasCode ? `${record.tx_hash!.slice(0, 6)}…${record.tx_hash!.slice(-4)}` : '없음'}
-                valueStyle={hasCode ? undefined : { color: Semantic.fgSubtle }}
-              />
-            </InfoBox>
-            {hasCode && (
-              <Text style={styles.hashNote}>확인 코드는 기록 ID·저장 시각·사진 주소로 계산한 값이에요.</Text>
-            )}
-          </Card>
-
-          {/* 법정 양식 작성 */}
-          <Card
-            style={styles.linkCard}
-            onPress={() => router.push(`/form-fill?id=${record.id}` as any)}
-            accessibilityLabel="법정 양식 작성, PDF 내보내기"
-          >
-            <View style={styles.linkIcon}>
-              <Ionicons name="document-text-outline" size={26} color={Semantic.colorBrand} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.linkTitle}>법정 양식 작성 · PDF</Text>
-              <Text style={styles.linkSub}>
-                {record.form_data ? '작성된 양식 보기 · 수정' : 'AI가 자동으로 채워드립니다'}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={22} color={Semantic.fgSubtle} />
-          </Card>
-
-        {/* 영수증 / 증빙 자료 */}
-        <Card style={{ gap: Spacing.s3 }}>
-          <View style={styles.receiptHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.cardTitle}>영수증 · 증빙 자료</Text>
-              <Text style={styles.cardSub}>소독약·백신 구매 영수증 등 증빙 사진을 첨부하세요</Text>
-            </View>
-            <TouchableOpacity
-              style={[styles.addBtn, uploading && { opacity: 0.5 }]}
-              onPress={handleAddReceipt}
-              disabled={uploading}
-              activeOpacity={0.8}
-            >
-              {uploading
-                ? <ActivityIndicator size="small" color={Semantic.colorBrand} />
-                : <Ionicons name="add" size={20} color={Semantic.colorBrand} />
-              }
-              <Text style={styles.addBtnText}>{uploading ? '업로드 중…' : '사진 추가'}</Text>
-            </TouchableOpacity>
-          </View>
-
-          {attachments.length === 0 ? (
-            <View style={styles.receiptEmpty}>
-              <Ionicons name="receipt-outline" size={32} color={Semantic.fgPlaceholder} />
-              <Text style={styles.receiptEmptyText}>첨부된 영수증이 없습니다</Text>
-            </View>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.receiptScroll}
-            >
+          {attachments.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.receiptScroll}>
               {attachments.map(att => (
                 <TouchableOpacity
                   key={att.id}
@@ -252,11 +185,48 @@ export default function RecordDetailScreen() {
               ))}
             </ScrollView>
           )}
+          <Button
+            label={uploading ? '업로드 중…' : '영수증 사진 추가'}
+            emoji="📷"
+            variant="outline"
+            onPress={handleAddReceipt}
+            loading={uploading}
+          />
+        </View>
 
-          {attachments.length > 0 && (
-            <Text style={styles.receiptHint}>길게 누르면 삭제됩니다</Text>
+        <SectionBand />
+
+        {/* 기록 정보(09 "병원 정보" 카드 + 회색 라벨 | 값) */}
+        <View style={styles.section}>
+          <SectionTitle>기록 정보</SectionTitle>
+          <Card outlined style={styles.photoCard}>
+            {record.image_url && !imageError && (photoUri || photosSigning) ? (
+              <LoadingImage
+                uri={photoUri}
+                pending={photosSigning}
+                style={styles.image}
+                // 만료 등으로 실패하면 한 번 새 서명 URL을 받아 보고, 그래도 안 되면 자리표시자
+                onError={() => { if (photoRetried) setImageError(true); else { setPhotoRetried(true); retryPhotos(); } }}
+              />
+            ) : (
+              <View style={styles.imagePlaceholder}>
+                <Text style={styles.placeholderEmoji}>{recordEmoji(record.type)}</Text>
+                <Text style={styles.imagePlaceholderText}>사진 없는 {record.type} 기록</Text>
+              </View>
+            )}
+          </Card>
+          <View>
+            <InfoRow label="기록 유형" value={record.title} />
+            <InfoRow label="기록 시각" value={timeStr} />
+            <InfoRow
+              label="확인 코드"
+              value={hasCode ? `${record.tx_hash!.slice(0, 8)}…${record.tx_hash!.slice(-4)}` : '없음'}
+              valueStyle={hasCode ? undefined : { color: Semantic.fgSubtle }}
+            />
+          </View>
+          {hasCode && (
+            <Text style={styles.hashNote}>확인 코드는 기록 ID·저장 시각·사진 주소로 계산한 값이에요.</Text>
           )}
-        </Card>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -265,48 +235,26 @@ export default function RecordDetailScreen() {
 
 const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgSurface },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.s3, backgroundColor: Semantic.bgCanvas },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.s3 },
   notFound: { fontSize: Typography.bodySize, color: Semantic.fgSubtle },
-  content: { flexGrow: 1, backgroundColor: Semantic.bgCanvas },
+  content: { flexGrow: 1, paddingBottom: Spacing.s10 },
 
-  top: { backgroundColor: Semantic.bgSurface, paddingHorizontal: Spacing.s5, paddingTop: Spacing.s3, paddingBottom: Spacing.s6, gap: Spacing.s5 },
-  statusTitle: { fontSize: Typography.h1Size - 4, lineHeight: 38, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.5 },
-  statusSub: { fontSize: Typography.bodySize, lineHeight: 28, color: Semantic.fgSubtle, marginTop: -Spacing.s3 },
+  top: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s4, paddingBottom: Spacing.s6, gap: Spacing.s6 },
+  section: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s6, paddingBottom: Spacing.s6, gap: Spacing.s3 },
 
-  body: { padding: Spacing.s4, paddingBottom: Spacing.s10, gap: Spacing.s3 },
-  imageBox: { borderRadius: Radius.md, overflow: 'hidden' },
+  photoCard: { padding: 0, overflow: 'hidden' },
   image: { width: '100%', height: 220 },
-  imagePlaceholder: {
-    height: 180, alignItems: 'center', justifyContent: 'center',
-    gap: Spacing.s2, borderRadius: Radius.md,
-  },
-  imagePlaceholderText: { fontSize: Typography.labelSize, fontWeight: '700' },
-  cardTitle: { fontSize: Typography.h3Size, lineHeight: Typography.h3Line, fontWeight: '800', color: Semantic.fgDefault },
-  cardSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 3 },
+  imagePlaceholder: { height: 150, alignItems: 'center', justifyContent: 'center', gap: Spacing.s2, backgroundColor: Semantic.bgInfoBox },
+  placeholderEmoji: { fontSize: 48 },
+  imagePlaceholderText: { fontSize: Typography.bodySize, color: Semantic.fgSubtle },
   hashNote: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle },
 
-  linkCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3 },
-  linkIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: Semantic.colorBrandSoft, alignItems: 'center', justifyContent: 'center' },
-  linkTitle: { fontSize: Typography.bodySize, lineHeight: 26, fontWeight: '800', color: Semantic.fgDefault },
-  linkSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
-
-  receiptHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  addBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    minHeight: 48, paddingHorizontal: Spacing.s4, borderRadius: Radius.pill,
-    backgroundColor: Semantic.colorBrandSoft,
-    flexShrink: 0,
-  },
-  addBtnText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
-  receiptEmpty: { alignItems: 'center', paddingVertical: Spacing.s5, gap: Spacing.s2 },
-  receiptEmptyText: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
   receiptScroll: { gap: 10, paddingVertical: 4 },
-  receiptThumb: { width: 100, borderRadius: Radius.sm, overflow: 'hidden' },
-  receiptImg: { width: 100, height: 100 },
+  receiptThumb: { width: 100, borderRadius: 12, overflow: 'hidden' },
+  receiptImg: { width: 100, height: 100, backgroundColor: Semantic.bgSubtle },
   receiptLabel: {
     backgroundColor: Semantic.overlay, position: 'absolute',
     bottom: 0, left: 0, right: 0, paddingVertical: 4, paddingHorizontal: 6,
   },
   receiptLabelText: { fontSize: 13, color: Semantic.fgOnBrand, fontWeight: '700' },
-  receiptHint: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, textAlign: 'center', marginTop: 4 },
 });
