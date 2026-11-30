@@ -46,7 +46,7 @@ function daysInMonth(y: number, m: number) {
 
 // ─── 피드 카드 ─────────────────────────────────────────────────────────────
 
-// 기록 카드(2026-11-30 개편 2차, 04_reservations): 파랑 상태 라벨 → 굵은 제목 → 날짜·유형 → 회색 박스 → 연한 파랑 버튼 → 자세히 보기
+// 기록 카드(2026-11-30 개편 2차, 04_reservations): 초록 상태 라벨 → 굵은 제목 → 날짜·유형 → 회색 박스 → 연한 초록 버튼 → 자세히 보기
 function RecordStatus({ confirmed }: { confirmed: boolean }) {
   return confirmed
     ? <StatusLabel tone="brand">확인 코드 저장됨</StatusLabel>

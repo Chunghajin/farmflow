@@ -1,4 +1,4 @@
-// 바텀시트 + 라디오 카드(2026-11-30 개편, 08_bottomsheet_radio). 고르면 파랑 테두리와 연한 파랑 바탕.
+// 바텀시트 + 라디오 카드(2026-11-30 개편, 08_bottomsheet_radio). 고르면 초록 테두리와 연한 초록 바탕.
 // 웹에서도 동작하도록 RN Modal(transparent)로 띄우고, 바깥을 누르거나 뒤로 가기로 닫는다.
 import { ReactNode } from 'react';
 import { Modal, View, Text, TouchableOpacity, Pressable, ScrollView, StyleSheet } from 'react-native';

@@ -136,7 +136,7 @@ export default function RecordDetailScreen() {
       <ScreenHeader onBack={goBack} />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 09_detail_stepper: 상태 문장 + 회색 설명 + 1~3 단계 + 꽉 찬 파랑 버튼 */}
+        {/* 09_detail_stepper: 상태 문장 + 회색 설명 + 1~3 단계 + 꽉 찬 초록 버튼 */}
         <View style={styles.top}>
           <StatusHead
             title={hasCode ? '기록 확인 코드가 저장됐어요' : '기록이 저장됐어요'}

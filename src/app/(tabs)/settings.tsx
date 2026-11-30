@@ -15,7 +15,7 @@ const FONT_OPTIONS: { key: FontSizeKey; label: string; size: number }[] = [
   { key: 'large',  label: '더 크게', size: 24 },
 ];
 
-// 설정(2026-11-30 개편 2차, 05_mypage): 이름 → 파랑 큰 바 → 자주 찾는 서비스(4열 이모지) → 글자 크기 → 구분선 목록
+// 설정(2026-11-30 개편 2차, 05_mypage): 이름 → 초록 큰 바 → 자주 찾는 서비스(4열 이모지) → 글자 크기 → 구분선 목록
 export default function SettingsScreen() {
   const styles = useScaledStyles(baseStyles);
   const router = useRouter();
@@ -52,7 +52,7 @@ export default function SettingsScreen() {
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 파랑 큰 바(05 "내 예약내역") */}
+        {/* 초록 큰 바(05 "내 예약내역") */}
         <TouchableOpacity
           style={styles.blueBar}
           onPress={() => router.push('/(tabs)/barns' as any)}

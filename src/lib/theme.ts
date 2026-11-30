@@ -1,34 +1,36 @@
 // FarmFlow 디자인 토큰
 
-// 2026-11-30 UI 개편 2차: design/reference 캡처에서 직접 잰 값(원본 1206px = 402pt, 3배).
-// 강조색은 레퍼런스 파랑 #2F6EFF 하나. 글씨는 거의 검정 #151719, 바탕은 화면에 따라 흰색 또는 연회색 #E8EAED.
+// 2026-11-30 UI 개편 2차: 구조·크기·간격·글꼴은 design/reference 캡처에서 잰 값, 색은 팜플 로고(assets/images/logo.png)에서 뽑은 값.
+// 강조색은 로고의 진한 초록 #1E6E3E 하나(흰 바탕 6.3:1, 연회색 바탕 5.2:1). 라임 #9AD227은 글씨에 쓰지 않고 알림 점 같은 포인트에만.
+// 글씨는 거의 검정 #151719, 바탕은 화면에 따라 흰색 또는 연회색 #E8EAED.
 // 예외(접근성, 50~60대 사용자): 보조 회색 글씨는 레퍼런스 #8D97A5(흰 바탕 3.0:1)보다 진한 #5B6470(흰 6.0, 연회색 5.0).
-// 연한 파랑 버튼 위 파랑 글씨만 #1D5BD8(4.9:1)로 조금 진하게 한다(레퍼런스 #2F6EFF는 연한 파랑 위 3.7:1).
-// 토큰 이름은 예전 그대로다(green·lime·blue·stone 이름도 지금 값은 파랑·회색).
+// 토큰 이름은 예전 그대로다(green·lime·blue·stone 이름의 지금 값은 로고 초록·라임·회색).
 
 export const Colors = {
-  // 강조 파랑 (예전 이름 green*, 값은 파랑)
-  green50:  '#F0F5FF',  // 라디오 카드 선택 바탕
-  green100: '#E0EBFF',  // 연한 파랑 버튼·칩 바탕
-  green200: '#B8CDFF',
-  green400: '#5A8BFF',
-  green600: '#2F6EFF',  // 레퍼런스 파랑(흰 바탕 4.4:1, 흰 글씨 4.4:1)
-  green700: '#1D5BD8',  // 연한 파랑 위 글씨
-  green800: '#1745A8',
+  // 로고 초록
+  green50:  '#F2F9EC',  // 라디오 카드·타일 선택 바탕
+  green100: '#E7F4DD',  // 연한 버튼·칩 바탕
+  green200: '#C5E3A8',
+  green400: '#6CB437',  // 로고 F 가운데
+  green600: '#1E6E3E',  // 강조(흰 바탕 6.3:1, 흰 글씨 6.3:1)
+  green700: '#1E5932',  // 로고 F 진한 쪽. 연한 초록 위 글씨(7.5:1)
+  green800: '#164327',
 
-  lime50:  '#F0F5FF',
-  lime200: '#B8CDFF',
-  lime500: '#6E9BFF',   // 카메라처럼 어두운 바탕 위 밝은 파랑
-  lime700: '#2F6EFF',
+  // 로고 라임: 글씨에는 쓰지 않는다(흰 바탕 1.7:1). 알림 점·작은 배지·어두운 카메라 화면 표시에만
+  lime50:  '#F2F9EC',
+  lime200: '#C5E3A8',
+  lime500: '#9AD227',   // 로고 "Flow"
+  lime700: '#1E6E3E',
 
-  blue50:  '#F0F5FF',
-  blue100: '#E0EBFF',
-  blue200: '#B8CDFF',
-  blue400: '#5A8BFF',
-  blue500: '#2F6EFF',
-  blue600: '#2F6EFF',
-  blue700: '#1D5BD8',
-  blue900: '#1745A8',
+  // 예전 이름 blue*: 값은 초록(강조색 하나)
+  blue50:  '#F2F9EC',
+  blue100: '#E7F4DD',
+  blue200: '#C5E3A8',
+  blue400: '#6CB437',
+  blue500: '#1E6E3E',
+  blue600: '#1E6E3E',
+  blue700: '#1E5932',
+  blue900: '#164327',
 
   // 바탕
   cream:   '#E8EAED',   // 연회색 화면 바탕(01_home·03·04)
@@ -52,12 +54,12 @@ export const Colors = {
   red500:   '#C62828',  // 위험(연한 빨강 바탕 위 4.9:1)
   blueInfo:    '#5B6470',
   blueInfo100: '#F3F5F6',
-  greenOk:     '#2F6EFF',
-  greenOk100:  '#E0EBFF',
+  greenOk:     '#1E6E3E',
+  greenOk100:  '#E7F4DD',
 } as const;
 
 export const Semantic = {
-  // 강조색 (파랑 하나)
+  // 강조색 (로고 초록 하나) + 라임 포인트
   colorBrand:      Colors.green600,
   colorBrandStrong: Colors.green700,
   colorBrandSoft:  Colors.green100,
@@ -65,6 +67,8 @@ export const Semantic = {
   colorAccent:     Colors.green600,
   colorGov:        Colors.green600,
   colorGovSoft:    Colors.green100,
+  colorLime:       Colors.lime500,   // 포인트(알림 점·작은 배지)만. 글씨 금지
+  fgOnLime:        Colors.green700,  // 라임 위 글씨(로고 진한 초록)
 
   // 글씨
   fgDefault:     Colors.stone900,

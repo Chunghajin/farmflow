@@ -170,7 +170,7 @@ export default function CameraScreen() {
   );
 }
 
-// 어두운 카메라 화면 위 테두리·표시는 밝은 초록 하나(2026-11-30 개편, 예전 파랑)
+// 어두운 카메라 화면 위 테두리·표시는 로고 라임 하나(2026-11-30 개편, 예전 파랑)
 const BLUE = Colors.lime500;
 
 const styles = StyleSheet.create({

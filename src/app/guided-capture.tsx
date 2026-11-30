@@ -717,7 +717,7 @@ export default function GuidedCaptureScreen() {
 
 // ─── Overlay Styles ───────────────────────────────────────────────────────────
 
-// 어두운 카메라 화면 위 테두리·표시는 밝은 초록 하나(2026-11-30 개편, 예전 파랑)
+// 어두운 카메라 화면 위 테두리·표시는 로고 라임 하나(2026-11-30 개편, 예전 파랑)
 const BLUE = Colors.lime500;
 const LIME = Colors.lime500;
 
@@ -731,7 +731,7 @@ const ov = StyleSheet.create({
     position: 'absolute', top: '52%', alignSelf: 'center',
     backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 4,
   },
-  limeLabelText: { fontSize: 13, fontWeight: '700', color: LIME },
+  limeLabelText: { fontSize: 13, fontWeight: '700', color: '#fff' },   // 라임은 글씨에 쓰지 않는다(테두리·점만)
   // Door lock
   targetCircle: {
     width: 180, height: 180, borderRadius: 90,
@@ -750,7 +750,7 @@ const ov = StyleSheet.create({
     position: 'absolute', top: '67%', alignSelf: 'center',
     backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 4,
   },
-  bootLabelText: { fontSize: 13, fontWeight: '700', color: LIME },
+  bootLabelText: { fontSize: 13, fontWeight: '700', color: '#fff' },
   // PPE silhouette
   silhouetteHead: {
     position: 'absolute', top: '10%',

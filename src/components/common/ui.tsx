@@ -1,5 +1,5 @@
 // 공통 부품(2026-11-30 UI 개편 2차): design/reference 캡처를 재서 맞춘 치수.
-// 카드: 흰색·모서리 20·그림자 없음. 목록: 흰 바탕 + 얇은 구분선(10·11). 버튼: 파랑 꽉 찬·연한 파랑·회색 테두리(09·04·10).
+// 카드: 흰색·모서리 20·그림자 없음. 목록: 흰 바탕 + 얇은 구분선(10·11). 버튼: 초록 꽉 찬·연한 초록·회색 테두리(09·04·10).
 // 아이콘은 레퍼런스 3D 그림 대신 컬러 이모지를 크게 쓴다. 모든 글씨는 useScaledStyles로 설정의 글자 크기 배율을 따른다.
 import { ReactNode } from 'react';
 import {
@@ -38,7 +38,7 @@ const cardStyles = StyleSheet.create({
   outlined: { borderWidth: 1.5, borderColor: Semantic.borderDefault },
 });
 
-// ── StatusLabel: 카드 맨 위 작은 파랑 상태 글씨(04 "약 수령완료") ───────
+// ── StatusLabel: 카드 맨 위 작은 초록 상태 글씨(04 "약 수령완료") ───────
 export type Tone = 'brand' | 'caution' | 'danger' | 'neutral';
 
 export const TONE_COLOR: Record<Tone, string> = {
@@ -76,7 +76,7 @@ const labelStyles = StyleSheet.create({
   text: { fontSize: Typography.captionSize, lineHeight: 22, fontWeight: '600' },
 });
 
-// ── Chip: 연한 파랑 바탕 작은 칩(01 "매일 포인트박스") ─────────────────
+// ── Chip: 연한 초록 바탕 작은 칩(01 "매일 포인트박스") ─────────────────
 export function Chip({ children, emoji }: { children: ReactNode; emoji?: string }) {
   const s = useScaledStyles(chipStyles);
   return (
@@ -130,7 +130,7 @@ const infoRowStyles = StyleSheet.create({
   value: { flex: 1, fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgDefault, fontWeight: '600' },
 });
 
-// ── Button: 파랑 꽉 찬(primary)·연한 파랑(soft)·회색 테두리(outline) ──────
+// ── Button: 초록 꽉 찬(primary)·연한 초록(soft)·회색 테두리(outline) ──────
 export type ButtonVariant = 'primary' | 'soft' | 'outline' | 'danger';
 
 export function Button({
@@ -244,7 +244,7 @@ export function SegmentedTabs<K extends string>({ items, value, onChange, onCanv
   onChange: (k: K) => void;
   /** 연회색 화면 바탕 위에 놓을 때 true(바깥을 조금 더 진하게) */
   onCanvas?: boolean;
-  /** 고른 칸 글씨를 파랑으로(01_home). 기본은 검정(10) */
+  /** 고른 칸 글씨를 초록으로(01_home). 기본은 검정(10) */
   activeBlue?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -385,7 +385,7 @@ const statusHeadStyles = StyleSheet.create({
   sub: { fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgSubtle },
 });
 
-// ── Stepper: 번호 점과 선(09). 지난 단계는 회색, 지금 단계는 파랑 ─────────
+// ── Stepper: 번호 점과 선(09). 지난 단계는 회색, 지금 단계는 초록 ─────────
 const STEP_PAST = '#8D97A5';   // 09 지난 단계 점(글씨가 아니라 장식이므로 레퍼런스 색 그대로)
 
 export function Stepper({ steps, current }: { steps: string[]; current: number }) {

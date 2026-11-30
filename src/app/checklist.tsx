@@ -347,7 +347,7 @@ export default function ChecklistScreen() {
                 const manual = MANUAL_CHECK_IDS.includes(task.id) && !auto;
                 return (
                   <View key={task.id} style={s.taskRow}>
-                    {/* 03_health: 왼쪽 이모지 + 제목 + 오른쪽 파랑 버튼 */}
+                    {/* 03_health: 왼쪽 이모지 + 제목 + 오른쪽 초록 버튼 */}
                     <View style={s.taskHead}>
                       <Text style={s.taskEmoji}>{CATEGORY_EMOJI[task.category] ?? '📌'}</Text>
                       <View style={s.taskTitleBox}>

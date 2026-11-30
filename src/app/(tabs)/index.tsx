@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -150,7 +150,14 @@ export default function HomeScreen() {
     <SafeAreaView style={styles.root} edges={['top']}>
       {/* 상단: 왼쪽 글씨 로고 + 오른쪽 알림 */}
       <View style={styles.topHeader}>
-        <Text style={styles.logo} accessibilityRole="header" accessibilityLabel="팜플">FarmFlow</Text>
+        {/* 팜플 로고(assets/images/logo.png의 F+ 아이콘과 글자를 가로로 붙인 것) */}
+        <Image
+          source={require('../../../assets/images/logo-horizontal.png')}
+          style={styles.logo}
+          resizeMode="contain"
+          accessibilityRole="header"
+          accessibilityLabel="팜플 FarmFlow"
+        />
         <TouchableOpacity
           style={styles.bellBtn}
           accessibilityLabel={notifCount > 0 ? `알림 ${notifCount}개` : '알림'}
@@ -210,7 +217,7 @@ export default function HomeScreen() {
             <BigTile emoji="📷" title={'직접\n촬영'} onPress={() => { setCaptureBarnId(null); router.push('/camera' as any); }} />
           </View>
           <View style={styles.tileCell}>
-            <BigTile emoji="🧮" title={'보상금\n계산'} onPress={() => router.push('/compensation' as any)} />
+            <BigTile emoji="💰" title={'보상금\n계산'} onPress={() => router.push('/compensation' as any)} />
           </View>
           <View style={styles.tileCell}>
             <BigTile emoji="✅" title={'방역\n체크리스트'} onPress={() => router.push('/checklist' as any)} />
@@ -284,15 +291,16 @@ const baseStyles = StyleSheet.create({
     height: 68, paddingLeft: Spacing.s4, paddingRight: Spacing.s2,
     backgroundColor: Semantic.bgCanvas,
   },
-  logo: { fontSize: 26, lineHeight: 32, fontWeight: '900', color: '#4A4F57', letterSpacing: -1 },
+  logo: { height: 36, width: 170 },   // 원본 679×144 비율
   bellBtn: { position: 'relative', width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
   badgeDot: {
     position: 'absolute', top: 8, right: 6,
-    minWidth: 22, height: 22, borderRadius: 11,
-    backgroundColor: Semantic.statusDanger,
+    minWidth: 24, height: 24, borderRadius: 12,
+    backgroundColor: Semantic.colorLime,   // 라임은 알림 점 같은 포인트에만
+    borderWidth: 2, borderColor: Semantic.colorBrandStrong,   // 라임과 연회색 바탕 대비가 낮아(1.5) 진한 초록 테두리로 경계를 준다
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5,
   },
-  badgeDotText: { fontSize: 13, fontWeight: '800', color: Semantic.fgOnBrand },
+  badgeDotText: { fontSize: 13, fontWeight: '800', color: Semantic.fgOnLime },
 
   quizCard: { gap: Spacing.s4, paddingTop: Spacing.s5 },
   quizTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: Spacing.s2 },   // 큰 글자에서는 링크가 다음 줄로
