@@ -2718,3 +2718,9 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - 설정 자주 찾는 서비스 "전화번호부" → "연락처"(두 줄 꺾임).
 - report-record-type: 데모 바닥 사진(시드 4df212fd, 사람·위치 없음, EXIF 지움)을 갤러리 고르기로 넣고 다시 찍음. report-settings와 AI 대화 3장도 다시 찍음(DB 쓰기 0건, 크기만 확인).
 - 문의처 이메일 교체(공개 전환 점검): 도움말 3곳과 send-push VAPID subject를 ethajin1203@yonsei.ac.kr로. send-push는 다시 배포해야 운영에 반영된다.
+
+### 2026-12-01 저장소 공개 전환
+- 공개 전 점검: gitleaks v8.30.1(공식 바이너리)로 모든 브랜치 커밋 232개 검사, 비밀값 0건(교내 LLM sk-, AIza, sb_secret_, JWT, VAPID private, EVAL_KEY, CRON_SECRET 규칙 추가). GPS 좌표 0, 전화번호는 입력 예시뿐, 레퍼런스 캡처 커밋 0, 사진 EXIF GPS 0.
+- PR #8 머지 후 저장소 공개(`gh repo edit --visibility public`), `gh repo view`로 PUBLIC 확인.
+- send-push 운영 배포 v20 → v21(문의처 이메일만 바뀜). 호출하지 않음(구독자에게 실제 푸시가 가기 때문).
+- GitHub secret scanning은 이 저장소에서 꺼져 있어 알림을 조회할 수 없었다(API 404). 켜려면 저장소 설정 → Code security.
