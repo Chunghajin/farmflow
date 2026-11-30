@@ -331,9 +331,9 @@ export default function RegisterCameraScreen() {
             activeOpacity={0.85}
           >
             {loading
-              ? <ActivityIndicator color="#fff" />
+              ? <ActivityIndicator color={Semantic.fgOnBrand} />
               : <>
-                  <Ionicons name="checkmark-circle" size={22} color="#fff" />
+                  <Ionicons name="checkmark-circle" size={22} color={Semantic.fgOnBrand} />
                   <Text style={styles.saveBtnText}>등록 완료</Text>
                 </>
             }
@@ -419,5 +419,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
   saveBtnDisabled: { opacity: 0.6 },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 });

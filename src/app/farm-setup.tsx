@@ -126,7 +126,7 @@ export default function FarmSetupScreen() {
                     <Text style={[styles.typeLabel, on && styles.typeLabelOn]}>{key}</Text>
                     {on && (
                       <View style={styles.typeBadge}>
-                        <Ionicons name="checkmark" size={12} color="#fff" />
+                        <Ionicons name="checkmark" size={12} color={Semantic.fgOnBrand} />
                       </View>
                     )}
                   </TouchableOpacity>
@@ -188,7 +188,7 @@ export default function FarmSetupScreen() {
             ) : (
               <>
                 <Text style={styles.doneBtnText}>시작하기</Text>
-                <Ionicons name="arrow-forward" size={20} color="#fff" />
+                <Ionicons name="arrow-forward" size={20} color={Semantic.fgOnBrand} />
               </>
             )}
           </TouchableOpacity>
@@ -383,7 +383,7 @@ const styles = StyleSheet.create({
   doneBtnText: {
     fontSize: Typography.bodyLgSize,
     fontWeight: '700',
-    color: '#fff',
+    color: Semantic.fgOnBrand,
     letterSpacing: -0.3,
   },
 });

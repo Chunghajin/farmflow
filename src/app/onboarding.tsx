@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
   btnText: {
     fontSize: Typography.bodyLgSize,
     fontWeight: '700',
-    color: '#fff',
+    color: Semantic.fgOnBrand,
     letterSpacing: -0.3,
   },
 });

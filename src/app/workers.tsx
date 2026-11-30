@@ -26,7 +26,7 @@ function StatusToggle({
           onPress={() => onChange(value === true ? null : true)}
           activeOpacity={0.75}
         >
-          <Ionicons name="checkmark" size={14} color={value === true ? '#fff' : Semantic.fgMuted} />
+          <Ionicons name="checkmark" size={14} color={value === true ? Semantic.fgOnBrand : Semantic.fgMuted} />
           <Text style={[s.toggleBtnText, value === true && s.toggleBtnTextActive]}>예</Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -34,7 +34,7 @@ function StatusToggle({
           onPress={() => onChange(value === false ? null : false)}
           activeOpacity={0.75}
         >
-          <Ionicons name="close" size={14} color={value === false ? '#fff' : Semantic.fgMuted} />
+          <Ionicons name="close" size={14} color={value === false ? Semantic.fgOnBrand : Semantic.fgMuted} />
           <Text style={[s.toggleBtnText, value === false && s.toggleBtnTextActive]}>아니오</Text>
         </TouchableOpacity>
       </View>
@@ -155,7 +155,7 @@ export default function WorkersScreen() {
           <Text style={s.doneTitle}>확인 완료!</Text>
           <Text style={s.doneSub}>오늘의 외국인 근로자 확인이 기록되었습니다</Text>
           <TouchableOpacity style={s.doneBtn} onPress={() => router.replace('/(tabs)/records' as any)}>
-            <Ionicons name="list-outline" size={20} color="#fff" />
+            <Ionicons name="list-outline" size={20} color={Semantic.fgOnBrand} />
             <Text style={s.doneBtnText}>기록 목록 보기</Text>
           </TouchableOpacity>
           <TouchableOpacity style={s.doneBtnSecondary} onPress={() => router.back()}>
@@ -281,10 +281,10 @@ export default function WorkersScreen() {
 
               <TouchableOpacity style={[s.saveBtn, saving && { opacity: 0.7 }]} onPress={handleSave} disabled={saving || workers.length === 0} activeOpacity={0.85}>
                 {saving ? (
-                  <ActivityIndicator color="#fff" />
+                  <ActivityIndicator color={Semantic.fgOnBrand} />
                 ) : (
                   <>
-                    <Ionicons name="shield-checkmark" size={22} color="#fff" />
+                    <Ionicons name="shield-checkmark" size={22} color={Semantic.fgOnBrand} />
                     <Text style={s.saveBtnText}>오늘 확인 기록 저장</Text>
                   </>
                 )}
@@ -424,7 +424,7 @@ const s = StyleSheet.create({
   toggleBtnOk: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
   toggleBtnNo: { backgroundColor: Semantic.statusDanger, borderColor: Semantic.statusDanger },
   toggleBtnText: { fontSize: 12, fontWeight: '600', color: Semantic.fgMuted },
-  toggleBtnTextActive: { color: '#fff' },
+  toggleBtnTextActive: { color: Semantic.fgOnBrand },
 
   notesInput: {
     borderWidth: 1, borderColor: Semantic.hairline, borderRadius: Radius.sm,
@@ -443,7 +443,7 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,
   },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 
   doneBody: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.s6, gap: Spacing.s4 },
   doneCircle: {
@@ -458,7 +458,7 @@ const s = StyleSheet.create({
     backgroundColor: Semantic.colorGov,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  doneBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  doneBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
   doneBtnSecondary: {
     width: '100%', height: 48, borderRadius: Radius.sm,
     borderWidth: 1, borderColor: Semantic.hairline,
@@ -487,5 +487,5 @@ const s = StyleSheet.create({
     height: 52, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,
     alignItems: 'center', justifyContent: 'center', marginTop: Spacing.s2,
   },
-  modalSaveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  modalSaveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 });

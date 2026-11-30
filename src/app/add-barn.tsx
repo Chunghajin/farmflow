@@ -164,7 +164,7 @@ export default function AddBarnScreen() {
             disabled={saving}
             activeOpacity={0.85}
           >
-            <Ionicons name={saving ? 'hourglass' : 'checkmark-circle'} size={22} color="#fff" />
+            <Ionicons name={saving ? 'hourglass' : 'checkmark-circle'} size={22} color={Semantic.fgOnBrand} />
             <Text style={styles.saveBtnText}>{saving ? '저장 중...' : '축사 등록 완료'}</Text>
           </TouchableOpacity>
 
@@ -234,5 +234,5 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', gap: Spacing.s2,
     marginTop: Spacing.s2,
   },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 });

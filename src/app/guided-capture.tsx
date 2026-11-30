@@ -606,7 +606,7 @@ export default function GuidedCaptureScreen() {
                   <Text style={s.summaryFeedback}>{c.feedback}</Text>
                   {c.ocrText && <Text style={s.summaryOcr}>{c.ocrText}</Text>}
                 </View>
-                <Ionicons name="checkmark-circle" size={22} color="#16a34a" />
+                <Ionicons name="checkmark-circle" size={22} color={Semantic.colorBrand} />
               </View>
             ))}
 
@@ -717,7 +717,8 @@ export default function GuidedCaptureScreen() {
 
 // ─── Overlay Styles ───────────────────────────────────────────────────────────
 
-const BLUE = Colors.blue400;
+// 어두운 카메라 화면 위 테두리·표시는 밝은 초록 하나(2026-11-30 개편, 예전 파랑)
+const BLUE = Colors.lime500;
 const LIME = Colors.lime500;
 
 const ov = StyleSheet.create({
@@ -749,7 +750,7 @@ const ov = StyleSheet.create({
     position: 'absolute', top: '67%', alignSelf: 'center',
     backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 4,
   },
-  bootLabelText: { fontSize: 13, fontWeight: '700', color: '#60a5fa' },
+  bootLabelText: { fontSize: 13, fontWeight: '700', color: LIME },
   // PPE silhouette
   silhouetteHead: {
     position: 'absolute', top: '10%',
@@ -881,7 +882,7 @@ const s = StyleSheet.create({
   backBtn: { width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   permBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20 },
   permText: { fontSize: 18, color: '#fff', textAlign: 'center' },
-  permBtn: { backgroundColor: BLUE, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 14 },
+  permBtn: { backgroundColor: Semantic.colorBrand, borderRadius: Radius.sm, paddingHorizontal: 28, minHeight: 56, justifyContent: 'center' },
   permBtnText: { fontSize: 18, fontWeight: '700', color: '#fff' },
   permAltBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -897,7 +898,7 @@ const s = StyleSheet.create({
   },
   stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.3)' },
   stepDotActive: { width: 20, backgroundColor: LIME },
-  stepDotDone: { backgroundColor: '#16a34a' },
+  stepDotDone: { backgroundColor: LIME },
 
   instructionCard: {
     position: 'absolute', bottom: 100, left: 16, right: 16,
@@ -971,11 +972,11 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 14,
     borderRadius: Radius.lg, padding: Spacing.s4,
   },
-  resultBannerPass: { backgroundColor: '#f0fdf4', borderWidth: 1.5, borderColor: '#86efac' },
-  resultBannerFail: { backgroundColor: '#fef2f2', borderWidth: 1.5, borderColor: '#fca5a5' },
+  resultBannerPass: { backgroundColor: Semantic.colorBrandSoft, borderWidth: 1.5, borderColor: Semantic.colorBrand },
+  resultBannerFail: { backgroundColor: Semantic.statusDangerBg, borderWidth: 1.5, borderColor: Semantic.statusDanger },
   resultBannerTitle: { fontSize: 16, fontWeight: '700', marginBottom: 3 },
-  passText: { color: '#16a34a' },
-  failText: { color: '#dc2626' },
+  passText: { color: Semantic.colorBrand },
+  failText: { color: Semantic.statusDanger },
   resultFeedback: { fontSize: 14, color: Semantic.fgMuted, lineHeight: 20 },
   ocrBox: {
     backgroundColor: Semantic.bgSubtle, borderRadius: Radius.md,

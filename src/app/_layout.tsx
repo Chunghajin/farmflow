@@ -1,6 +1,7 @@
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, View, Text, StyleSheet, Dimensions } from 'react-native';
+import { Semantic } from '../lib/theme';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, useAuth } from '../lib/auth';
 import { FontSizeProvider } from '../lib/font-size';
@@ -123,7 +124,7 @@ export default function RootLayout() {
 const web = StyleSheet.create({
   desktop: {
     flex: 1,
-    backgroundColor: '#0f172a',
+    backgroundColor: Semantic.borderDefault,   // PC 화면 바깥(밝은 회색)
     alignItems: 'center',
     justifyContent: 'center',
     gap: 24,
@@ -135,12 +136,12 @@ const web = StyleSheet.create({
   brandName: {
     fontSize: 28,
     fontWeight: '800',
-    color: '#4ade80',
+    color: Semantic.colorBrand,
     letterSpacing: -0.5,
   },
   brandSub: {
     fontSize: 14,
-    color: '#64748b',
+    color: Semantic.fgSubtle,
     fontWeight: '500',
   },
   shell: {
@@ -179,7 +180,7 @@ const web = StyleSheet.create({
     marginBottom: 10,
   },
   hint: {
-    fontSize: 13,
-    color: '#334155',
+    fontSize: 14,
+    color: Semantic.fgSubtle,
   },
 });

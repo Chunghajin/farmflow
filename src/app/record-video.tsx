@@ -203,7 +203,7 @@ const styles = StyleSheet.create({
   content: { paddingBottom: Spacing.s10 },
 
   player: {
-    height: 224, backgroundColor: '#0c1510',
+    height: 224, backgroundColor: Semantic.fgDefault,
     alignItems: 'center', justifyContent: 'center', position: 'relative',
   },
   playBtn: {

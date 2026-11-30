@@ -326,11 +326,6 @@ const styles = StyleSheet.create({
   },
   tabActive: {
     backgroundColor: Semantic.bgSurface,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 1,
   },
   tabText: {
     fontSize: Typography.bodySize,
@@ -374,7 +369,7 @@ const styles = StyleSheet.create({
     backgroundColor: Semantic.colorBrand,
   },
   checkmark: {
-    fontSize: 13, fontWeight: '700', color: '#fff', lineHeight: 16,
+    fontSize: 13, fontWeight: '700', color: Semantic.fgOnBrand, lineHeight: 16,
   },
   saveIdText: {
     fontSize: Typography.bodySize,

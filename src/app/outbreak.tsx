@@ -37,7 +37,7 @@ export default function OutbreakScreen() {
       >
         {/* 긴급 경보 카드 */}
         <View style={styles.alertCard}>
-          <Ionicons name="bug" size={48} color="#fff" />
+          <Ionicons name="bug" size={48} color={Semantic.fgOnBrand} />
           <Text style={styles.alertTag}>ASF · 아프리카돼지열병</Text>
           <Text style={styles.alertTitle}>{'반경 3km 이내\n발생 신고'}</Text>
           <Text style={styles.alertTime}>오늘 오전 7시 12분 · 충북 음성군 농장</Text>
@@ -127,19 +127,19 @@ const styles = StyleSheet.create({
   alertTag: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#fff',
+    color: Semantic.fgOnBrand,
     letterSpacing: 1.2,
     opacity: 0.85,
   },
   alertTitle: {
     fontSize: 26,
     fontWeight: '800',
-    color: '#fff',
+    color: Semantic.fgOnBrand,
     lineHeight: 34,
   },
   alertTime: {
     fontSize: Typography.captionSize,
-    color: '#fff',
+    color: Semantic.fgOnBrand,
     opacity: 0.92,
     marginTop: 6,
   },

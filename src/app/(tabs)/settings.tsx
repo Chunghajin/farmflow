@@ -261,7 +261,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   fontBtnTextActive: {
-    color: Colors.green700,
+    color: Semantic.colorBrandStrong,
   },
   fontBtnTextIdle: {
     color: Semantic.fgMuted,

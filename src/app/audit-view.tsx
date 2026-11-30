@@ -284,7 +284,7 @@ export default function AuditViewScreen() {
           <Text style={styles.cardTitle}>포함되는 서식</Text>
           {[
             { no: '별지 제6호', name: '소독실시 및 출입 기록부', count: disinfect.length, color: Semantic.colorBrand },
-            { no: '별지 제4호', name: '주사(예방접종) 증명서',   count: vaccine.length,   color: '#4f46e5'           },
+            { no: '별지 제4호', name: '주사(예방접종) 증명서',   count: vaccine.length,   color: Semantic.colorBrand           },
             { no: '별지 제7호', name: '사육관리사항',            count: manage.length,    color: Semantic.statusCaution },
           ].map(item => (
             <View key={item.no} style={styles.formRow}>
@@ -322,7 +322,7 @@ export default function AuditViewScreen() {
 
         {/* 열기 버튼 */}
         <TouchableOpacity style={[styles.openBtn, Shadow.sm]} onPress={handleOpen} activeOpacity={0.85}>
-          <Ionicons name="document-text" size={22} color="#fff" />
+          <Ionicons name="document-text" size={22} color={Semantic.fgOnBrand} />
           <View>
             <Text style={styles.openBtnTitle}>법정 양식 감사 문서 열기</Text>
             <Text style={styles.openBtnSub}>인쇄하거나 공무원에게 화면으로 제시하세요</Text>
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     backgroundColor: Semantic.colorBrand, borderRadius: Radius.lg,
     padding: Spacing.s4,
   },
-  openBtnTitle: { fontSize: Typography.bodySize, fontWeight: '700', color: '#fff' },
+  openBtnTitle: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgOnBrand },
   openBtnSub: { fontSize: Typography.captionSize, color: 'rgba(255,255,255,0.75)', marginTop: 2 },
 
   monthNav: {

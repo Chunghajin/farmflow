@@ -93,7 +93,7 @@ export default function EmergencyContactScreen() {
               <Ionicons
                 name={saved ? 'checkmark' : 'save-outline'}
                 size={20}
-                color="#fff"
+                color={Semantic.fgOnBrand}
               />
               <Text style={styles.saveBtnText}>{saved ? '저장됨' : '저장하기'}</Text>
             </TouchableOpacity>
@@ -105,7 +105,7 @@ export default function EmergencyContactScreen() {
               onPress={handleCall}
               activeOpacity={0.8}
             >
-              <Ionicons name="call" size={24} color="#fff" />
+              <Ionicons name="call" size={24} color={Semantic.fgOnBrand} />
               <Text style={styles.callBtnText}>{name || '연락처'}에게 전화하기</Text>
             </TouchableOpacity>
           ) : null}
@@ -173,7 +173,7 @@ const styles = StyleSheet.create({
     marginTop: Spacing.s2,
   },
   saveBtnDone: { backgroundColor: Semantic.statusSuccess },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 
   callBtn: {
     height: Size.hitCta,
@@ -184,5 +184,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.s2,
   },
-  callBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  callBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 });

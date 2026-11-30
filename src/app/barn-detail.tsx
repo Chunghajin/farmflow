@@ -222,7 +222,7 @@ export default function BarnDetailScreen() {
             <Text style={styles.auditBtnText}>감사 모드</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.guidedBtn} onPress={handleGuidedCapture} activeOpacity={0.85}>
-            <Ionicons name="shield-checkmark-outline" size={18} color="#7c3aed" />
+            <Ionicons name="shield-checkmark-outline" size={18} color={Semantic.colorBrand} />
             <Text style={styles.guidedBtnText}>인증 촬영</Text>
           </TouchableOpacity>
         </View>
@@ -299,9 +299,9 @@ const styles = StyleSheet.create({
   guidedBtn: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     height: 48, borderRadius: Radius.sm, paddingHorizontal: Spacing.s3,
-    borderWidth: 2, borderColor: '#7c3aed', backgroundColor: '#f5f3ff',
+    borderWidth: 2, borderColor: Semantic.colorBrand, backgroundColor: Semantic.colorBrandSoft,
   },
-  guidedBtnText: { fontSize: 14, fontWeight: '700', color: '#7c3aed' },
+  guidedBtnText: { fontSize: 14, fontWeight: '700', color: Semantic.colorBrand },
   cameraBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
     height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorBrand,

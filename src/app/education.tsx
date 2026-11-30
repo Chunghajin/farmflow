@@ -93,7 +93,7 @@ export default function EducationScreen() {
             </View>
           )}
           <TouchableOpacity style={s.doneBtn} onPress={() => router.replace('/(tabs)/records' as any)}>
-            <Ionicons name="list-outline" size={20} color="#fff" />
+            <Ionicons name="list-outline" size={20} color={Semantic.fgOnBrand} />
             <Text style={s.doneBtnText}>기록 목록 보기</Text>
           </TouchableOpacity>
           <TouchableOpacity style={s.doneBtnSecondary} onPress={() => router.back()}>
@@ -127,7 +127,7 @@ export default function EducationScreen() {
                 activeOpacity={0.75}
               >
                 <View style={[s.eduTypeIcon, eduType === et.key && s.eduTypeIconSelected]}>
-                  <Ionicons name={et.icon as any} size={22} color={eduType === et.key ? '#fff' : Semantic.fgMuted} />
+                  <Ionicons name={et.icon as any} size={22} color={eduType === et.key ? Semantic.fgOnBrand : Semantic.fgMuted} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[s.eduTypeTitle, eduType === et.key && s.eduTypeTitleSelected]}>{et.key}</Text>
@@ -257,10 +257,10 @@ export default function EducationScreen() {
             activeOpacity={0.85}
           >
             {saving ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color={Semantic.fgOnBrand} />
             ) : (
               <>
-                <Ionicons name="shield-checkmark" size={22} color="#fff" />
+                <Ionicons name="shield-checkmark" size={22} color={Semantic.fgOnBrand} />
                 <Text style={s.saveBtnText}>교육 기록 저장</Text>
               </>
             )}
@@ -292,7 +292,7 @@ export default function EducationScreen() {
             disabled={!signingName.trim()}
             activeOpacity={0.85}
           >
-            <Ionicons name="checkmark-circle" size={20} color="#fff" />
+            <Ionicons name="checkmark-circle" size={20} color={Semantic.fgOnBrand} />
             <Text style={s.signConfirmBtnText}>서명 완료</Text>
           </TouchableOpacity>
         </View>
@@ -395,7 +395,7 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,
   },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 
   doneBody: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.s6, gap: Spacing.s4 },
   doneCircle: {
@@ -416,7 +416,7 @@ const s = StyleSheet.create({
     backgroundColor: Semantic.colorGov,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  doneBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  doneBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
   doneBtnSecondary: {
     width: '100%', height: 48, borderRadius: Radius.sm,
     borderWidth: 1, borderColor: Semantic.hairline,
@@ -445,5 +445,5 @@ const s = StyleSheet.create({
     height: 54, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  signConfirmBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  signConfirmBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 });

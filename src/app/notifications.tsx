@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
   },
   cardTime: { fontSize: 13, color: Semantic.fgPlaceholder },
   ctaBtn:   { paddingHorizontal: Spacing.s3, paddingVertical: 6, borderRadius: Radius.pill },
-  ctaText:  { fontSize: 13, fontWeight: '700', color: '#fff' },
+  ctaText:  { fontSize: 13, fontWeight: '700', color: Semantic.fgOnBrand },
 
   empty: {
     alignItems: 'center',

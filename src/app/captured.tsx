@@ -385,7 +385,7 @@ export default function CapturedScreen() {
                   <View style={styles.certImagePreviewBox}>
                     <Image source={{ uri: certImageUri }} style={styles.certImagePreview} resizeMode="cover" />
                     <TouchableOpacity style={styles.certImageRetake} onPress={() => setCertImageUri(null)} activeOpacity={0.8}>
-                      <Ionicons name="refresh" size={14} color="#fff" />
+                      <Ionicons name="refresh" size={14} color={Semantic.fgOnBrand} />
                       <Text style={styles.certImageRetakeText}>다시 선택</Text>
                     </TouchableOpacity>
                   </View>
@@ -644,7 +644,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: Radius.pill,
     paddingHorizontal: 10, paddingVertical: 5,
   },
-  certImageRetakeText: { fontSize: 12, fontWeight: '600', color: '#fff' },
+  certImageRetakeText: { fontSize: 12, fontWeight: '600', color: Semantic.fgOnBrand },
 
   // 축사 모달
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },

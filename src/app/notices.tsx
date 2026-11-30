@@ -21,15 +21,15 @@ type DisplayItem = {
 };
 
 const LEVEL_COLOR: Record<string, string> = {
-  danger:  Colors.red500,
-  warning: Colors.amber500,
+  danger:  Semantic.statusDanger,
+  warning: Semantic.statusCaution,
   info:    Semantic.colorGov,
   gov:     Semantic.colorGov,
 };
 const LEVEL_BG: Record<string, string> = {
-  danger:  Colors.red100,
-  warning: Colors.amber100,
-  info:    Colors.blue50,
+  danger:  Semantic.statusDangerBg,
+  warning: Semantic.statusCautionBg,
+  info:    Semantic.statusInfoBg,
   gov:     Semantic.colorGovSoft,
 };
 

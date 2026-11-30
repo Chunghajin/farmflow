@@ -86,7 +86,7 @@ export default function NotificationSettingsScreen() {
                   false: Semantic.hairline,
                   true: Semantic.colorBrand,
                 }}
-                thumbColor="#fff"
+                thumbColor={Semantic.bgSurface}
               />
             </View>
           ))}

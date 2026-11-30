@@ -24,13 +24,13 @@ export default function DailyRing({ value, total, size = 88 }: Props) {
       <Svg width={size} height={size} style={{ position: 'absolute' }}>
         <Circle
           cx={cx} cy={cy} r={r}
-          stroke={Colors.stone100}
+          stroke={Semantic.borderDefault}
           strokeWidth={stroke}
           fill="none"
         />
         <Circle
           cx={cx} cy={cy} r={r}
-          stroke={Colors.lime500}
+          stroke={Semantic.colorBrand}
           strokeWidth={stroke}
           fill="none"
           strokeLinecap="round"

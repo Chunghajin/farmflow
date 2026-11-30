@@ -335,7 +335,7 @@ export default function QaChatScreen() {
 
       {/* AI 답변 참고용 안내 (항상 표시) */}
       <View style={styles.disclaimer} accessibilityRole="alert">
-        <Ionicons name="alert-circle" size={18} color="#b45309" style={{ marginTop: 1 }} />
+        <Ionicons name="alert-circle" size={18} color={Semantic.statusCaution} style={{ marginTop: 1 }} />
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={styles.disclaimerText}>
             AI 답변은 참고용이며, 가축 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
@@ -350,7 +350,7 @@ export default function QaChatScreen() {
                 accessibilityRole="link"
                 accessibilityLabel={`${p}로 전화 걸기`}
               >
-                <Ionicons name="call" size={12} color="#b45309" />
+                <Ionicons name="call" size={12} color={Semantic.statusCaution} />
                 <Text style={styles.phoneChipText}>{p}</Text>
               </TouchableOpacity>
             ))}
@@ -371,7 +371,7 @@ export default function QaChatScreen() {
       {/* 인근 방역 경보 배너 */}
       {usesAlerts && nearbyAlerts.length > 0 && (
         <View style={styles.alertBanner}>
-          <Ionicons name="warning" size={16} color="#dc2626" />
+          <Ionicons name="warning" size={16} color={Semantic.statusDanger} />
           <View style={{ flex: 1 }}>
             <Text style={styles.alertBannerTitle}>
               {forced
@@ -437,7 +437,7 @@ export default function QaChatScreen() {
             disabled={!input.trim() || loading}
             activeOpacity={0.8}
           >
-            <Ionicons name="send" size={18} color={input.trim() ? '#fff' : Semantic.fgPlaceholder} />
+            <Ionicons name="send" size={18} color={input.trim() ? Semantic.fgOnBrand : Semantic.fgPlaceholder} />
           </TouchableOpacity>
         </View>
         <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
@@ -516,28 +516,28 @@ const baseStyles = StyleSheet.create({
   disclaimer: {
     flexDirection: 'row', alignItems: 'flex-start', gap: 8,
     paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s3,
-    backgroundColor: '#fffbeb',
-    borderBottomWidth: 1, borderBottomColor: '#fcd34d',
+    backgroundColor: Semantic.statusCautionBg,
+    borderBottomWidth: 1, borderBottomColor: Semantic.statusCautionBg,
   },
-  disclaimerText: { fontSize: 13, fontWeight: '700', color: '#92400e', lineHeight: 19 },
+  disclaimerText: { fontSize: 15, fontWeight: '700', color: Semantic.statusCaution, lineHeight: 22 },
   disclaimerPhones: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  disclaimerLabel: { fontSize: 12, fontWeight: '700', color: '#92400e' },
+  disclaimerLabel: { fontSize: 14, fontWeight: '700', color: Semantic.statusCaution },
   phoneChip: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     paddingHorizontal: 10, paddingVertical: 4,
-    borderRadius: Radius.lg, borderWidth: 1, borderColor: '#f59e0b',
-    backgroundColor: '#fff',
+    borderRadius: Radius.lg, borderWidth: 1, borderColor: Semantic.statusCaution,
+    backgroundColor: Semantic.bgSurface,
   },
-  phoneChipText: { fontSize: 13, fontWeight: '800', color: '#b45309' },
+  phoneChipText: { fontSize: 15, fontWeight: '800', color: Semantic.statusCaution },
 
   alertBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     marginHorizontal: Spacing.s4, marginBottom: Spacing.s2,
-    backgroundColor: '#fef2f2', borderRadius: Radius.md,
-    padding: Spacing.s3, borderWidth: 1, borderColor: '#fecaca',
+    backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.md,
+    padding: Spacing.s3, borderWidth: 1, borderColor: Semantic.statusDangerBg,
   },
-  alertBannerTitle: { fontSize: 12, fontWeight: '700', color: '#dc2626' },
-  alertBannerSub:   { fontSize: 11, color: '#ef4444', marginTop: 1 },
+  alertBannerTitle: { fontSize: 15, fontWeight: '700', color: Semantic.statusDanger },
+  alertBannerSub:   { fontSize: 14, color: Semantic.statusDanger, marginTop: 1 },
 
   suggestionWrap: {
     paddingHorizontal: Spacing.s4,
