@@ -2703,3 +2703,6 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - 보상금 타일 🧮 → 💰.
 - **Pretendard 앱에 넣기**: npm `pretendard@1.3.9`의 가변 글꼴 동적 서브셋(woff2 92개, 3.0MB 중 화면 글자 조각만 받음)과 CSS, OFL 라이선스를 `public/fonts/pretendard/`에 넣고 jsDelivr 주소를 뺐다. `npx expo export` 결과(dist/fonts)에 들어가고, Vercel은 실제 파일을 rewrite보다 먼저 내준다. 브라우저 확인: 글꼴 요청 9건 모두 `/fonts/pretendard/…`, Pretendard 글꼴 8개 로드, jsDelivr 글꼴 요청 0(남은 jsDelivr 1건은 원래 있던 jsQR). 네이티브 앱(Expo Go)은 지금처럼 시스템 글꼴.
 - 확인: 어제 고친 동작 점검 12개 모두 통과(운영 DB 쓰기 3건 막음), `tsc` src 오류 0, `test:calc` 19/19, `test:router` 50/50, 웹 빌드 성공. 전후 비교 12장과 레퍼런스 비교 10장(커밋 안 함) 다시 만듦.
+- **PR 정리(승인받고 진행)**: PR #6(`hajin/upgrade` → `main`)을 머지했다(2026-11-30 17:14 KST, merge commit). PR #7 대상을 `main`으로 바꿨다(커밋 28개, 파일 162개, `supabase/`·`scripts/` 변경 0, 충돌 없음).
+- 미리보기: https://farmflow-git-hajin-ui-redesign-mikechung0918.vercel.app (Vercel 배포 보호가 켜져 있어 Vercel에 로그인한 브라우저에서만 열린다).
+- 남은 일: PR #7 머지 뒤 `docs/screenshots/`를 새 화면으로 다시 찍는다.
