@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
-import { Semantic, Typography, Spacing, Radius } from '../../lib/theme';
+import { Semantic, Typography, Spacing, Radius, Size } from '../../lib/theme';
 
 const KEY = 'ai_media_consent_v1';
 export const AI_MEDIA_NOTICE = '사진과 음성은 AI 분석을 위해 외부 모델로 전송됩니다. 사람 얼굴·차량번호가 나오지 않게 찍어 주세요';
@@ -52,13 +52,13 @@ export function AiMediaConsentModal({ visible, onConfirm, onCancel, cancelLabel 
 }
 
 const st = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: Spacing.s5 },
+  backdrop: { flex: 1, backgroundColor: Semantic.overlay, alignItems: 'center', justifyContent: 'center', padding: Spacing.s5 },
   card: { width: '100%', maxWidth: 380, backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s5, alignItems: 'center', gap: Spacing.s3 },
   iconBox: { width: 52, height: 52, borderRadius: 26, backgroundColor: Semantic.colorBrandSoft, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: Typography.bodyLgSize, fontWeight: '800', color: Semantic.fgDefault },
-  body: { fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 24, textAlign: 'center' },
-  okBtn: { alignSelf: 'stretch', backgroundColor: Semantic.colorBrand, borderRadius: Radius.md, paddingVertical: 14, alignItems: 'center', marginTop: Spacing.s2 },
-  okText: { color: '#fff', fontSize: Typography.bodySize, fontWeight: '700' },
-  cancelBtn: { paddingVertical: 6 },
-  cancelText: { color: Semantic.fgSubtle, fontSize: Typography.captionSize, fontWeight: '600' },
+  body: { fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 28, textAlign: 'center' },
+  okBtn: { alignSelf: 'stretch', minHeight: Size.btn, backgroundColor: Semantic.colorBrand, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center', marginTop: Spacing.s2 },
+  okText: { color: Semantic.fgOnBrand, fontSize: Typography.bodySize, fontWeight: '700' },
+  cancelBtn: { alignSelf: 'stretch', minHeight: Size.btn, borderRadius: Radius.sm, backgroundColor: Semantic.bgSubtle, alignItems: 'center', justifyContent: 'center' },
+  cancelText: { color: Semantic.fgMuted, fontSize: Typography.bodySize, fontWeight: '700' },
 });

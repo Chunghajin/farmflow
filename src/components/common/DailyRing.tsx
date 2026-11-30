@@ -1,6 +1,6 @@
 import { View, Text } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { Colors, Semantic } from '../../lib/theme';
+import { Semantic } from '../../lib/theme';
 
 type Props = {
   value: number;
@@ -24,13 +24,13 @@ export default function DailyRing({ value, total, size = 88 }: Props) {
       <Svg width={size} height={size} style={{ position: 'absolute' }}>
         <Circle
           cx={cx} cy={cy} r={r}
-          stroke={Colors.stone100}
+          stroke={Semantic.borderDefault}
           strokeWidth={stroke}
           fill="none"
         />
-        <Circle
+        {frac > 0 && <Circle
           cx={cx} cy={cy} r={r}
-          stroke={Colors.lime500}
+          stroke={Semantic.colorBrand}
           strokeWidth={stroke}
           fill="none"
           strokeLinecap="round"
@@ -38,7 +38,7 @@ export default function DailyRing({ value, total, size = 88 }: Props) {
           rotation={-90}
           originX={cx}
           originY={cy}
-        />
+        />}
       </Svg>
 
       <View style={{

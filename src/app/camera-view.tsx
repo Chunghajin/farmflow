@@ -116,7 +116,7 @@ const styles = StyleSheet.create({
   /* 비디오 */
   videoWrap: {
     flex: 1,
-    backgroundColor: '#0c1510',
+    backgroundColor: Semantic.fgDefault,
   },
   offlineWrap: {
     flex: 1,

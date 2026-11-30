@@ -1,5 +1,8 @@
 import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
-import { Semantic, Typography, Radius, Shadow } from '../../lib/theme';
+import { Ionicons } from '@expo/vector-icons';
+import { Semantic, Typography, Radius, Spacing } from '../../lib/theme';
+import { useScaledStyles } from '../../lib/font-size';
+import { StatusLabel, InfoBox, Tone } from './ui';
 
 type Status = 'safe' | 'due' | 'alert';
 
@@ -12,54 +15,53 @@ type Props = {
   onPress?: () => void;
 };
 
-const BADGE: Record<Status, { bg: string; fg: string; label: string }> = {
-  safe:  { bg: Semantic.statusSuccessBg, fg: Semantic.statusSuccess, label: '소독 완료' },
-  due:   { bg: Semantic.statusCautionBg, fg: Semantic.statusCaution, label: '소독 필요' },
-  alert: { bg: Semantic.statusDangerBg,  fg: Semantic.statusDanger,  label: '점검 필요' },
+const BADGE: Record<Status, { tone: Tone; label: string }> = {
+  safe:  { tone: 'brand',   label: '소독 완료' },
+  due:   { tone: 'caution', label: '소독 필요' },
+  alert: { tone: 'danger',  label: '점검 필요' },
 };
 
+// 축사 카드(2026-11-30 개편): 상태 라벨 → 축사 이름 → 회색 정보 박스
 export default function BarnCard({ name, kind, head, status, lastClean, onPress }: Props) {
+  const styles = useScaledStyles(baseStyles);
   const badge = BADGE[status];
 
   return (
     <TouchableOpacity
       onPress={onPress}
-      activeOpacity={0.8}
-      style={[styles.card, Shadow.sm]}
+      activeOpacity={0.85}
+      style={styles.card}
+      accessibilityRole="button"
+      accessibilityLabel={`${name}, ${badge.label}`}
     >
-      {/* 이름 + 상태 뱃지 */}
       <View style={styles.topRow}>
-        <View>
-          <Text style={styles.name}>{name}</Text>
-          <Text style={styles.kind}>{kind}</Text>
-        </View>
-        <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-          <View style={[styles.dot, { backgroundColor: badge.fg }]} />
-          <Text style={[styles.badgeText, { color: badge.fg }]}>{badge.label}</Text>
-        </View>
+        <StatusLabel tone={badge.tone}>{badge.label}</StatusLabel>
+        <Ionicons name="chevron-forward" size={22} color={Semantic.fgSubtle} />
       </View>
-
-      {/* 두수 + 마지막 소독 */}
-      <View style={styles.bottomRow}>
-        <View>
-          <Text style={styles.headNum}>{head}</Text>
-          <Text style={styles.headLabel}>두수</Text>
+      <View>
+        <Text style={styles.name}>{name}</Text>
+        <Text style={styles.kind}>{kind}</Text>
+      </View>
+      <InfoBox style={styles.infoRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cleanLabel}>두수</Text>
+          <Text style={styles.cleanValue}>{head}두</Text>
         </View>
-        <View style={styles.cleanBox}>
+        <View style={{ flex: 2 }}>
           <Text style={styles.cleanLabel}>마지막 소독</Text>
           <Text style={styles.cleanValue}>{lastClean}</Text>
         </View>
-      </View>
+      </InfoBox>
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   card: {
     backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.lg,
-    padding: 18,
-    gap: 12,
+    borderRadius: Radius.md,
+    padding: Spacing.s5,
+    gap: Spacing.s3,
   },
   topRow: {
     flexDirection: 'row',
@@ -67,8 +69,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   name: {
-    fontSize: Typography.h3Size,
-    fontWeight: '700',
+    fontSize: Typography.h2Size,
+    lineHeight: Typography.h2Line,
+    fontWeight: '800',
     color: Semantic.fgDefault,
   },
   kind: {
@@ -76,50 +79,15 @@ const styles = StyleSheet.create({
     color: Semantic.fgSubtle,
     marginTop: 2,
   },
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  badgeText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  bottomRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 24,
-  },
-  headNum: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: Semantic.fgDefault,
-    lineHeight: 36,
-  },
-  headLabel: {
-    fontSize: Typography.captionSize,
-    color: Semantic.fgSubtle,
-    marginTop: 2,
-  },
-  cleanBox: {
-    flex: 1,
-  },
+  infoRow: { flexDirection: 'row', gap: Spacing.s4 },
   cleanLabel: {
     fontSize: Typography.captionSize,
     color: Semantic.fgSubtle,
   },
   cleanValue: {
-    fontSize: Typography.labelSize,
-    fontWeight: '600',
-    color: Semantic.fgMuted,
+    fontSize: Typography.bodySize,
+    fontWeight: '700',
+    color: Semantic.fgDefault,
     marginTop: 2,
   },
 });

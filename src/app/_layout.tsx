@@ -1,6 +1,7 @@
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, View, Text, StyleSheet, Dimensions } from 'react-native';
+import { Semantic } from '../lib/theme';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, useAuth } from '../lib/auth';
 import { FontSizeProvider } from '../lib/font-size';
@@ -12,6 +13,22 @@ if (typeof document !== 'undefined') {
     s.id = '__ff_wb';
     s.textContent = '* { word-break: keep-all; overflow-wrap: break-word; }';
     document.head.appendChild(s);
+  }
+  // 글꼴: Pretendard v1.3.9(SIL OFL 1.1, 무료)를 앱에 넣었다(public/fonts/pretendard, 라이선스 LICENSE.txt). 외부 CDN 없이 같은 주소에서 받는다.
+  // 화면에 나온 글자 조각만 받는 동적 서브셋(woff2 92개, 모두 3MB 중 필요한 것만)이다(2026-11-30 UI 개편 2차).
+  // RN Web은 글자(Text)에 css-text-* 클래스로 시스템 글꼴을 준다. 그 클래스에만 Pretendard를 덮어쓰므로,
+  // 인라인으로 font-family를 주는 아이콘(ionicons)과 fontFamily를 따로 지정한 글자(r-fontFamily-*, 예: 확인 코드 고정폭)는 그대로다.
+  if (!document.getElementById('__ff_font')) {
+    const l = document.createElement('link');
+    l.id = '__ff_font';
+    l.rel = 'stylesheet';
+    l.href = '/fonts/pretendard/pretendardvariable-dynamic-subset.css';
+    document.head.appendChild(l);
+    const f = document.createElement('style');
+    f.id = '__ff_font_rule';
+    f.textContent = 'html [class*="css-text-"]:not([class*="r-fontFamily-"]), html [class*="css-textinput-"]:not([class*="r-fontFamily-"]) '
+      + '{ font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }';
+    document.head.appendChild(f);
   }
   // iOS Safari PWA 홈화면 추가 지원
   const setMeta = (name: string, content: string) => {
@@ -123,7 +140,7 @@ export default function RootLayout() {
 const web = StyleSheet.create({
   desktop: {
     flex: 1,
-    backgroundColor: '#0f172a',
+    backgroundColor: Semantic.borderDefault,   // PC 화면 바깥(밝은 회색)
     alignItems: 'center',
     justifyContent: 'center',
     gap: 24,
@@ -135,12 +152,12 @@ const web = StyleSheet.create({
   brandName: {
     fontSize: 28,
     fontWeight: '800',
-    color: '#4ade80',
+    color: Semantic.colorBrand,
     letterSpacing: -0.5,
   },
   brandSub: {
     fontSize: 14,
-    color: '#64748b',
+    color: Semantic.fgSubtle,
     fontWeight: '500',
   },
   shell: {
@@ -179,7 +196,7 @@ const web = StyleSheet.create({
     marginBottom: 10,
   },
   hint: {
-    fontSize: 13,
-    color: '#334155',
+    fontSize: 14,
+    color: Semantic.fgSubtle,
   },
 });

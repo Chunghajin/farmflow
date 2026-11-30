@@ -366,7 +366,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault, marginTop: Spacing.s1 },
 
   liveCard: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, overflow: 'hidden' },
-  liveFeed: { height: 160, backgroundColor: '#0c1510', position: 'relative' },
+  liveFeed: { height: 160, backgroundColor: Semantic.fgDefault, position: 'relative' },
   liveBadge: {
     position: 'absolute', top: 12, left: 12,
     flexDirection: 'row', alignItems: 'center', gap: 5,

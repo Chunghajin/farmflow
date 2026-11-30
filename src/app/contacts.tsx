@@ -14,11 +14,12 @@ const STORAGE_KEY = 'contacts_v1';
 
 const CATEGORIES = ['가족', '수의사', '방역관', '공무원', '기타'];
 const CAT_COLORS: Record<string, { bg: string; text: string }> = {
-  가족:   { bg: '#dbeafe', text: '#1d4ed8' },
-  수의사: { bg: '#dcfce7', text: '#15803d' },
-  방역관: { bg: '#fef9c3', text: '#a16207' },
-  공무원: { bg: '#f3e8ff', text: '#7c3aed' },
-  기타:   { bg: '#f1f5f9', text: '#475569' },
+  // 분류별 색은 없앴다(강조색은 초록 하나). 분류 이름은 글자로 보인다
+  가족:   { bg: Semantic.colorBrandSoft, text: Semantic.colorBrandStrong },
+  수의사: { bg: Semantic.colorBrandSoft, text: Semantic.colorBrandStrong },
+  방역관: { bg: Semantic.colorBrandSoft, text: Semantic.colorBrandStrong },
+  공무원: { bg: Semantic.colorBrandSoft, text: Semantic.colorBrandStrong },
+  기타:   { bg: Semantic.bgCanvas,       text: Semantic.fgMuted },
 };
 
 type Contact = { id: string; name: string; phone: string; category: string };
@@ -73,7 +74,7 @@ export default function ContactsScreen() {
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/settings' as any)} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>전화번호부</Text>
         <TouchableOpacity style={styles.addBtn} onPress={() => setShowForm(v => !v)}>
@@ -132,7 +133,7 @@ export default function ContactsScreen() {
             <Ionicons name="book-outline" size={52} color={Semantic.fgPlaceholder} />
             <Text style={styles.emptyText}>저장된 연락처가 없습니다</Text>
             <TouchableOpacity style={styles.emptyAddBtn} onPress={() => setShowForm(true)} activeOpacity={0.85}>
-              <Ionicons name="add" size={18} color="#fff" />
+              <Ionicons name="add" size={18} color={Semantic.fgOnBrand} />
               <Text style={styles.emptyAddText}>연락처 추가</Text>
             </TouchableOpacity>
           </View>
@@ -145,8 +146,8 @@ export default function ContactsScreen() {
             <View style={[styles.card, Shadow.sm]}>
               {items.map((c, i) => (
                 <View key={c.id} style={[styles.row, i < items.length - 1 && styles.rowBorder]}>
-                  <View style={[styles.avatar, { backgroundColor: CAT_COLORS[c.category]?.bg ?? '#f1f5f9' }]}>
-                    <Text style={[styles.avatarText, { color: CAT_COLORS[c.category]?.text ?? '#475569' }]}>
+                  <View style={[styles.avatar, { backgroundColor: CAT_COLORS[c.category]?.bg ?? Semantic.bgCanvas }]}>
+                    <Text style={[styles.avatarText, { color: CAT_COLORS[c.category]?.text ?? Semantic.fgMuted }]}>
                       {c.name.charAt(0)}
                     </Text>
                   </View>
@@ -207,12 +208,12 @@ const styles = StyleSheet.create({
   },
   catChipActive: { backgroundColor: Semantic.colorGov, borderColor: Semantic.colorGov },
   catChipText: { fontSize: 13, fontWeight: '600', color: Semantic.fgSubtle },
-  catChipTextActive: { color: '#fff' },
+  catChipTextActive: { color: Semantic.fgOnBrand },
   saveBtn: {
     height: 48, backgroundColor: Semantic.colorGov,
     borderRadius: Radius.md, alignItems: 'center', justifyContent: 'center',
   },
-  saveBtnText: { fontSize: Typography.bodySize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgOnBrand },
 
   emptyBox: { alignItems: 'center', paddingVertical: 60, gap: Spacing.s3 },
   emptyText: { fontSize: Typography.bodySize, color: Semantic.fgSubtle },
@@ -221,7 +222,7 @@ const styles = StyleSheet.create({
     backgroundColor: Semantic.colorGov, borderRadius: Radius.pill,
     paddingHorizontal: 20, paddingVertical: 10, marginTop: 4,
   },
-  emptyAddText: { fontSize: 14, fontWeight: '700', color: '#fff' },
+  emptyAddText: { fontSize: 14, fontWeight: '700', color: Semantic.fgOnBrand },
 
   group: { gap: Spacing.s2 },
   groupLabel: { fontSize: 13, fontWeight: '700', color: Semantic.fgSubtle, paddingLeft: 4 },

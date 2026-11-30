@@ -3,7 +3,9 @@ import { ScrollView, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Colors, Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { BottomSheet, RadioCard } from '../components/common/BottomSheet';
+import { Button } from '../components/common/ui';
 import { useAuth } from '../lib/auth';
 import {
   computeCompensation,
@@ -86,12 +88,21 @@ function ActRow({ act, on, hint, onToggle, isLast, excluded }: {
   );
 }
 
+// 발생 여부 선택지. 'unknown'(고르지 않음)은 예전처럼 나목 없이 고른 행위만 계산한다
+const OUTBREAK_OPTIONS: { key: OutbreakStatus; label: string; sub: string; emoji: string }[] = [
+  { key: 'outbreak', label: '발생했어요',        sub: `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}%`, emoji: '🦠' },
+  { key: 'none',     label: '발생하지 않았어요', sub: '예방적 살처분 등',                         emoji: '🛡️' },
+  { key: 'unknown',  label: '아직 모르겠어요',   sub: '고르지 않음 · 발생 농가 감액 없이 계산',   emoji: '🤔' },
+];
+
 export default function CompensationScreen() {
   const router = useRouter();
   const { userId } = useAuth();
   const [data, setData] = useState<CompensationData | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [outbreak, setOutbreak] = useState<OutbreakStatus>('unknown');
+  const [outbreakSheet, setOutbreakSheet] = useState(false);
+  const [outbreakDraft, setOutbreakDraft] = useState<OutbreakStatus>('unknown');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,7 +121,6 @@ export default function CompensationScreen() {
   });
 
   const calc = computeCompensation(selected, data?.appraisal ?? null, outbreak);
-  const pickOutbreak = (v: OutbreakStatus) => setOutbreak(prev => prev === v ? 'unknown' : v);
   const est = data?.estimate;
   const basisText = est?.lines.map(l => `${l.kind} ${l.heads.toLocaleString()}두`).join(' + ') ?? '';
   const rate = calc.compensationRate;
@@ -134,7 +144,7 @@ export default function CompensationScreen() {
           onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
           style={styles.headerBtn}
         >
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>내 보상금 시뮬레이션</Text>
         <View style={styles.headerBtn} />
@@ -232,28 +242,26 @@ export default function CompensationScreen() {
             <Text style={styles.sectionTitle}>우리 농장에서 발생했나요?</Text>
             <Text style={styles.sectionSub}>병성감정 결과 기준</Text>
           </View>
-          <View style={[styles.ruleCard, Shadow.sm, { padding: Spacing.s4, gap: Spacing.s3 }]}>
-            <View style={styles.choiceRow}>
-              {([
-                ['outbreak', '발생했어요', `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}%`],
-                ['none', '발생하지 않았어요', '예방적 살처분 등'],
-              ] as const).map(([v, label, sub]) => {
-                const on = outbreak === v;
-                return (
-                  <TouchableOpacity
-                    key={v}
-                    style={[styles.choiceBtn, on && styles.choiceBtnOn]}
-                    onPress={() => pickOutbreak(v)}
-                    activeOpacity={0.85}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: on }}
-                  >
-                    <Text style={[styles.choiceLabel, on && styles.choiceLabelOn]}>{label}</Text>
-                    <Text style={[styles.choiceSub, on && styles.choiceLabelOn]}>{sub}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+          {/* 지금 고른 값을 보여 주고, 누르면 바텀시트에서 고른다(2026-11-30 개편) */}
+          <View style={[styles.ruleCard, { padding: Spacing.s4, gap: Spacing.s3 }]}>
+            <TouchableOpacity
+              style={styles.choiceRow}
+              onPress={() => { setOutbreakDraft(outbreak); setOutbreakSheet(true); }}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={`우리 농장에서 발생했나요? 지금: ${OUTBREAK_OPTIONS.find(o => o.key === outbreak)!.label}. 눌러서 바꾸기`}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.choiceLabel, outbreak !== 'unknown' && styles.choiceLabelOn]}>
+                  {OUTBREAK_OPTIONS.find(o => o.key === outbreak)!.label}
+                </Text>
+                <Text style={styles.choiceSub}>{OUTBREAK_OPTIONS.find(o => o.key === outbreak)!.sub}</Text>
+              </View>
+              <View style={styles.choiceChange}>
+                <Text style={styles.choiceChangeText}>{outbreak === 'unknown' ? '고르기' : '바꾸기'}</Text>
+                <Ionicons name="chevron-down" size={20} color={Semantic.colorBrandStrong} />
+              </View>
+            </TouchableOpacity>
             <Text style={styles.choiceNote}>
               {outbreak === 'outbreak'
                 ? `구제역·럼피스킨병·고병원성 조류인플루엔자·아프리카돼지열병·돼지열병·브루셀라병(소)·뉴캣슬병 감염가축이 발견된 농장은 가축평가액의 ${OUTBREAK_DEDUCT_PCT}%를 감액해요(별표 2 제2호나목). 구제역 농장에서 감염되지 않은 가축을 살처분했고, 검출된 항원이 백신접종 대상 항원이며 백신 항체양성률이 고시 기준 이상이면 그 가축은 감액하지 않을 수 있어요(나목 단서, 이 계산에는 넣지 않았어요).`
@@ -296,6 +304,29 @@ export default function CompensationScreen() {
           </View>
         </ScrollView>
       )}
+      <BottomSheet
+        visible={outbreakSheet}
+        onClose={() => setOutbreakSheet(false)}
+        title="우리 농장에서 발생했나요?"
+        footer={
+          <Button
+            label="이대로 계산하기"
+            onPress={() => { setOutbreak(outbreakDraft); setOutbreakSheet(false); }}
+          />
+        }
+      >
+        <Text style={styles.sheetNote}>병성감정 결과 기준이에요.</Text>
+        {OUTBREAK_OPTIONS.map(o => (
+          <RadioCard
+            key={o.key}
+            emoji={o.emoji}
+            label={o.label}
+            sub={o.sub}
+            selected={outbreakDraft === o.key}
+            onPress={() => setOutbreakDraft(o.key)}
+          />
+        ))}
+      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -327,7 +358,7 @@ const ruleRow = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   iconOk:  { backgroundColor: Semantic.statusSuccessBg },
-  hint: { fontSize: 12, color: Semantic.statusCaution, marginTop: 4, lineHeight: 17 },
+  hint: { fontSize: 14, color: Semantic.statusCaution, marginTop: 4, lineHeight: 20 },
   iconBad: { backgroundColor: Semantic.statusDangerBg },
   title:  { fontSize: Typography.bodySize - 1, fontWeight: '600', color: Semantic.fgDefault },
   detail: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginTop: 2 },
@@ -376,7 +407,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10, paddingVertical: 4,
     borderRadius: Radius.pill, marginBottom: 10,
   },
-  rateBadgeText: { fontSize: 13, fontWeight: '700' },
+  rateBadgeText: { fontSize: 14, fontWeight: '800' },
   coinCircle: {
     width: 72, height: 72, borderRadius: 36,
     alignItems: 'center', justifyContent: 'center',
@@ -392,7 +423,7 @@ const styles = StyleSheet.create({
   amountLabel: { fontSize: Typography.captionSize + 1, color: Semantic.fgSubtle, fontWeight: '600' },
   amountValue: { fontSize: Typography.bodyLgSize, fontWeight: '800' },
   amountMax: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgMuted },
-  amountBasis: { fontSize: 12, color: Semantic.fgPlaceholder, marginTop: 2 },
+  amountBasis: { fontSize: 14, color: Semantic.fgSubtle, marginTop: 2 },
 
   setupPrompt: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -407,16 +438,18 @@ const styles = StyleSheet.create({
   sectionSub: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
 
   /* 발생 여부 */
-  choiceRow: { flexDirection: 'row', gap: Spacing.s2 },
-  choiceBtn: {
-    flex: 1, borderWidth: 1.5, borderColor: Semantic.hairline, borderRadius: Radius.md,
-    paddingVertical: Spacing.s3, paddingHorizontal: Spacing.s2, alignItems: 'center', gap: 2,
+  choiceRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 64 },
+  choiceLabel: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '800', color: Semantic.fgDefault },
+  choiceLabelOn: { color: Semantic.colorBrandStrong },
+  choiceSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
+  choiceChange: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    minHeight: 48, paddingHorizontal: Spacing.s4, borderRadius: Radius.pill,
+    backgroundColor: Semantic.colorBrandSoft,
   },
-  choiceBtnOn: { borderColor: Semantic.colorBrand, backgroundColor: Semantic.colorBrandSoft },
-  choiceLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
-  choiceLabelOn: { color: Semantic.colorBrand },
-  choiceSub: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
-  choiceNote: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 20 },
+  choiceChangeText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
+  sheetNote: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle },
+  choiceNote: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 24 },
 
   /* 규칙 카드 */
   ruleCard: { borderRadius: Radius.lg, overflow: 'hidden', backgroundColor: Semantic.bgSurface },
@@ -440,7 +473,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
     backgroundColor: Semantic.colorBrand,
   },
-  tipBtnText: { fontSize: 13, fontWeight: '700', color: '#fff' },
+  tipBtnText: { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.fgOnBrand },
 
   /* 법령 근거 */
   lawBanner: {
@@ -448,5 +481,5 @@ const styles = StyleSheet.create({
     backgroundColor: Semantic.colorGovSoft, borderRadius: Radius.md,
     padding: Spacing.s4,
   },
-  lawText: { flex: 1, fontSize: Typography.captionSize, color: Colors.blue700, lineHeight: 22 },
+  lawText: { flex: 1, fontSize: Typography.captionSize, color: Semantic.fgMuted, lineHeight: 22 },
 });

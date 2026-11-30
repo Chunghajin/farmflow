@@ -53,7 +53,7 @@ export default function RecordVideoScreen() {
       <SafeAreaView style={styles.root} edges={['top']}>
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+            <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>감지된 영상</Text>
           <View style={{ width: 48 }} />
@@ -77,7 +77,7 @@ export default function RecordVideoScreen() {
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>감지된 영상</Text>
         <View style={{ width: 48 }} />
@@ -203,7 +203,7 @@ const styles = StyleSheet.create({
   content: { paddingBottom: Spacing.s10 },
 
   player: {
-    height: 224, backgroundColor: '#0c1510',
+    height: 224, backgroundColor: Semantic.fgDefault,
     alignItems: 'center', justifyContent: 'center', position: 'relative',
   },
   playBtn: {

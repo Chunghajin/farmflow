@@ -54,7 +54,7 @@ export default function QuestionsScreen() {
             accessibilityLabel="질문 보내기"
             activeOpacity={0.8}
           >
-            <Ionicons name="send" size={18} color={input.trim() ? '#fff' : Semantic.fgPlaceholder} />
+            <Ionicons name="send" size={18} color={input.trim() ? Semantic.fgOnBrand : Semantic.fgPlaceholder} />
           </TouchableOpacity>
         </View>
         <View style={styles.privacyRow}>

@@ -11,6 +11,8 @@ import { uploadImage, createRecord, stampTxHash, fetchBarns, type RecordFormData
 import { useNotifStore } from '../lib/notification-store';
 import { getCaptureUri, getCaptureBase64, getCaptureBarnId, getCaptureChecklistItem, clearCaptureUri } from '../lib/capture-store';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { SelectGrid, SelectTile } from '../components/common/ui';
+import { recordEmoji } from '../lib/record-emoji';
 import type { Barn } from '../lib/supabase';
 
 const TYPES = [
@@ -78,6 +80,12 @@ export default function CapturedScreen() {
     if (typeParam && TYPES.some(t => t.key === typeParam)) return typeParam as TypeKey;
     return '소독';
   });
+  // 유형을 바꾸면 예전 칩을 누를 때와 같이 체크리스트 항목·차량 입력을 비운다
+  const selectType = (key: TypeKey) => {
+    setSelectedType(key);
+    if (!storeChecklistItem) setChecklistItem(null);
+    if (key !== '차량') { setCertStatus(null); setVehicleNum(''); setCertIssuer(''); setCertImageUri(null); }
+  };
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(() => getCaptureBarnId());
   const [barns, setBarns] = useState<Barn[]>([]);
   const [barnPickerVisible, setBarnPickerVisible] = useState(false);
@@ -215,7 +223,7 @@ export default function CapturedScreen() {
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/camera')} style={styles.backBtn} accessibilityLabel="뒤로">
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>촬영 확인</Text>
         <View style={{ width: 48 }} />
@@ -245,28 +253,22 @@ export default function CapturedScreen() {
           )}
         </View>
 
-        {/* 기록 유형 선택 */}
-        <View style={[styles.card, Shadow.sm]}>
-          <View style={styles.sectionRow}>
-            <Text style={styles.sectionLabel}>기록 유형 선택</Text>
-          </View>
-          <View style={styles.typeGrid}>
-            {TYPES.map(t => (
-              <TouchableOpacity
+        {/* 기록 유형(06_select_grid): 큰 제목 + 2열 이모지 타일 */}
+        <View style={styles.typeSection}>
+          <Text style={styles.typeTitle}>어떤 기록을 남기시나요?</Text>
+          <Text style={styles.typeSub}>가장 가까운 것을 골라 주세요</Text>
+          <SelectGrid>
+            {TYPES.map((t, i) => (
+              <SelectTile
                 key={t.key}
-                style={[styles.typeChip, selectedType === t.key && styles.typeChipSelected]}
-                onPress={() => {
-                  setSelectedType(t.key);
-                  if (!storeChecklistItem) setChecklistItem(null);
-                  if (t.key !== '차량') { setCertStatus(null); setVehicleNum(''); setCertIssuer(''); setCertImageUri(null); }
-                }}
-                activeOpacity={0.75}
-              >
-                <Ionicons name={t.icon as any} size={20} color={selectedType === t.key ? Semantic.fgOnBrand : Semantic.fgMuted} />
-                <Text style={[styles.typeChipText, selectedType === t.key && styles.typeChipTextSelected]}>{t.key}</Text>
-              </TouchableOpacity>
+                emoji={recordEmoji(t.key)}
+                label={t.title}
+                selected={selectedType === t.key}
+                wide={i === TYPES.length - 1 && TYPES.length % 2 === 1}
+                onPress={() => selectType(t.key)}
+              />
             ))}
-          </View>
+          </SelectGrid>
         </View>
 
         {/* 체크리스트 항목 선택 (직접 촬영 시) */}
@@ -376,7 +378,7 @@ export default function CapturedScreen() {
                   <View style={styles.certImagePreviewBox}>
                     <Image source={{ uri: certImageUri }} style={styles.certImagePreview} resizeMode="cover" />
                     <TouchableOpacity style={styles.certImageRetake} onPress={() => setCertImageUri(null)} activeOpacity={0.8}>
-                      <Ionicons name="refresh" size={14} color="#fff" />
+                      <Ionicons name="refresh" size={14} color={Semantic.fgOnBrand} />
                       <Text style={styles.certImageRetakeText}>다시 선택</Text>
                     </TouchableOpacity>
                   </View>
@@ -485,33 +487,26 @@ export default function CapturedScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },   // 06_select_grid처럼 흰 화면
   header: {
     height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
-    borderBottomWidth: 1, borderBottomColor: Semantic.hairline, backgroundColor: Semantic.bgSurface,
+    backgroundColor: Semantic.bgSurface,
   },
   backBtn: { width: 48, height: 48, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: Typography.h3Size, fontWeight: Typography.h3Weight, color: Semantic.fgDefault, letterSpacing: -0.3 },
-  content: { padding: Spacing.s5, paddingBottom: Spacing.s10, gap: Spacing.s4 },
+  content: { padding: Spacing.s4, paddingBottom: Spacing.s10, gap: Spacing.s5 },
   imageBox: { borderRadius: Radius.lg, overflow: 'hidden' },
   image: { width: '100%', height: 260 },
   imagePlaceholder: { height: 200, backgroundColor: Semantic.bgSubtle, alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: Radius.lg },
   imagePlaceholderText: { fontSize: Typography.bodySize, color: Semantic.fgPlaceholder },
-  card: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s4, gap: Spacing.s3 },
+  card: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, padding: Spacing.s4, gap: Spacing.s3, borderWidth: 1.5, borderColor: Semantic.borderDefault },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionLabel: { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault },
   aiBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
   aiBadgeText: { fontSize: 13, fontWeight: '600', color: Semantic.colorBrand },
-  typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  typeChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 16, paddingVertical: 12,
-    borderRadius: Radius.pill, borderWidth: 1.5, borderColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSubtle,
-  },
-  typeChipSelected: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
-  typeChipText: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgMuted },
-  typeChipTextSelected: { color: Semantic.fgOnBrand },
+  typeSection: { gap: Spacing.s2, paddingTop: Spacing.s2 },
+  typeTitle: { fontSize: Typography.h1Size, lineHeight: Typography.h1Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.6 },
+  typeSub: { fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgSubtle, marginBottom: Spacing.s3 },
 
   dateRow: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
@@ -619,7 +614,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: Radius.pill,
     paddingHorizontal: 10, paddingVertical: 5,
   },
-  certImageRetakeText: { fontSize: 12, fontWeight: '600', color: '#fff' },
+  certImageRetakeText: { fontSize: 12, fontWeight: '600', color: Semantic.fgOnBrand },
 
   // 축사 모달
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },

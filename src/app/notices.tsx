@@ -21,15 +21,15 @@ type DisplayItem = {
 };
 
 const LEVEL_COLOR: Record<string, string> = {
-  danger:  Colors.red500,
-  warning: Colors.amber500,
+  danger:  Semantic.statusDanger,
+  warning: Semantic.statusCaution,
   info:    Semantic.colorGov,
   gov:     Semantic.colorGov,
 };
 const LEVEL_BG: Record<string, string> = {
-  danger:  Colors.red100,
-  warning: Colors.amber100,
-  info:    Colors.blue50,
+  danger:  Semantic.statusDangerBg,
+  warning: Semantic.statusCautionBg,
+  info:    Semantic.statusInfoBg,
   gov:     Semantic.colorGovSoft,
 };
 
@@ -130,7 +130,7 @@ export default function NoticesScreen() {
           onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
           style={styles.backBtn}
         >
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>공지사항</Text>
         <View style={{ width: 48 }} />
@@ -207,7 +207,7 @@ export default function NoticesScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },   // 목록은 흰 바탕 + 얇은 구분선(10·11)
   header: {
     height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
     borderBottomWidth: 1, borderBottomColor: Semantic.hairline, backgroundColor: Semantic.bgSurface,
@@ -221,16 +221,16 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.s4, paddingTop: 80 },
   emptyText: { fontSize: Typography.bodySize, color: Semantic.fgSubtle },
   scroll: { flex: 1 },
-  content: { padding: Spacing.s5, paddingBottom: Spacing.s10, gap: Spacing.s5 },
+  content: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s2, paddingBottom: Spacing.s10, gap: Spacing.s4 },
 
   group: { gap: Spacing.s2 },
   groupLabel: {
     fontSize: 13, fontWeight: '700', color: Semantic.fgSubtle,
     paddingLeft: 4, letterSpacing: 0.2,
   },
-  card: { borderRadius: Radius.lg, overflow: 'hidden', backgroundColor: Semantic.bgSurface },
+  card: { backgroundColor: Semantic.bgSurface, borderBottomWidth: 1, borderBottomColor: Semantic.hairline },
   itemBorder: { borderBottomWidth: 1, borderBottomColor: Semantic.hairline },
-  itemHeader: { padding: Spacing.s4, gap: 6 },
+  itemHeader: { paddingVertical: Spacing.s4, gap: 6 },
   tagRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   tag: { borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
   tagText: { fontSize: 12, fontWeight: '700' },

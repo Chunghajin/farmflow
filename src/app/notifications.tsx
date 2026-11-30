@@ -98,7 +98,7 @@ export default function NotificationsScreen() {
       {/* 헤더 */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>알림</Text>
         {unread > 0 ? (
@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
   },
   cardTime: { fontSize: 13, color: Semantic.fgPlaceholder },
   ctaBtn:   { paddingHorizontal: Spacing.s3, paddingVertical: 6, borderRadius: Radius.pill },
-  ctaText:  { fontSize: 13, fontWeight: '700', color: '#fff' },
+  ctaText:  { fontSize: 13, fontWeight: '700', color: Semantic.fgOnBrand },
 
   empty: {
     alignItems: 'center',

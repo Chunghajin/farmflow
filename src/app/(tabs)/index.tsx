@@ -6,9 +6,12 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NoticeBar from '../../components/common/NoticeBar';
 import BigTile from '../../components/common/BigTile';
-import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
+import { Card, StatusLabel, Chip, ServiceGrid, SectionTitle, SegmentedTabs, type ServiceItem } from '../../components/common/ui';
+import { Semantic, Typography, Spacing, Radius } from '../../lib/theme';
+import { EXAMPLE_QUESTIONS } from '../../lib/qa-router';
+import { loadDailyStatus, type DailyStatus } from '../../lib/checklist-status';
 import { useAuth } from '../../lib/auth';
-import { useFontSize, useScaledStyles } from '../../lib/font-size';
+import { useScaledStyles } from '../../lib/font-size';
 import { fetchRecords, fetchNotices } from '../../lib/db';
 import { setCaptureBarnId } from '../../lib/capture-store';
 import { NOTICES as NOTICE_DATA } from '../../lib/mock-data';
@@ -16,6 +19,15 @@ import { fetchRealtimeNotices } from '../../lib/realtime-notices';
 import { useNotifStore, unreadCount } from '../../lib/notification-store';
 import { useNotificationEngine, requestNotifPermission, getNotifPermission } from '../../lib/notification-engine';
 import { registerServiceWorker, subscribePush, getPushState } from '../../lib/push-subscription';
+
+// 물어보기: 질문 탭의 예시 질문(EXAMPLE_QUESTIONS)을 그대로 쓰고 짧은 이름과 이모지만 붙인다
+const ASK_LABELS: { emoji: string; label: string }[] = [
+  { emoji: '🧴', label: '소독\n주기' },
+  { emoji: '🚛', label: '차량 전파\n위험' },
+  { emoji: '💰', label: '살처분\n보상금' },
+  { emoji: '⚖️', label: '과태료\n대응' },
+  { emoji: '📋', label: '방역일지\n항목' },
+];
 
 const STATIC_NOTICES = NOTICE_DATA.map((n: { title: string }) => ({ title: n.title }));
 const DAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
@@ -29,13 +41,15 @@ export default function HomeScreen() {
   const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const { userId, userName } = useAuth();
-  const { scale } = useFontSize();
   const { notifications } = useNotifStore();
   const notifCount = unreadCount(notifications);
   useNotificationEngine(userId);
   const [hasCctv, setHasCctv] = useState(false);
   const [todayCount, setTodayCount] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
+  // 오늘 체크리스트 남은 수(체크리스트 화면과 같은 판정). undefined = 계산 중, null = 계산 실패
+  const [daily, setDaily] = useState<DailyStatus | null | undefined>(undefined);
+  const [serviceTab, setServiceTab] = useState<'record' | 'ask'>('record');
   const [noticeItems, setNoticeItems] = useState<{ title: string }[]>([]);
   const [nearNotice, setNearNotice] = useState<string | null>(null);
   // null = 아직 클라이언트 체크 전 (SSR/prerender에서 window 없으므로 반드시 useEffect로 읽어야 함)
@@ -102,7 +116,8 @@ export default function HomeScreen() {
         const todayRecs = records.filter(r => new Date(r.created_at).toDateString() === todayStr);
         setTodayCount(todayRecs.length);
         setPendingCount(todayRecs.filter(r => !r.tx_hash).length);
-      }).catch(() => {});
+        loadDailyStatus(userId, records).then(setDaily).catch(() => setDaily(null));
+      }).catch(() => setDaily(null));
     }, [userId])
   );
 
@@ -110,24 +125,45 @@ export default function HomeScreen() {
     ? `${getTodayLabel()} · CCTV가 지켜드리고 있어요`
     : `${getTodayLabel()} · 편안한 하루 되세요`;
 
+  // 01_home에 맞춘 홈(2026-11-30 개편 2차): 퀴즈 카드 → 정사각 타일 3개 → 공지 배너 → [기록하기 | 물어보기] 이모지 줄
+  const recordItems: ServiceItem[] = [
+    { key: 'dis', emoji: '🧴', label: '소독', onPress: () => { setCaptureBarnId(null); router.push('/camera?type=소독' as any); } },
+    { key: 'veh', emoji: '🚛', label: '차량', onPress: () => { setCaptureBarnId(null); router.push('/camera?type=차량' as any); } },
+    { key: 'hea', emoji: '🩺', label: '건강', onPress: () => router.push('/health-check' as any) },
+    { key: 'wor', emoji: '👷', label: '근로자', onPress: () => router.push('/workers' as any) },
+    { key: 'edu', emoji: '🎓', label: '교육', onPress: () => router.push('/education' as any) },
+    { key: 'vis', emoji: '🚶', label: '방문자', onPress: () => { setCaptureBarnId(null); router.push('/camera?type=방문자' as any); } },
+    { key: 'cctv', emoji: '📹', label: hasCctv ? 'CCTV' : 'CCTV 등록', onPress: () => router.push('/(tabs)/cctv' as any) },
+    { key: 'help', emoji: '❓', label: '도움말', onPress: () => router.push('/help' as any) },
+  ];
+  const askItems: ServiceItem[] = [
+    ...EXAMPLE_QUESTIONS.map((q, i) => ({
+      key: `q${i}`,
+      emoji: ASK_LABELS[i]?.emoji ?? '💬',
+      label: ASK_LABELS[i]?.label ?? q,
+      onPress: () => router.push(`/qa-chat?q=${encodeURIComponent(q)}` as any),
+    })),
+    { key: 'ask', emoji: '💬', label: '직접\n물어보기', onPress: () => router.push('/(tabs)/questions' as any) },
+  ];
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      {/* 상단 헤더 — 로고 왼쪽 끝 + 알림 오른쪽 끝 */}
+      {/* 상단: 왼쪽 글씨 로고 + 오른쪽 알림 */}
       <View style={styles.topHeader}>
-        <View style={{ width: 48 }} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Image
-            source={require('../../../assets/images/logo.png')}
-            style={styles.headerLogo}
-            resizeMode="contain"
-          />
-        </View>
+        {/* 팜플 로고(assets/images/logo.png의 F+ 아이콘과 글자를 가로로 붙인 것) */}
+        <Image
+          source={require('../../../assets/images/logo-horizontal.png')}
+          style={styles.logo}
+          resizeMode="contain"
+          accessibilityRole="header"
+          accessibilityLabel="팜플 FarmFlow"
+        />
         <TouchableOpacity
           style={styles.bellBtn}
-          accessibilityLabel="알림"
+          accessibilityLabel={notifCount > 0 ? `알림 ${notifCount}개` : '알림'}
           onPress={() => router.push('/notifications' as any)}
         >
-          <Ionicons name="notifications" size={26} color={Semantic.fgMuted} />
+          <Ionicons name="notifications-outline" size={30} color={Semantic.fgDefault} />
           {notifCount > 0 && (
             <View style={styles.badgeDot}>
               <Text style={styles.badgeDotText}>{notifCount > 9 ? '9+' : notifCount}</Text>
@@ -136,165 +172,110 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      <NoticeBar items={noticeItems} onMore={() => router.push('/notices' as any)} />
-
-      {/* 알림 배너 (notifPerm null = 클라이언트 로드 전, 렌더 안 함) */}
-      {isIosAddToHome ? (
-        <View style={[styles.notifBanner, styles.notifBannerDenied]}>
-          <Ionicons name="add-circle-outline" size={20} color={Semantic.fgSubtle} />
-          <Text style={styles.notifBannerDeniedText}>
-            방역 알림을 받으려면 사파리 하단 공유 버튼 → <Text style={{ fontWeight: '700' }}>홈 화면에 추가</Text>로 설치해 주세요
-          </Text>
-        </View>
-      ) : notifPerm === 'denied' ? (
-        <View style={[styles.notifBanner, styles.notifBannerDenied]}>
-          <Ionicons name="notifications-off-outline" size={20} color={Semantic.fgSubtle} />
-          <Text style={styles.notifBannerDeniedText}>
-            브라우저 설정에서 알림을 허용하면 방역 누락 시 알림을 받을 수 있어요
-          </Text>
-        </View>
-      ) : (notifPerm === 'default' || (notifPerm === 'granted' && pushSubscribed === false)) ? (
-        <TouchableOpacity style={styles.notifBanner} onPress={handleRequestNotif} activeOpacity={0.85}>
-          <Ionicons name="notifications-outline" size={20} color={Semantic.colorGov} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.notifBannerTitle}>방역 마감 알림 허용하기</Text>
-            <Text style={styles.notifBannerSub}>소독·차량 기록 누락 시 알려드려요</Text>
-          </View>
-          <Text style={styles.notifBannerBtn}>허용</Text>
-        </TouchableOpacity>
-      ) : null}
-
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 인사 행 */}
-        <View style={styles.greetRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.greetName, { fontSize: Typography.h3Size * scale }]}>
-              {userName}님, 안녕하세요
-            </Text>
-            <Text style={[styles.greetSub, { fontSize: Typography.captionSize * scale }]}>
-              {greetSub}
-            </Text>
+        {/* 퀴즈 카드: 오늘 소독 하셨나요? */}
+        <Card style={styles.quizCard}>
+          <View style={styles.quizTop}>
+            <Chip emoji="📋">
+              {daily ? (daily.remaining > 0 ? `오늘 남은 방역 ${daily.remaining}개` : '오늘 방역 모두 완료') : '매일 방역 확인'}
+            </Chip>
+            <TouchableOpacity style={styles.hintLink} onPress={() => router.push('/checklist' as any)} accessibilityRole="button">
+              <Text style={styles.hintText}>체크리스트</Text>
+              <Ionicons name="chevron-forward" size={20} color={Semantic.fgSubtle} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.quizRow}>
+            <Text style={styles.quizQ}>Q.</Text>
+            <Text style={styles.quizText}>오늘 소독 하셨나요?</Text>
+          </View>
+          <Text style={styles.quizSub}>{userName}님 · {getTodayLabel()}</Text>
+          <View style={styles.quizBtns}>
+            <TouchableOpacity
+              style={styles.quizBtn}
+              onPress={() => { setCaptureBarnId(null); router.push('/camera?type=소독' as any); }}
+              accessibilityRole="button"
+              accessibilityLabel="했어요, 소독 기록 남기기"
+            >
+              <Ionicons name="checkmark-circle" size={26} color={Semantic.colorBrand} />
+              <Text style={styles.quizBtnText}>했어요</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.quizBtn}
+              onPress={() => router.push('/checklist' as any)}
+              accessibilityRole="button"
+              accessibilityLabel="아직이요, 체크리스트 보기"
+            >
+              <Ionicons name="close-circle" size={26} color={Semantic.statusDanger} />
+              <Text style={styles.quizBtnText}>아직이요</Text>
+            </TouchableOpacity>
+          </View>
+        </Card>
+
+        {/* 정사각 타일 3개 */}
+        <View style={styles.tileRow}>
+          <View style={styles.tileCell}>
+            <BigTile emoji="📷" title={'직접\n촬영'} onPress={() => { setCaptureBarnId(null); router.push('/camera' as any); }} />
+          </View>
+          <View style={styles.tileCell}>
+            <BigTile emoji="💰" title={'보상금\n계산'} onPress={() => router.push('/compensation' as any)} />
+          </View>
+          <View style={styles.tileCell}>
+            <BigTile emoji="✅" title={'방역\n체크리스트'} onPress={() => router.push('/checklist' as any)} />
           </View>
         </View>
 
-        {/* 오늘 남긴 기록 카드 — CCTV 자동 기록만이 아니라 직접 남긴 기록까지 센다(QA 6, 2026-11-30) */}
-        <TouchableOpacity
-          style={[styles.statusCard, Shadow.sm]}
-          activeOpacity={0.8}
-          onPress={() => router.push('/(tabs)/records' as any)}
-        >
-          <View>
-            <Text style={styles.statusLabel}>오늘 남긴 기록</Text>
-            <Text style={styles.statusCount}>
-              <Text style={styles.statusNum}>{todayCount}</Text>
-              {' '}건
-            </Text>
-          </View>
-          {pendingCount > 0 && (
-            <View style={styles.reviewPill}>
-              <Text style={styles.reviewText}>검토 {pendingCount}건 {'>'}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        {/* CCTV 히어로 타일 */}
-        <BigTile
-          size="hero"
-          tone="brand"
-          icon="videocam"
-          title={hasCctv ? 'CCTV 확인' : 'CCTV를 등록해 주세요'}
-          sub={hasCctv ? '지금 축사 모습 보기' : '자동으로 방역 기록이 남아요'}
-          onPress={() => router.push('/(tabs)/cctv' as any)}
-        />
-
-        {/* 하프 타일 행 */}
-        <View style={styles.halfRow}>
-          <View style={styles.halfCell}>
-            <BigTile
-              size="half"
-              tone="success"
-              icon={hasCctv ? 'videocam' : 'camera'}
-              title={hasCctv ? '기록 확인' : '직접 촬영'}
-              sub={hasCctv ? '자동 영상 모아보기' : '수동으로 기록'}
-              onPress={() => hasCctv
-                ? router.push('/(tabs)/records' as any)
-                : (setCaptureBarnId(null), router.push('/camera' as any))
-              }
-            />
-          </View>
-          <View style={styles.halfCell}>
-            <BigTile
-              size="half"
-              tone="warm"
-              icon="calculator"
-              title="보상금 계산"
-              sub="예상 금액 확인"
-              onPress={() => router.push('/compensation' as any)}
-            />
-          </View>
-        </View>
-
-        {/* 방역 체크리스트 */}
-        <BigTile
-          size="half"
-          tone="success"
-          icon="checkmark-circle"
-          title="방역 체크리스트"
-          sub="일간 · 주간 · 월간 관리"
-          onPress={() => router.push('/checklist' as any)}
-        />
-
-        {/* 일일 관리 타일 행 */}
-        <View style={styles.halfRow}>
-          <View style={styles.halfCell}>
-            <BigTile
-              size="half"
-              tone="gov"
-              icon="fitness"
-              title="가축 건강 점검"
-              sub="폐사·이상증상 일일 기록"
-              onPress={() => router.push('/health-check' as any)}
-            />
-          </View>
-          <View style={styles.halfCell}>
-            <BigTile
-              size="half"
-              tone="warm"
-              icon="people"
-              title="근로자 관리"
-              sub="외국인 근로자 일일 확인"
-              onPress={() => router.push('/workers' as any)}
-            />
-          </View>
-        </View>
-
-        {/* 교육 관리 */}
-        <BigTile
-          size="half"
-          tone="accent"
-          icon="school"
-          title="교육 관리"
-          sub="방역·안전교육 기록 및 서명"
-          onPress={() => router.push('/education' as any)}
-        />
+        {/* 공지사항 배너 */}
+        <NoticeBar items={noticeItems} onMore={() => router.push('/notices' as any)} />
 
         {/* 근처 방역 소식 */}
         {nearNotice && (
-          <TouchableOpacity
-            style={[styles.nearNoticeCard, Shadow.sm]}
-            activeOpacity={0.8}
-            onPress={() => router.push('/notices' as any)}
-          >
-            <View style={[styles.nearNoticeIcon, { backgroundColor: Semantic.statusDangerBg }]}>
-              <Ionicons name="warning" size={18} color={Semantic.statusDanger} />
+          <Card style={styles.rowCard} onPress={() => router.push('/notices' as any)} accessibilityLabel={`방역 소식: ${nearNotice}`}>
+            <Text style={styles.rowEmoji}>🚨</Text>
+            <View style={{ flex: 1, gap: 2 }}>
+              <StatusLabel tone="danger">근처 방역 소식</StatusLabel>
+              <Text style={styles.rowTitle} numberOfLines={2}>{nearNotice}</Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.nearNoticeLabel}>방역 소식</Text>
-              <Text style={styles.nearNoticeTitle} numberOfLines={1}>{nearNotice}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={Semantic.fgPlaceholder} />
-          </TouchableOpacity>
+            <Ionicons name="chevron-forward" size={22} color={Semantic.fgSubtle} />
+          </Card>
         )}
+
+        {/* 알림 안내 (notifPerm null = 클라이언트 로드 전, 렌더 안 함) */}
+        {isIosAddToHome ? (
+          <Card style={styles.rowCard}>
+            <Text style={styles.rowEmoji}>📲</Text>
+            <Text style={styles.rowSub}>
+              방역 알림을 받으려면 사파리 하단 공유 버튼 → <Text style={{ fontWeight: '700' }}>홈 화면에 추가</Text>로 설치해 주세요
+            </Text>
+          </Card>
+        ) : notifPerm === 'denied' ? (
+          <Card style={styles.rowCard}>
+            <Text style={styles.rowEmoji}>🔕</Text>
+            <Text style={styles.rowSub}>브라우저 설정에서 알림을 허용하면 방역 누락 시 알림을 받을 수 있어요</Text>
+          </Card>
+        ) : (notifPerm === 'default' || (notifPerm === 'granted' && pushSubscribed === false)) ? (
+          <Card style={styles.rowCard} onPress={handleRequestNotif} accessibilityLabel="방역 마감 알림 허용하기">
+            <Text style={styles.rowEmoji}>🔔</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowTitle}>방역 마감 알림 받기</Text>
+              <Text style={styles.rowSub}>소독·차량 기록 누락 시 알려드려요</Text>
+            </View>
+            <View style={styles.notifBtn}><Text style={styles.notifBtnText}>허용</Text></View>
+          </Card>
+        ) : null}
+
+        {/* 기록하기 | 물어보기 */}
+        <Card style={styles.serviceCard}>
+          <SegmentedTabs
+            items={[{ key: 'record', label: '기록하기' }, { key: 'ask', label: '물어보기' }]}
+            value={serviceTab}
+            onChange={setServiceTab}
+            activeBlue
+          />
+          <View style={{ paddingHorizontal: Spacing.s1 }}>
+            <SectionTitle>{serviceTab === 'record' ? '방역 기록하기' : 'AI에게 물어보기'}</SectionTitle>
+          </View>
+          <ServiceGrid items={serviceTab === 'record' ? recordItems : askItems} columns={4} />
+        </Card>
       </ScrollView>
     </SafeAreaView>
   );
@@ -302,125 +283,52 @@ export default function HomeScreen() {
 
 const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
-
   scroll: { flex: 1 },
-  content: { padding: Spacing.s5, paddingBottom: Spacing.s10, gap: 14 },
+  content: { paddingHorizontal: Spacing.s3, paddingTop: Spacing.s1, paddingBottom: Spacing.s10, gap: Spacing.s3 },
 
   topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 64,
-    paddingHorizontal: Spacing.s4,
-    borderBottomWidth: 1,
-    borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    height: 68, paddingLeft: Spacing.s4, paddingRight: Spacing.s2,
+    backgroundColor: Semantic.bgCanvas,
   },
-  headerLogo: {
-    width: 230,
-    height: 77,
-  },
-  greetRow: {
-    paddingVertical: Spacing.s2,
-  },
-  greetName: {
-    fontWeight: '700',
-    color: Semantic.fgDefault,
-    letterSpacing: -0.3,
-  },
-  greetSub: {
-    color: Semantic.fgSubtle,
-    marginTop: 2,
-  },
-  bellBtn: {
-    position: 'relative',
-    width: 48, height: 48,
-    borderRadius: Radius.sm,
-    alignItems: 'center', justifyContent: 'center',
-  },
+  logo: { height: 36, width: 170 },   // 원본 679×144 비율
+  bellBtn: { position: 'relative', width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
   badgeDot: {
-    position: 'absolute', top: 8, right: 8,
-    minWidth: 18, height: 18, borderRadius: 9,
-    backgroundColor: Semantic.statusDanger,
-    alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: 4,
+    position: 'absolute', top: 8, right: 6,
+    minWidth: 24, height: 24, borderRadius: 12,
+    backgroundColor: Semantic.colorLime,   // 라임은 알림 점 같은 포인트에만
+    borderWidth: 2, borderColor: Semantic.colorBrandStrong,   // 라임과 연회색 바탕 대비가 낮아(1.5) 진한 초록 테두리로 경계를 준다
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5,
   },
-  badgeDotText: { fontSize: 11, fontWeight: '700', color: '#fff', lineHeight: 13 },
+  badgeDotText: { fontSize: 13, fontWeight: '800', color: Semantic.fgOnLime },
 
-  statusCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    padding: Spacing.s4,
+  quizCard: { gap: Spacing.s4, paddingTop: Spacing.s5 },
+  quizTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: Spacing.s2 },   // 큰 글자에서는 링크가 다음 줄로
+  hintLink: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
+  hintText: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
+  quizRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  quizQ: { fontSize: 23, lineHeight: 30, fontWeight: '800', color: Semantic.colorBrand },
+  quizText: { flex: 1, fontSize: 20, lineHeight: 30, fontWeight: '500', color: Semantic.fgDefault, letterSpacing: -0.4 },
+  quizSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: -Spacing.s3, paddingLeft: 32 },
+  quizBtns: { flexDirection: 'row', gap: Spacing.s3 },
+  quizBtn: {
+    flex: 1, minHeight: 56, borderRadius: 14, borderWidth: 1.5, borderColor: Semantic.borderDefault,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: Semantic.bgSurface,
   },
-  statusLabel: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginBottom: 2 },
-  statusCount: {
-    fontSize: Typography.bodyLgSize,
-    color: Semantic.fgDefault,
-    fontWeight: '600',
-    lineHeight: 40,
-  },
-  statusNum: {
-    fontSize: 34,
-    fontWeight: '800',
-    color: Semantic.fgDefault,
-  },
-  reviewPill: {
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: Radius.pill,
-    backgroundColor: Semantic.statusCautionBg,
-  },
-  reviewText: { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.statusCaution },
+  quizBtnText: { fontSize: Typography.bodySize, fontWeight: '500', color: Semantic.fgDefault },
 
-  halfRow: { flexDirection: 'row', gap: 14 },
-  halfCell: { flex: 1 },
+  tileRow: { flexDirection: 'row', gap: Spacing.s3 },
+  tileCell: { flex: 1 },
 
-  nearNoticeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    padding: Spacing.s4,
+  rowCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, paddingVertical: Spacing.s4 },
+  rowEmoji: { fontSize: 32 },
+  rowTitle: { fontSize: Typography.bodySize, lineHeight: 25, fontWeight: '700', color: Semantic.fgDefault },
+  rowSub: { flex: 1, fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle },
+  notifBtn: {
+    minHeight: 44, paddingHorizontal: Spacing.s4, borderRadius: 10,
+    backgroundColor: Semantic.colorBrandSoft, alignItems: 'center', justifyContent: 'center',
   },
-  nearNoticeIcon: {
-    width: 36, height: 36, borderRadius: Radius.sm,
-    alignItems: 'center', justifyContent: 'center',
-    flexShrink: 0,
-  },
-  nearNoticeLabel: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
-  nearNoticeTitle: {
-    fontSize: Typography.bodySize,
-    fontWeight: '600',
-    color: Semantic.fgDefault,
-    marginTop: 1,
-  },
+  notifBtnText: { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.colorBrandStrong },
 
-  notifBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Semantic.colorGovSoft,
-    borderBottomWidth: 1, borderBottomColor: Semantic.colorGov + '33',
-    paddingHorizontal: Spacing.s4, paddingVertical: 10,
-  },
-  notifBannerDenied: {
-    backgroundColor: Semantic.bgSubtle,
-    borderBottomColor: Semantic.hairline,
-  },
-  notifBannerDeniedText: {
-    flex: 1, fontSize: 12, color: Semantic.fgSubtle, lineHeight: 18,
-  },
-  notifBannerTitle: {
-    fontSize: 14, fontWeight: '700', color: Semantic.colorGov,
-  },
-  notifBannerSub: {
-    fontSize: 12, color: Semantic.colorGov, opacity: 0.75, marginTop: 1,
-  },
-  notifBannerBtn: {
-    fontSize: 13, fontWeight: '800', color: Semantic.colorGov,
-    backgroundColor: Semantic.colorGov + '22',
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: Radius.pill,
-    overflow: 'hidden',
-  },
+  serviceCard: { gap: Spacing.s5, paddingHorizontal: Spacing.s4 },
 });

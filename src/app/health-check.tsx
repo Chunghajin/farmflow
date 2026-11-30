@@ -18,7 +18,7 @@ function YesNoToggle({ value, onChange }: { value: YesNo; onChange: (v: YesNo) =
         onPress={() => onChange(value === 'no' ? null : 'no')}
         activeOpacity={0.75}
       >
-        <Ionicons name="checkmark" size={16} color={value === 'no' ? '#fff' : Semantic.fgMuted} />
+        <Ionicons name="checkmark" size={16} color={value === 'no' ? Semantic.fgOnBrand : Semantic.fgMuted} />
         <Text style={[s.toggleBtnText, value === 'no' && s.toggleBtnTextActive]}>정상</Text>
       </TouchableOpacity>
       <TouchableOpacity
@@ -26,7 +26,7 @@ function YesNoToggle({ value, onChange }: { value: YesNo; onChange: (v: YesNo) =
         onPress={() => onChange(value === 'yes' ? null : 'yes')}
         activeOpacity={0.75}
       >
-        <Ionicons name="alert" size={16} color={value === 'yes' ? '#fff' : Semantic.fgMuted} />
+        <Ionicons name="alert" size={16} color={value === 'yes' ? Semantic.fgOnBrand : Semantic.fgMuted} />
         <Text style={[s.toggleBtnText, value === 'yes' && s.toggleBtnTextActive]}>이상</Text>
       </TouchableOpacity>
     </View>
@@ -140,7 +140,7 @@ export default function HealthCheckScreen() {
             </View>
           )}
           <TouchableOpacity style={s.doneBtn} onPress={() => router.replace('/(tabs)/records' as any)}>
-            <Ionicons name="list-outline" size={20} color="#fff" />
+            <Ionicons name="list-outline" size={20} color={Semantic.fgOnBrand} />
             <Text style={s.doneBtnText}>기록 목록 보기</Text>
           </TouchableOpacity>
           <TouchableOpacity style={s.doneBtnSecondary} onPress={() => router.back()}>
@@ -156,7 +156,7 @@ export default function HealthCheckScreen() {
       <SafeAreaView style={s.root} edges={['top']}>
         <View style={s.header}>
           <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+            <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
           </TouchableOpacity>
           <Text style={s.headerTitle}>가축 건강 일일 점검</Text>
           <View style={{ width: 48 }} />
@@ -233,7 +233,7 @@ export default function HealthCheckScreen() {
                     onPress={() => setReportedToAuth(reportedToAuth === 'yes' ? null : 'yes')}
                     activeOpacity={0.75}
                   >
-                    <Ionicons name="call" size={16} color={reportedToAuth === 'yes' ? '#fff' : Semantic.fgMuted} />
+                    <Ionicons name="call" size={16} color={reportedToAuth === 'yes' ? Semantic.fgOnBrand : Semantic.fgMuted} />
                     <Text style={[s.toggleBtnText, reportedToAuth === 'yes' && s.toggleBtnTextActive]}>신고함</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -241,7 +241,7 @@ export default function HealthCheckScreen() {
                     onPress={() => setReportedToAuth(reportedToAuth === 'no' ? null : 'no')}
                     activeOpacity={0.75}
                   >
-                    <Ionicons name="time" size={16} color={reportedToAuth === 'no' ? '#fff' : Semantic.fgMuted} />
+                    <Ionicons name="time" size={16} color={reportedToAuth === 'no' ? Semantic.fgOnBrand : Semantic.fgMuted} />
                     <Text style={[s.toggleBtnText, reportedToAuth === 'no' && s.toggleBtnTextActive]}>미신고</Text>
                   </TouchableOpacity>
                 </View>
@@ -272,10 +272,10 @@ export default function HealthCheckScreen() {
 
           <TouchableOpacity style={[s.saveBtn, saving && { opacity: 0.7 }]} onPress={handleSave} disabled={saving} activeOpacity={0.85}>
             {saving ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color={Semantic.fgOnBrand} />
             ) : (
               <>
-                <Ionicons name="shield-checkmark" size={22} color="#fff" />
+                <Ionicons name="shield-checkmark" size={22} color={Semantic.fgOnBrand} />
                 <Text style={s.saveBtnText}>건강 점검 저장</Text>
               </>
             )}
@@ -387,7 +387,7 @@ const s = StyleSheet.create({
   toggleBtnNo: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
   toggleBtnYes: { backgroundColor: Semantic.statusDanger, borderColor: Semantic.statusDanger },
   toggleBtnText: { fontSize: 13, fontWeight: '600', color: Semantic.fgMuted },
-  toggleBtnTextActive: { color: '#fff' },
+  toggleBtnTextActive: { color: Semantic.fgOnBrand },
 
   notesInput: {
     borderWidth: 1, borderColor: Semantic.hairline, borderRadius: Radius.sm,
@@ -406,7 +406,7 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,
   },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
 
   // Done screen
   doneBody: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.s6, gap: Spacing.s4 },
@@ -428,7 +428,7 @@ const s = StyleSheet.create({
     backgroundColor: Semantic.colorGov,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  doneBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+  doneBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand },
   doneBtnSecondary: {
     width: '100%', height: 48, borderRadius: Radius.sm,
     borderWidth: 1, borderColor: Semantic.hairline,

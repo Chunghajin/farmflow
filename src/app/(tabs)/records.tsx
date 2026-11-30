@@ -13,6 +13,8 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 import { PdfViewer } from '../../components/common/PdfViewer';
 import { useSignedImageUrls } from '../../lib/storage-image';
 import LoadingImage from '../../components/common/LoadingImage';
+import { StatusLabel, InfoBox, UnderlineTabs, ScreenHeader, Button, MoreLink } from '../../components/common/ui';
+import { recordEmoji } from '../../lib/record-emoji';
 
 // ─── 상수 ──────────────────────────────────────────────────────────────────
 
@@ -44,73 +46,50 @@ function daysInMonth(y: number, m: number) {
 
 // ─── 피드 카드 ─────────────────────────────────────────────────────────────
 
-function StatusChip({ confirmed }: { confirmed: boolean }) {
-  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
-  return (
-    <View style={[styles.statusChip, confirmed ? styles.chipDone : styles.chipPending]}>
-      {confirmed
-        ? <Ionicons name="checkmark" size={11} color={Semantic.statusSuccess} />
-        : <View style={[styles.chipDot, { backgroundColor: Semantic.statusCaution }]} />}
-      <Text style={[styles.chipText, { color: confirmed ? Semantic.statusSuccess : Semantic.statusCaution }]}>
-        {confirmed ? '확인 완료' : '미확인'}
-      </Text>
-    </View>
-  );
+// 기록 카드(2026-11-30 개편 2차, 04_reservations): 초록 상태 라벨 → 굵은 제목 → 날짜·유형 → 회색 박스 → 연한 초록 버튼 → 자세히 보기
+function RecordStatus({ confirmed }: { confirmed: boolean }) {
+  return confirmed
+    ? <StatusLabel tone="brand">확인 코드 저장됨</StatusLabel>
+    : <StatusLabel tone="caution">확인 대기</StatusLabel>;
+}
+
+function dateLabel(iso: string) {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+  return `${String(d.getMonth() + 1).padStart(2, '0')}월 ${String(d.getDate()).padStart(2, '0')}일 (${DAY_KO[d.getDay()]}) ${t}`;
 }
 
 // photoUri: 서명 URL(비공개 버킷). 아직 없으면 자리표시자를 보여 준다
-function PhotoCard({ item, photoUri, photoPending, onPhotoError, onPress }: {
-  item: DbRecord; photoUri?: string; photoPending?: boolean; onPhotoError?: () => void; onPress: () => void;
+function PhotoCard({ item, photoUri, photoPending, onPhotoError, onPress, onReport, video }: {
+  item: DbRecord; photoUri?: string; photoPending?: boolean; onPhotoError?: () => void; onPress: () => void; onReport: () => void; video?: boolean;
 }) {
   const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
-  const { icon, accent } = recordMeta(item.type);
-  const fg = ACCENT_COLOR[accent] ?? Semantic.colorBrand;
-  const bg = ACCENT_BG[accent] ?? Semantic.colorBrandSoft;
-  const timeStr = new Date(item.created_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   return (
-    <TouchableOpacity style={[styles.photoCard, Shadow.sm]} onPress={onPress} activeOpacity={0.85}>
-      <View style={styles.photoThumb}>
-        {item.image_url && (photoUri || photoPending)
-          ? <LoadingImage uri={photoUri} pending={photoPending} style={StyleSheet.absoluteFill} onError={onPhotoError} />
-          : <View style={[styles.photoThumbPlaceholder, { backgroundColor: bg }]}><Ionicons name={icon as any} size={32} color={fg} /></View>
-        }
-      </View>
-      <View style={styles.photoContent}>
-        <View style={[styles.typeChip, { backgroundColor: Semantic.colorBrandSoft, alignSelf: 'flex-start', marginBottom: 6 }]}>
-          <Ionicons name={icon as any} size={12} color={Semantic.colorBrand} />
-          <Text style={styles.typeChipText}>{item.type}</Text>
+    <TouchableOpacity
+      style={styles.recordCard}
+      onPress={onPress}
+      activeOpacity={0.9}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title}, ${dateLabel(item.created_at)}, ${item.tx_hash ? '확인 코드 저장됨' : '확인 대기'}`}
+    >
+      <RecordStatus confirmed={!!item.tx_hash} />
+      <Text style={styles.cardTitle}>{item.title} 기록을 남겼어요</Text>
+      <Text style={styles.cardTime}>{dateLabel(item.created_at)}   {item.type}{video ? ' · 영상' : ''}</Text>
+      <InfoBox style={styles.cardInfo}>
+        <View style={styles.photoThumb}>
+          {!video && item.image_url && (photoUri || photoPending)
+            ? <LoadingImage uri={photoUri} pending={photoPending} style={StyleSheet.absoluteFill} onError={onPhotoError} />
+            : <Text style={styles.thumbEmoji}>{video ? '🎥' : recordEmoji(item.type)}</Text>
+          }
         </View>
-        <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
-        <Text style={styles.cardTime}>{timeStr}</Text>
-        <View style={{ marginTop: 'auto' as any, paddingTop: 8 }}>
-          <StatusChip confirmed={!!item.tx_hash} />
-        </View>
-      </View>
-    </TouchableOpacity>
-  );
-}
-
-function VideoCard({ item, onPress }: { item: DbRecord; onPress: () => void }) {
-  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
-  const { icon } = recordMeta(item.type);
-  const timeStr = new Date(item.created_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
-  return (
-    <TouchableOpacity style={[styles.videoCard, Shadow.sm]} onPress={onPress} activeOpacity={0.85}>
-      <View style={styles.typeChipRow}>
-        <View style={[styles.typeChip, { backgroundColor: Semantic.colorBrandSoft }]}>
-          <Ionicons name={icon as any} size={12} color={Semantic.colorBrand} />
-          <Text style={styles.typeChipText}>{item.type}</Text>
-        </View>
-      </View>
-      <View style={styles.thumbArea}>
-        <View style={styles.playCircle}><Ionicons name="play" size={24} color="#fff" /></View>
-      </View>
-      <View style={styles.cardFooter}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.cardTime}>{timeStr}</Text>
+          <Text style={styles.infoTitle}>{item.type} 기록</Text>
+          <Text style={styles.infoSub}>{video ? '영상 있음' : item.image_url ? '사진 있음' : '사진 없음'}</Text>
         </View>
-        <StatusChip confirmed={!!item.tx_hash} />
+      </InfoBox>
+      <Button label="확인서 보기" variant="soft" onPress={onReport} style={styles.reportBtn} />
+      <View style={styles.moreRow}>
+        <MoreLink onPress={onPress} />
       </View>
     </TouchableOpacity>
   );
@@ -294,7 +273,7 @@ function MonthlyView({
 
   return (
     <>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.monthContent} showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ flex: 1, backgroundColor: Semantic.bgCanvas }} contentContainerStyle={styles.monthContent} showsVerticalScrollIndicator={false}>
 
         {/* 월 네비게이터 */}
         <View style={[styles.monthNav, Shadow.sm]}>
@@ -307,7 +286,7 @@ function MonthlyView({
               <Ionicons name="chevron-forward" size={22} color={Semantic.colorBrand} />
             </TouchableOpacity>
             <TouchableOpacity onPress={openPdf} style={styles.printBtn} activeOpacity={0.75}>
-              <Ionicons name="print-outline" size={18} color={Semantic.colorGov} />
+              <Ionicons name="print-outline" size={18} color={Semantic.colorBrandStrong} />
               <Text style={styles.printBtnText}>인쇄·PDF</Text>
             </TouchableOpacity>
           </View>
@@ -508,48 +487,28 @@ export default function RecordsScreen() {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
 
-      {/* 헤더 */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>기록</Text>
-        {/* 뷰 모드 토글 */}
-        <View style={styles.viewToggle}>
+      {/* 헤더(04): 가운데 제목 + 오른쪽 월별 보기 */}
+      <ScreenHeader
+        title={viewMode === 'feed' ? '기록' : '월별 기록'}
+        right={
           <TouchableOpacity
-            style={[styles.toggleBtn, viewMode === 'feed' && styles.toggleBtnActive]}
-            onPress={() => setViewMode('feed')}
+            onPress={() => setViewMode(viewMode === 'feed' ? 'monthly' : 'feed')}
+            style={styles.viewSwitch}
+            accessibilityRole="button"
+            accessibilityLabel={viewMode === 'feed' ? '월별 보기' : '최근 기록 보기'}
           >
-            <Ionicons name="list" size={16} color={viewMode === 'feed' ? '#fff' : Semantic.fgMuted} />
-            <Text style={[styles.toggleText, viewMode === 'feed' && styles.toggleTextActive]}>최근 기록</Text>
+            <Ionicons name={viewMode === 'feed' ? 'calendar-outline' : 'list-outline'} size={28} color={Semantic.fgDefault} />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.toggleBtn, viewMode === 'monthly' && styles.toggleBtnActive]}
-            onPress={() => setViewMode('monthly')}
-          >
-            <Ionicons name="calendar" size={16} color={viewMode === 'monthly' ? '#fff' : Semantic.fgMuted} />
-            <Text style={[styles.toggleText, viewMode === 'monthly' && styles.toggleTextActive]}>월별</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+        }
+      />
 
-      {/* 피드 필터 바 (피드 모드에서만) */}
+      {/* 밑줄 탭(04 "전체 | 비대면 진료 | 대면 진료") */}
       {viewMode === 'feed' && (
-        <View style={styles.filterBar}>
-          {FILTERS.map(f => {
-            const active = filter === f.key;
-            return (
-              <TouchableOpacity
-                key={f.key}
-                style={[styles.filterChip, active && styles.filterChipActive]}
-                onPress={() => setFilter(f.key)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                  {f.label} {f.count}
-                </Text>
-                {f.key === 'pending' && f.count > 0 && !active && <View style={styles.pendingIndicator} />}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        <UnderlineTabs
+          items={FILTERS.map(f => ({ key: f.key, label: f.label, badge: String(f.count) }))}
+          value={filter}
+          onChange={setFilter}
+        />
       )}
 
       {loading ? (
@@ -576,20 +535,11 @@ export default function RecordsScreen() {
               </Text>
             </View>
           ) : (
-            filteredGroups.map(group => (
-              <View key={group.day}>
-                <Text style={styles.dayLabel}>{group.day}</Text>
-                <View style={styles.cardGroup}>
-                  {group.items.map(item => item.video_url ? (
-                    <VideoCard key={item.id} item={item}
-                      onPress={() => router.push(`/record-video?id=${item.id}` as any)} />
-                  ) : (
-                    <PhotoCard key={item.id} item={item}
-                      photoUri={urlFor(item.image_url)} photoPending={photosSigning} onPhotoError={retryPhotos}
-                      onPress={() => handlePressRecord(item.id)} />
-                  ))}
-                </View>
-              </View>
+            filteredGroups.flatMap(group => group.items).map(item => (
+              <PhotoCard key={item.id} item={item} video={!!item.video_url}
+                photoUri={urlFor(item.image_url)} photoPending={photosSigning} onPhotoError={retryPhotos}
+                onReport={() => router.push(`/authenticity-report?id=${item.id}` as any)}
+                onPress={() => item.video_url ? router.push(`/record-video?id=${item.id}` as any) : handlePressRecord(item.id)} />
             ))
           )}
         </ScrollView>
@@ -605,43 +555,14 @@ const COL_TYPE  = 46;   // "그 밖" 열을 더해 5열(56 + 46×5 + 36 = 322, 3
 const COL_TOTAL = 36;
 
 const baseStyles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
-  header: {
-    height: 64, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between', paddingHorizontal: Spacing.s4,
-    borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
-  },
-  headerTitle: { fontSize: Typography.h3Size, fontWeight: Typography.h3Weight, color: Semantic.fgDefault, letterSpacing: -0.3 },
-
-  viewToggle: { flexDirection: 'row', gap: 4, backgroundColor: Semantic.bgSubtle, borderRadius: Radius.pill, padding: 3 },
-  toggleBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: Radius.pill },
-  toggleBtnActive: { backgroundColor: Semantic.colorBrand },
-  toggleText: { fontSize: 12, fontWeight: '600', color: Semantic.fgMuted },
-  toggleTextActive: { color: '#fff' },
-
-  filterBar: {
-    flexDirection: 'row', gap: 8,
-    paddingHorizontal: Spacing.s5, paddingVertical: Spacing.s3,
-    backgroundColor: Semantic.bgSurface,
-    borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
-  },
-  filterChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 14, paddingVertical: 7,
-    borderRadius: Radius.pill, backgroundColor: Semantic.bgSubtle,
-    borderWidth: 1.5, borderColor: Semantic.hairline,
-  },
-  filterChipActive: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
-  filterChipText: { fontSize: Typography.captionSize, fontWeight: '600', color: Semantic.fgMuted },
-  filterChipTextActive: { color: Semantic.fgOnBrand },
-  pendingIndicator: { width: 6, height: 6, borderRadius: 3, backgroundColor: Semantic.statusCaution },
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },
+  viewSwitch: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
 
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.s3 },
   errorText: { fontSize: Typography.bodySize, color: Semantic.statusDanger, textAlign: 'center' },
-  scroll: { flex: 1 },
-  content: { padding: Spacing.s5, paddingBottom: Spacing.s10, gap: Spacing.s5 },
-  dayLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgSubtle, paddingHorizontal: Spacing.s1, paddingBottom: Spacing.s3 },
+  scroll: { flex: 1, backgroundColor: Semantic.bgCanvas },
+  content: { paddingHorizontal: Spacing.s3, paddingTop: Spacing.s4, paddingBottom: Spacing.s10, gap: Spacing.s3 },
+  dayLabel: { fontSize: Typography.bodyLgSize, fontWeight: '800', color: Semantic.fgDefault, paddingHorizontal: Spacing.s1, paddingBottom: Spacing.s3 },
   cardGroup: { gap: Spacing.s3 },
 
   // 월별 뷰
@@ -649,7 +570,7 @@ const baseStyles = StyleSheet.create({
 
   monthNav: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, paddingVertical: Spacing.s3, paddingHorizontal: Spacing.s4,
+    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, paddingVertical: Spacing.s3, paddingHorizontal: Spacing.s4,
   },
   navArrow: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   monthTitle: { fontSize: Typography.h3Size, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.5 },
@@ -657,13 +578,12 @@ const baseStyles = StyleSheet.create({
   printBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.pill,
-    backgroundColor: Semantic.colorGovSoft,
-    borderWidth: 1, borderColor: Semantic.colorGov + '44',
+    backgroundColor: Semantic.colorBrandSoft, minHeight: 44,
   },
-  printBtnText: { fontSize: 11, fontWeight: '700', color: Semantic.colorGov },
+  printBtnText: { fontSize: 14, fontWeight: '800', color: Semantic.colorBrandStrong },
 
   summaryCard: {
-    backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg,
+    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md,
     padding: Spacing.s4, flexDirection: 'row', alignItems: 'center', gap: Spacing.s3,
   },
   summaryTotal: { fontSize: 22, fontWeight: '800', color: Semantic.colorBrand, minWidth: 50 },
@@ -673,20 +593,20 @@ const baseStyles = StyleSheet.create({
     backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill,
     paddingHorizontal: 10, paddingVertical: 4,
   },
-  summaryChipType: { fontSize: 11, fontWeight: '700', color: Semantic.colorBrand },
-  summaryChipCount: { fontSize: 11, fontWeight: '800', color: Semantic.colorBrand },
+  summaryChipType: { fontSize: 14, fontWeight: '700', color: Semantic.colorBrand },
+  summaryChipCount: { fontSize: 14, fontWeight: '800', color: Semantic.colorBrand },
   summaryEmpty: { fontSize: Typography.captionSize, color: Semantic.fgPlaceholder },
 
-  tableWrap: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, overflow: 'hidden' },
+  tableWrap: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, overflow: 'hidden' },
   tableRow: {
     flexDirection: 'row', alignItems: 'center',
     borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
     minHeight: 38,
   },
-  tableHeader: { backgroundColor: '#0a2e16', minHeight: 36 },
+  tableHeader: { backgroundColor: Semantic.bgSubtle, minHeight: 40 },
   tableRowActive: { backgroundColor: Semantic.colorBrandSoft },
   tableRowSelected: { backgroundColor: Semantic.colorBrand + '22' },
-  thCell: { fontSize: 10, fontWeight: '800', color: '#fff', textAlign: 'center' },
+  thCell: { fontSize: 13, fontWeight: '800', color: Semantic.fgMuted, textAlign: 'center' },
   dateCell: { width: COL_DATE, paddingLeft: 10, flexDirection: 'row', alignItems: 'center', gap: 4 } as any,
   typeCell: { width: COL_TYPE, alignItems: 'center', justifyContent: 'center' } as any,
   totalCell: { width: COL_TOTAL, alignItems: 'center', justifyContent: 'center' } as any,
@@ -700,31 +620,23 @@ const baseStyles = StyleSheet.create({
     backgroundColor: Semantic.colorBrand,
     alignItems: 'center', justifyContent: 'center',
   },
-  checkCount: { fontSize: 10, fontWeight: '800', color: '#fff' },
+  checkCount: { fontSize: 12, fontWeight: '800', color: Semantic.fgOnBrand },
   rowTotal: { fontSize: 12, fontWeight: '700', color: Semantic.colorBrand },
 
-  // 피드 카드
-  photoCard: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, overflow: 'hidden', flexDirection: 'row' },
-  photoThumb: { width: 100, height: 110, backgroundColor: '#1a2e22', overflow: 'hidden', flexShrink: 0 },
-  photoThumbPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  photoContent: { flex: 1, padding: Spacing.s3 },
-  videoCard: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, overflow: 'hidden' },
-  typeChipRow: { paddingHorizontal: Spacing.s3, paddingTop: Spacing.s3, paddingBottom: Spacing.s2 },
-  typeChip: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 4, borderRadius: Radius.pill },
-  typeChipText: { fontSize: 12, fontWeight: '700', color: Semantic.colorBrand },
-  thumbArea: { height: 164, backgroundColor: '#0c1510', alignItems: 'center', justifyContent: 'center' },
-  playCircle: { width: 52, height: 52, borderRadius: 26, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
-  cardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: Spacing.s3 },
-  cardTitle: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgDefault },
-  cardTime: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginTop: 2 },
-  statusChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 4, borderRadius: Radius.pill, flexShrink: 0 },
-  chipDone: { backgroundColor: Semantic.statusSuccessBg },
-  chipPending: { backgroundColor: Semantic.statusCautionBg },
-  chipDot: { width: 5, height: 5, borderRadius: 3 },
-  chipText: { fontSize: 11, fontWeight: '700' },
+  // 피드 카드(04)
+  recordCard: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, paddingHorizontal: Spacing.s4, paddingTop: Spacing.s5, paddingBottom: Spacing.s2, gap: 6 },
+  cardTitle: { fontSize: Typography.h2Size, lineHeight: Typography.h2Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.5 },
+  cardTime: { fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgDefault, marginBottom: Spacing.s3 },
+  cardInfo: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s4, paddingVertical: Spacing.s4 },
+  photoThumb: { width: 64, height: 64, borderRadius: 32, backgroundColor: Semantic.bgSubtle, overflow: 'hidden', flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
+  thumbEmoji: { fontSize: 32 },
+  infoTitle: { fontSize: Typography.bodySize + 1, lineHeight: 27, fontWeight: '700', color: Semantic.fgDefault },
+  infoSub: { fontSize: Typography.bodySize, lineHeight: 26, color: Semantic.fgSubtle, marginTop: 2 },
+  reportBtn: { marginTop: Spacing.s4, minHeight: 60 },
+  moreRow: { borderTopWidth: 1, borderTopColor: Semantic.hairline, marginTop: Spacing.s4, paddingVertical: 4 },
 
   // 날짜 탭 모달
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
+  modalBackdrop: { flex: 1, backgroundColor: Semantic.overlay },
   modalSheet: {
     backgroundColor: Semantic.bgSurface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
     padding: Spacing.s5, paddingBottom: Spacing.s8, maxHeight: '70%' as any, gap: Spacing.s2,

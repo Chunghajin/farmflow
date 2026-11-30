@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { Colors } from '../lib/theme';
+import { Colors, Semantic, Radius } from '../lib/theme';
 import { setCaptureUri, setCaptureBase64, setCaptureChecklistItem } from '../lib/capture-store';
 import { AiMediaConsentModal, useAiMediaConsent } from '../components/common/AiMediaConsent';
 import DemoAccountNotice from '../components/common/DemoAccountNotice';
@@ -82,7 +82,7 @@ export default function CameraScreen() {
         />
         <SafeAreaView edges={['top']} style={styles.topBar}>
           <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={28} color="#fff" />
+            <Ionicons name="arrow-back" size={28} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.topTitle}>방역 촬영</Text>
           <View style={{ width: 48 }} />
@@ -127,7 +127,7 @@ export default function CameraScreen() {
 
       <SafeAreaView edges={['top']} style={styles.topBar}>
         <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn} accessibilityLabel="뒤로">
-          <Ionicons name="chevron-back" size={28} color="#fff" />
+          <Ionicons name="arrow-back" size={28} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.topTitle}>방역 촬영</Text>
         <TouchableOpacity
@@ -170,7 +170,8 @@ export default function CameraScreen() {
   );
 }
 
-const BLUE = Colors.blue400;
+// 어두운 카메라 화면 위 테두리·표시는 로고 라임 하나(2026-11-30 개편, 예전 파랑)
+const BLUE = Colors.lime500;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
@@ -180,7 +181,7 @@ const styles = StyleSheet.create({
   permBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, paddingHorizontal: 32 },
   permText: { fontSize: 18, color: '#fff', textAlign: 'center', fontWeight: '700' },
   permSub: { fontSize: 13, color: 'rgba(255,255,255,0.6)', textAlign: 'center', lineHeight: 20 },
-  permBtn: { backgroundColor: BLUE, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 14 },
+  permBtn: { backgroundColor: Semantic.colorBrand, borderRadius: Radius.sm, paddingHorizontal: 28, minHeight: 56, justifyContent: 'center' },
   permBtnText: { fontSize: 18, fontWeight: '700', color: '#fff' },
   permGalleryBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 8,

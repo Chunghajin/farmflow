@@ -407,7 +407,7 @@ export default function FormFillScreen() {
             <Section title="외국인 근로자 일일 확인">
               <InfoRow label="기록 날짜" value={form.recDate} />
               {entries.map((e, i) => (
-                <View key={i} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' }}>
+                <View key={i} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Semantic.hairline }}>
                   <Text style={[styles.fieldLabel, { width: '100%', marginBottom: 4 }]}>{e.name ?? `근로자 ${i + 1}`}</Text>
                   <InfoRow label="입장 여부"        value={label(YESNO_LABEL, e.entered)} />
                   <InfoRow label="교육 이수"        value={label(YESNO_LABEL, e.educated)} />
@@ -512,8 +512,8 @@ export default function FormFillScreen() {
             activeOpacity={0.85}
           >
             {saving
-              ? <ActivityIndicator color="#fff" size="small" />
-              : <Ionicons name="save-outline" size={20} color="#fff" />
+              ? <ActivityIndicator color={Semantic.fgOnBrand} size="small" />
+              : <Ionicons name="save-outline" size={20} color={Semantic.fgOnBrand} />
             }
             <Text style={styles.saveBtnText}>{saving ? '저장 중...' : '앱에 저장'}</Text>
           </TouchableOpacity>
@@ -551,7 +551,7 @@ function Header({ title, sub, onBack, right }: {
   return (
     <View style={styles.header}>
       <TouchableOpacity onPress={onBack} style={styles.backBtn}>
-        <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+        <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
       </TouchableOpacity>
       <View style={{ flex: 1 }}>
         <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
@@ -585,7 +585,7 @@ const styles = StyleSheet.create({
 
   section: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, overflow: 'hidden' },
   sectionHead: { backgroundColor: Semantic.colorBrand, paddingHorizontal: Spacing.s4, paddingVertical: 8 },
-  sectionTitle: { fontSize: Typography.captionSize, fontWeight: '700', color: '#fff', letterSpacing: 0.3 },
+  sectionTitle: { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.fgOnBrand, letterSpacing: 0.3 },
   sectionBody: { padding: Spacing.s4, gap: 2 },
 
   fieldRow: {
@@ -608,14 +608,14 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
   chipText: { fontSize: Typography.captionSize, fontWeight: '600', color: Semantic.fgMuted },
-  chipTextActive: { color: '#fff' },
+  chipTextActive: { color: Semantic.fgOnBrand },
 
   btnRow: { flexDirection: 'row', gap: 12, marginTop: Spacing.s2 },
   saveBtn: {
     flex: 1, height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorBrand,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  saveBtnText: { fontSize: Typography.bodySize, fontWeight: '700', color: '#fff' },
+  saveBtnText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgOnBrand },
   pdfBtn: {
     flex: 1, height: 56, borderRadius: Radius.sm,
     backgroundColor: Semantic.colorGovSoft,

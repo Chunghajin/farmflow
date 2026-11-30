@@ -5,7 +5,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
-import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { Semantic, Typography, Spacing, Radius } from '../lib/theme';
+import { ScreenHeader, SegmentedTabs, Card, Button, BottomCTA } from '../components/common/ui';
+import DailyRing from '../components/common/DailyRing';
+import { CATEGORY_EMOJI } from '../lib/record-emoji';
 import { useAuth } from '../lib/auth';
 import { createRecord, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
 import { supabase } from '../lib/supabase';
@@ -17,8 +20,7 @@ import {
   type CheckTaskDef, type CheckCategory, type Freq,
 } from '../../supabase/functions/_shared/checklist';
 
-const HAS_WORKERS_KEY  = 'farm_has_foreign_workers';
-const VEHICLE_NONE_KEY = 'vehicle_none_date';
+import { HAS_WORKERS_KEY, VEHICLE_NONE_KEY, loadFarmKinds } from '../lib/checklist-status';
 
 // ─── 타입 ────────────────────────────────────────────────────────────────────
 
@@ -36,26 +38,18 @@ const CATEGORY_META = Object.fromEntries(
   (Object.keys(CATEGORY_ICONS) as CheckCategory[]).map(c => [c, { icon: CATEGORY_ICONS[c], label: CATEGORY_LABELS[c] }]),
 ) as Record<CheckCategory, { icon: string; label: string }>;
 
-const FREQ_META: Record<Freq, { label: string; sub: string; color: string }> = {
-  daily:   { label: '일간', sub: '매일 확인',  color: Semantic.colorBrand },
-  weekly:  { label: '주간', sub: '매주 확인',  color: Semantic.colorGov   },
-  monthly: { label: '월간', sub: '매월 확인',  color: Semantic.colorAccent },
+// period: 상태 문장에 쓰는 기간 이름(2026-11-30 개편, 색은 초록 하나)
+const FREQ_META: Record<Freq, { label: string; sub: string; period: string }> = {
+  daily:   { label: '일간', sub: '매일 확인', period: '오늘' },
+  weekly:  { label: '주간', sub: '매주 확인', period: '이번 주' },
+  monthly: { label: '월간', sub: '매월 확인', period: '이번 달' },
 };
 
 // ─── 항목 정의 (supabase/functions/_shared/checklist.ts) ───────────────────────
 
 const INITIAL_TASKS: CheckTask[] = CHECK_TASKS.map(t => ({ ...t, done: false }));
 
-// ─── 축종 필터 ────────────────────────────────────────────────────────────────
-
-// 축사(barns.kind)의 축종을 우선 사용하고, 축사가 없으면 농장 설정(profiles.farm_types)을 쓴다.
-// 둘 다 없으면 null → 전체 항목 표시
-async function loadFarmKinds(userId: string): Promise<Set<string> | null> {
-  const barns = await fetchBarns(userId);
-  if (barns.some(b => !!b.kind)) return resolveFarmKinds(barns.map(b => b.kind), null);
-  const { data } = await supabase.from('profiles').select('farm_types').eq('id', userId).single();
-  return resolveFarmKinds([], data?.farm_types);
-}
+// 축종 필터(loadFarmKinds)와 저장 키는 홈 상태 카드와 함께 쓰려고 lib/checklist-status.ts로 옮겼다(동작 같음)
 
 // ─── 날짜 레이블 ──────────────────────────────────────────────────────────────
 
@@ -288,73 +282,42 @@ export default function ChecklistScreen() {
 
   return (
     <SafeAreaView style={s.root} edges={['top']}>
-      {/* 헤더 */}
-      <View style={s.header}>
-        <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
-        </TouchableOpacity>
-        <Text style={s.headerTitle}>방역 체크리스트</Text>
-        <View style={{ width: 44 }} />
-      </View>
+      <ScreenHeader title="방역 체크리스트" align="left" onBack={() => router.back()} background={Semantic.bgCanvas} />
 
-      {/* 탭 바 */}
-      <View style={s.tabBar}>
-        {(['daily', 'weekly', 'monthly'] as Freq[]).map(f => {
-          const meta   = FREQ_META[f];
-          const fTasks = tasks.filter(t => t.freq === f && isVisible(t));
-          const fDone  = fTasks.filter(t => t.done || autoCheckedIds.includes(t.id)).length;
-          const active = activeFreq === f;
-          return (
-            <TouchableOpacity
-              key={f}
-              style={[s.tab, active && { borderBottomColor: meta.color, borderBottomWidth: 2.5 }]}
-              onPress={() => switchFreq(f)}
-              activeOpacity={0.75}
-            >
-              <Text style={[s.tabLabel, active && { color: meta.color }]}>{meta.label}</Text>
-              <Text style={[s.tabBadge, active && { backgroundColor: meta.color }]}>
-                {fDone}/{fTasks.length}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+      {/* 일간·주간·월간 세그먼트 탭 */}
+      <View style={s.tabWrap}>
+        <SegmentedTabs
+          items={(['daily', 'weekly', 'monthly'] as Freq[]).map(f => {
+            const fTasks = tasks.filter(t => t.freq === f && isVisible(t));
+            const fDone  = fTasks.filter(t => t.done || autoCheckedIds.includes(t.id)).length;
+            return { key: f, label: FREQ_META[f].label, badge: `${fDone}/${fTasks.length}` };
+          })}
+          value={activeFreq}
+          onChange={switchFreq}
+          onCanvas
+        />
       </View>
 
       <ScrollView style={s.scroll} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-        {/* 기간 + 진행 카드 */}
-        <View style={[s.progressCard, Shadow.sm]}>
-          <View style={s.periodRow}>
-            <Ionicons
-              name={activeFreq === 'daily' ? 'today' : activeFreq === 'weekly' ? 'calendar' : 'calendar-number'}
-              size={16}
-              color={FREQ_META[activeFreq].color}
-            />
-            <Text style={[s.periodLabel, { color: FREQ_META[activeFreq].color }]}>
-              {getFreqLabel(activeFreq)}
-            </Text>
-          </View>
+        {/* 상태 카드(03 "만보기"): 진행 원 + 완료 수 + 남은 개수 */}
+        <Card style={s.progressCard}>
+          <Text style={s.progressTitle}>{FREQ_META[activeFreq].period} 방역 · {getFreqLabel(activeFreq)}</Text>
           <View style={s.progressRow}>
-            <View>
-              <Text style={s.progressLabel}>완료율</Text>
-              <Text style={[s.progressNum, { color: FREQ_META[activeFreq].color }]}>{pct}%</Text>
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={s.progressLabel}>필수 항목</Text>
-              <Text style={s.progressSub}>
-                <Text style={s.progressSubBold}>{mandDone}</Text>{' / '}{mandTotal}개
+            <DailyRing value={done} total={total} size={76} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.statusTitle}>
+                {total - done > 0 ? `${total - done}개가 남았어요` : '모두 마쳤어요'}
               </Text>
+              <Text style={s.progressLabel}>필수 {mandDone} / {mandTotal} 완료</Text>
             </View>
-          </View>
-          <View style={s.bar}>
-            <View style={[s.barFill, { width: `${pct}%` as any, backgroundColor: FREQ_META[activeFreq].color }]} />
           </View>
           {riskPct > 0 && (
             <View style={s.riskRow}>
-              <Ionicons name="warning" size={16} color={Semantic.statusCaution} />
+              <Ionicons name="warning" size={20} color={Semantic.statusCaution} />
               <Text style={s.riskText}>미완료 항목 중 보상금 감액 사유 합계 {riskPct}% 이상 (시행령 별표 2 기준)</Text>
             </View>
           )}
-        </View>
+        </Card>
 
         {/* 카테고리별 항목 */}
         {categories.map(cat => {
@@ -363,7 +326,6 @@ export default function ChecklistScreen() {
           return (
             <View key={cat} style={s.section}>
               <View style={s.sectionHeader}>
-                <Text style={s.sectionIcon}>{meta.icon}</Text>
                 <Text style={s.sectionLabel}>{meta.label}</Text>
                 {/* 자동 체크(기록)까지 센다. 예전에는 직접 체크만 세서 체크 표시와 0/2가 어긋났다(QA E, 2026-11-30) */}
                 <Text style={s.sectionCount}>{items.filter(t => isDone(t)).length}/{items.length}</Text>
@@ -376,39 +338,60 @@ export default function ChecklistScreen() {
                 const linkLabel = effectiveLink === '/camera' ? '사진으로 기록'
                   : effectiveLink === '/(tabs)/cctv' ? 'CCTV 확인'
                   : '기록하러 가기';
+                const goLink = () => {
+                  const target = effectiveLink === '/camera'
+                    ? `/camera?checklist_item=${task.id}`
+                    : effectiveLink;
+                  router.push(target as any);
+                };
+                const manual = MANUAL_CHECK_IDS.includes(task.id) && !auto;
                 return (
-                  <View key={task.id} style={[s.taskRow, Shadow.sm, done && s.taskRowDone]}>
-                    <TouchableOpacity
-                      onPress={() => toggle(task.id)}
-                      activeOpacity={(MANUAL_CHECK_IDS.includes(task.id) && !auto) ? 0.75 : 1}
-                      disabled={!MANUAL_CHECK_IDS.includes(task.id) || auto}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: done }}
-                      accessibilityLabel={`${task.title} 체크`}
-                    >
-                      <View style={[s.check, done && (auto ? s.checkAuto : s.checkDone)]}>
-                        {done && <Ionicons name="checkmark" size={18} color="#fff" />}
-                      </View>
-                    </TouchableOpacity>
-                    <View style={s.taskContent}>
-                      <View style={s.taskTitleRow}>
-                        <Text style={[s.taskTitle, done && s.taskTitleDone]}>{task.title}</Text>
-                        {auto && (
-                          <View style={s.autoBadge}>
-                            <Text style={s.autoText}>자동</Text>
-                          </View>
-                        )}
-                        {noCctv && !done && (
-                          <View style={s.cctvOffBadge}>
-                            <Text style={s.cctvOffText}>CCTV 미연동</Text>
-                          </View>
-                        )}
-                        {task.mandatory && !done && (
-                          <View style={s.mandatoryBadge}>
-                            <Text style={s.mandatoryText}>필수</Text>
+                  <View key={task.id} style={s.taskRow}>
+                    {/* 03_health: 왼쪽 이모지 + 제목 + 오른쪽 초록 버튼 */}
+                    <View style={s.taskHead}>
+                      <Text style={s.taskEmoji}>{CATEGORY_EMOJI[task.category] ?? '📌'}</Text>
+                      <View style={s.taskTitleBox}>
+                        <Text style={s.taskTitle}>{task.title}</Text>
+                        {((task.mandatory && !done) || (noCctv && !done)) && (
+                          <View style={s.taskTitleRow}>
+                            {task.mandatory && !done && (
+                              <View style={s.mandatoryBadge}><Text style={s.mandatoryText}>필수</Text></View>
+                            )}
+                            {noCctv && !done && (
+                              <View style={s.cctvOffBadge}><Text style={s.cctvOffText}>CCTV 미연동</Text></View>
+                            )}
                           </View>
                         )}
                       </View>
+                      {manual ? (
+                        // 직접 체크하는 항목(f1): 정상/이상을 골라야 완료. 완료 뒤 다시 누르면 체크와 결과를 함께 푼다
+                        <Button
+                          label={done ? '완료' : '결과 고르기'}
+                          variant={done ? 'soft' : 'primary'}
+                          compact
+                          block={false}
+                          icon={done ? 'checkmark' : undefined}
+                          onPress={() => toggle(task.id)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: done }}
+                          accessibilityLabel={`${task.title} 체크`}
+                        />
+                      ) : done ? (
+                        <View style={s.doneBox} accessibilityLabel={`${task.title} ${auto ? '기록으로 완료' : '완료'}`}>
+                          <Ionicons name="checkmark-circle" size={24} color={Semantic.colorBrand} />
+                          <Text style={s.doneText}>완료</Text>
+                        </View>
+                      ) : effectiveLink ? (
+                        <Button
+                          label={effectiveLink === '/(tabs)/cctv' ? '확인하기' : '기록하기'}
+                          compact
+                          block={false}
+                          onPress={goLink}
+                          accessibilityLabel={`${task.title} ${linkLabel}`}
+                        />
+                      ) : null}
+                    </View>
+                    <View style={s.taskBody}>
                       <Text style={s.taskDesc}>{task.desc}</Text>
                       {/* 정상/이상 결과 */}
                       {done && !auto && results[task.id] && (
@@ -422,20 +405,20 @@ export default function ChecklistScreen() {
                         <View style={s.resultPicker}>
                           <Text style={s.resultPickerLabel}>확인 결과를 골라 주세요</Text>
                           <View style={s.resultPickerRow}>
-                            <TouchableOpacity style={[s.resultBtn, s.resultBtnOk]} onPress={() => pickResult(task.id, 'normal')} accessibilityRole="button">
-                              <Text style={s.resultBtnOkText}>정상</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={[s.resultBtn, s.resultBtnBad]} onPress={() => pickResult(task.id, 'abnormal')} accessibilityRole="button">
-                              <Text style={s.resultBtnBadText}>이상</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={s.resultCancel} onPress={() => setPickingId(null)} accessibilityRole="button">
-                              <Text style={s.resultCancelText}>취소</Text>
-                            </TouchableOpacity>
+                            <Button label="정상" variant="soft" block={false} style={{ flex: 1 }} onPress={() => pickResult(task.id, 'normal')} />
+                            <Button label="이상" variant="danger" block={false} style={{ flex: 1 }} onPress={() => pickResult(task.id, 'abnormal')} />
+                            <Button label="취소" variant="outline" block={false} onPress={() => setPickingId(null)} />
                           </View>
                         </View>
                       )}
                       {noCctv && !done && (
                         <Text style={s.cctvOffHint}>CCTV가 연동되지 않았습니다. 화면 사진으로 증빙을 남겨주세요.</Text>
+                      )}
+                      {manual && effectiveLink && !done && (
+                        <TouchableOpacity style={s.textLink} onPress={goLink} accessibilityRole="button" accessibilityLabel={`${task.title} ${linkLabel}`}>
+                          <Text style={s.textLinkText}>{linkLabel}</Text>
+                          <Ionicons name="chevron-forward" size={18} color={Semantic.colorBrand} />
+                        </TouchableOpacity>
                       )}
                       {task.penalty && !done && (
                         <Text style={s.penaltyText}>
@@ -444,21 +427,6 @@ export default function ChecklistScreen() {
                       )}
                       {!task.penalty && task.penaltyNote && !done && (
                         <Text style={s.penaltyNoteText}>{task.penaltyNote}</Text>
-                      )}
-                      {effectiveLink && !done && (
-                        <TouchableOpacity
-                          style={s.taskLink}
-                          onPress={() => {
-                            const target = effectiveLink === '/camera'
-                              ? `/camera?checklist_item=${task.id}`
-                              : effectiveLink;
-                            router.push(target as any);
-                          }}
-                          activeOpacity={0.75}
-                        >
-                          <Text style={s.taskLinkText}>{linkLabel}</Text>
-                          <Ionicons name="arrow-forward" size={12} color={Semantic.colorGov} />
-                        </TouchableOpacity>
                       )}
                     </View>
                   </View>
@@ -513,32 +481,25 @@ export default function ChecklistScreen() {
           </View>
         )}
 
-        {/* 저장 버튼 */}
+        <Text style={s.disclaimer}>체크리스트는 가축전염병 예방법 기준을 참고한 보조 도구입니다</Text>
+      </ScrollView>
+
+      {/* 아래쪽 꽉 찬 저장 버튼(핵심 행동 하나) */}
+      <BottomCTA>
         {savedFreq === activeFreq ? (
           <View style={s.savedBanner}>
-            <Ionicons name="checkmark-circle" size={20} color={Semantic.colorBrand} />
+            <Ionicons name="checkmark-circle" size={24} color={Semantic.colorBrand} />
             <Text style={s.savedBannerText}>체크리스트가 기록에 저장되었습니다</Text>
           </View>
         ) : (
-          <TouchableOpacity
-            style={[s.saveBtn, saving && { opacity: 0.7 }]}
+          <Button
+            label={`${FREQ_META[activeFreq].period} 체크리스트 저장`}
+            icon="save-outline"
             onPress={handleSave}
-            disabled={saving}
-            activeOpacity={0.85}
-          >
-            {saving ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <>
-                <Ionicons name="save-outline" size={20} color="#fff" />
-                <Text style={s.saveBtnText}>오늘 체크리스트 저장</Text>
-              </>
-            )}
-          </TouchableOpacity>
+            loading={saving}
+          />
         )}
-
-        <Text style={s.disclaimer}>체크리스트는 가축전염병 예방법 기준을 참고한 보조 도구입니다</Text>
-      </ScrollView>
+      </BottomCTA>
 
       {/* 미완료가 있을 때 저장 확인 (중간 저장은 허용) */}
       <Modal visible={confirmIncomplete !== null} transparent animationType="fade" onRequestClose={() => setConfirmIncomplete(null)}>
@@ -546,12 +507,8 @@ export default function ChecklistScreen() {
           <View style={s.confirmCard} accessibilityRole="alert">
             <Text style={s.confirmText}>미완료 {confirmIncomplete}개가 남아 있어요. 그래도 저장할까요?</Text>
             <View style={s.confirmRow}>
-              <TouchableOpacity style={[s.confirmBtn, s.confirmBtnGhost]} onPress={() => setConfirmIncomplete(null)} accessibilityRole="button">
-                <Text style={s.confirmBtnGhostText}>취소</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[s.confirmBtn, s.confirmBtnPrimary]} onPress={doSave} accessibilityRole="button">
-                <Text style={s.confirmBtnPrimaryText}>그래도 저장</Text>
-              </TouchableOpacity>
+              <Button label="취소" variant="outline" block={false} style={{ flex: 1 }} onPress={() => setConfirmIncomplete(null)} />
+              <Button label="그래도 저장" block={false} style={{ flex: 1 }} onPress={doSave} />
             </View>
           </View>
         </View>
@@ -602,187 +559,119 @@ export default function ChecklistScreen() {
 const baseS = StyleSheet.create({
   root:   { flex: 1, backgroundColor: Semantic.bgCanvas },
   scroll: { flex: 1 },
-  content: { padding: Spacing.s4, paddingBottom: Spacing.s12, gap: Spacing.s4 },
+  content: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s2, paddingBottom: Spacing.s8, gap: Spacing.s4 },
 
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s3,
-    borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
-  },
-  backBtn:     { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontSize: Typography.h3Size, fontWeight: '700', color: Semantic.fgDefault },
+  tabWrap: { paddingHorizontal: Spacing.s4, paddingBottom: Spacing.s3 },
 
-  // 탭
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: Semantic.bgSurface,
-    borderBottomWidth: 1, borderBottomColor: Semantic.hairline,
-  },
-  tab: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    paddingVertical: 12, borderBottomWidth: 2.5, borderBottomColor: 'transparent',
-  },
-  tabLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgMuted },
-  tabBadge: {
-    fontSize: 11, fontWeight: '700', color: '#fff',
-    backgroundColor: Semantic.fgPlaceholder,
-    paddingHorizontal: 6, paddingVertical: 2,
-    borderRadius: Radius.pill, overflow: 'hidden',
-  },
+  // 상태 카드(03 "만보기")
+  progressCard: { gap: Spacing.s3 },
+  progressTitle: { fontSize: Typography.h3Size, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s4 },
+  statusTitle: { fontSize: Typography.h2Size + 1, lineHeight: 32, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.4 },
+  progressLabel: { fontSize: Typography.captionSize + 1, lineHeight: 24, color: Semantic.fgSubtle },
+  riskRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  riskText: { flex: 1, fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusCaution, fontWeight: '600' },
 
-  // 진행 카드
-  progressCard: {
-    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md,
-    padding: Spacing.s4, gap: Spacing.s3,
-  },
-  periodRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  periodLabel: { fontSize: Typography.captionSize, fontWeight: '700' },
-  progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  progressLabel: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginBottom: 2 },
-  progressNum:   { fontSize: 40, fontWeight: '800', lineHeight: 44 },
-  progressSub:   { fontSize: Typography.bodySize, color: Semantic.fgMuted },
-  progressSubBold: { fontWeight: '700', color: Semantic.fgDefault },
-  bar:     { height: 10, backgroundColor: Semantic.hairline, borderRadius: Radius.pill, overflow: 'hidden' },
-  barFill: { height: '100%', borderRadius: Radius.pill },
-  riskRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  riskText: { fontSize: Typography.captionSize, color: Semantic.statusCaution, fontWeight: '600' },
-
-  // 카테고리 & 항목
+  // 구역 & 항목(03 카드)
   section:       { gap: Spacing.s2 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s2, paddingHorizontal: 2 },
-  sectionIcon:   { fontSize: 18 },
-  sectionLabel:  { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault, flex: 1 },
-  sectionCount:  { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s2, paddingHorizontal: Spacing.s1, paddingTop: Spacing.s3 },
+  sectionLabel:  { fontSize: Typography.h3Size, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault, flex: 1 },
+  sectionCount:  { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgSubtle },
 
-  taskRow: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.s3,
-    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, padding: Spacing.s4,
-  },
-  taskRowDone: { opacity: 0.55 },
-  check: {
-    width: 28, height: 28, borderRadius: 14, borderWidth: 2,
-    borderColor: Semantic.borderDefault,
-    alignItems: 'center', justifyContent: 'center', marginTop: 2, flexShrink: 0,
-  },
-  checkDone: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
-  taskContent:  { flex: 1, gap: 3 },
+  taskRow: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s4, gap: Spacing.s2 },
+  taskHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 52 },
+  taskEmoji: { fontSize: 32, width: 40, textAlign: 'center' },
+  taskTitleBox: { flex: 1, gap: 4 },
   taskTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  taskTitle:    { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgDefault },
-  taskTitleDone: { textDecorationLine: 'line-through', color: Semantic.fgSubtle },
-  taskDesc:     { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: Typography.captionLine },
-  penaltyText:  { fontSize: 13, color: Semantic.statusDanger, fontWeight: '600' },
-  penaltyNoteText: { fontSize: 12, color: Semantic.fgSubtle },
-  taskLink: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    alignSelf: 'flex-start', marginTop: 2,
-    paddingHorizontal: 8, paddingVertical: 4,
-    borderRadius: Radius.pill, borderWidth: 1,
-    borderColor: Semantic.colorGov, backgroundColor: Semantic.colorGovSoft,
-  },
-  taskLinkText: { fontSize: 12, fontWeight: '700', color: Semantic.colorGov },
+  taskTitle:    { fontSize: Typography.bodySize + 1, lineHeight: 27, fontWeight: '600', color: Semantic.fgDefault, letterSpacing: -0.3 },
+  doneBox: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: 4 },
+  doneText:     { fontSize: Typography.captionSize + 1, fontWeight: '700', color: Semantic.colorBrand },
+  taskBody:     { paddingLeft: 52, gap: 4 },
+  taskDesc:     { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 24 },
+  penaltyText:  { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusDanger, fontWeight: '600' },
+  penaltyNoteText: { fontSize: 14, lineHeight: 20, color: Semantic.fgSubtle },
   mandatoryBadge: {
     backgroundColor: Semantic.statusCautionBg,
-    paddingHorizontal: 8, paddingVertical: 2, borderRadius: Radius.pill,
+    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6,
   },
-  mandatoryText: { fontSize: 12, fontWeight: '700', color: Semantic.statusCaution },
+  mandatoryText: { fontSize: 14, fontWeight: '700', color: Semantic.statusCaution },
+  textLink: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, alignSelf: 'flex-start' },
+  textLinkText: { fontSize: Typography.captionSize + 1, fontWeight: '700', color: Semantic.colorBrand },
 
-  // 저장
-  resultBadge: { alignSelf: 'flex-start', marginTop: 6, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
-  resultBadgeBad: { backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.md },
-  resultBadgeText: { fontSize: 13, fontWeight: '700', color: Semantic.colorBrand },
+  // 정상/이상 결과
+  resultBadge: { alignSelf: 'flex-start', marginTop: 6, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 12, paddingVertical: 4 },
+  resultBadgeBad: { backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.sm },
+  resultBadgeText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
   resultBadgeTextBad: { color: Semantic.statusDanger },
-  resultPicker: { marginTop: 8, gap: 6 },
-  resultPickerLabel: { fontSize: 13, fontWeight: '700', color: Semantic.fgDefault },
+  resultPicker: { marginTop: 8, gap: 8 },
+  resultPickerLabel: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.fgDefault },
   resultPickerRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  resultBtn: { paddingHorizontal: 18, paddingVertical: 8, borderRadius: Radius.md },
-  resultBtnOk: { backgroundColor: Semantic.colorBrand },
-  resultBtnOkText: { color: '#fff', fontWeight: '800', fontSize: 15 },
-  resultBtnBad: { backgroundColor: Semantic.statusDanger },
-  resultBtnBadText: { color: '#fff', fontWeight: '800', fontSize: 15 },
-  resultCancel: { paddingHorizontal: 8, paddingVertical: 8 },
-  resultCancelText: { color: Semantic.fgSubtle, fontWeight: '600', fontSize: 14 },
-  confirmBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center', padding: Spacing.s5 },
-  confirmCard: { width: '100%', maxWidth: 360, backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s5, gap: Spacing.s4 },
-  confirmText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault, lineHeight: 26 },
+
+  // 미완료 저장 확인 창
+  confirmBackdrop: { flex: 1, backgroundColor: Semantic.overlay, alignItems: 'center', justifyContent: 'center', padding: Spacing.s5 },
+  confirmCard: { width: '100%', maxWidth: 380, backgroundColor: Semantic.bgSurface, borderRadius: Radius.lg, padding: Spacing.s6, gap: Spacing.s5 },
+  confirmText: { fontSize: Typography.bodyLgSize, fontWeight: '800', color: Semantic.fgDefault, lineHeight: 30 },
   confirmRow: { flexDirection: 'row', gap: Spacing.s2 },
-  confirmBtn: { flex: 1, paddingVertical: 12, borderRadius: Radius.md, alignItems: 'center' },
-  confirmBtnGhost: { backgroundColor: Semantic.bgSubtle },
-  confirmBtnGhostText: { fontSize: 16, fontWeight: '700', color: Semantic.fgDefault },
-  confirmBtnPrimary: { backgroundColor: Semantic.colorBrand },
-  confirmBtnPrimaryText: { fontSize: 16, fontWeight: '800', color: '#fff' },
-  saveBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    height: 56, borderRadius: Radius.sm, backgroundColor: Semantic.colorGov,
-  },
-  saveBtnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff' },
+
   savedBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    height: 52, borderRadius: Radius.sm,
-    backgroundColor: Semantic.colorBrandSoft, borderWidth: 1, borderColor: Semantic.colorBrand + '44',
+    minHeight: 56, borderRadius: Radius.sm,
+    backgroundColor: Semantic.colorBrandSoft,
   },
   saveErrorBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#fef2f2', borderRadius: Radius.md, borderWidth: 1, borderColor: '#fecaca',
-    padding: Spacing.s3,
+    backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.sm,
+    padding: Spacing.s4,
   },
-  saveErrorText: { flex: 1, fontSize: 13, fontWeight: '600', color: Semantic.statusDanger, lineHeight: 19 },
-  savedBannerText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.colorBrand },
+  saveErrorText: { flex: 1, fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.statusDanger, lineHeight: 22 },
+  savedBannerText: { fontSize: Typography.bodySize, fontWeight: '800', color: Semantic.colorBrandStrong },
 
-  disclaimer: { fontSize: 12, color: Semantic.fgPlaceholder, textAlign: 'center', paddingTop: Spacing.s2 },
+  disclaimer: { fontSize: 14, lineHeight: 20, color: Semantic.fgSubtle, textAlign: 'center', paddingTop: Spacing.s2 },
 
   workerOffCard: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Semantic.bgSubtle, borderRadius: Radius.md,
-    padding: Spacing.s4, borderWidth: 1, borderColor: Semantic.hairline,
+    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md,
+    padding: Spacing.s4,
   },
-  workerOffTitle: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgMuted },
-  workerOffSub: { fontSize: Typography.captionSize, color: Semantic.fgPlaceholder, marginTop: 2 },
+  workerOffTitle: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgMuted },
+  workerOffSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
 
   // 차량 없음 토글 카드
   vehicleNoneCard: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Semantic.bgSubtle, borderRadius: Radius.md,
-    padding: Spacing.s4, borderWidth: 1, borderColor: Semantic.hairline,
+    backgroundColor: Semantic.bgSurface, borderRadius: Radius.md,
+    padding: Spacing.s4,
   },
-  vehicleNoneTitle: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgDefault },
-  vehicleNoneSub: { fontSize: Typography.captionSize, color: Semantic.fgPlaceholder, marginTop: 2 },
+  vehicleNoneTitle: { fontSize: Typography.bodySize, lineHeight: 26, fontWeight: '700', color: Semantic.fgDefault },
+  vehicleNoneSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
   vehicleToggle: {
-    paddingHorizontal: 14, paddingVertical: 8, borderRadius: Radius.pill,
-    backgroundColor: Semantic.hairline, borderWidth: 1, borderColor: Semantic.borderDefault,
+    minHeight: 48, justifyContent: 'center',
+    paddingHorizontal: Spacing.s4, borderRadius: Radius.sm,
+    backgroundColor: Semantic.colorBrandSoft,
   },
-  vehicleToggleOn: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
-  vehicleToggleText: { fontSize: 13, fontWeight: '700', color: Semantic.fgMuted },
-  vehicleToggleTextOn: { color: '#fff' },
+  vehicleToggleOn: { backgroundColor: Semantic.colorBrand },
+  vehicleToggleText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
+  vehicleToggleTextOn: { color: Semantic.fgOnBrand },
 
-  // 마일스톤 토스트
+  // 마일스톤 토스트 (아래 저장 버튼 위에 뜬다)
   milestoneToast: {
-    position: 'absolute', bottom: 32, left: 20, right: 20,
+    position: 'absolute', bottom: 112, left: 20, right: 20,
     flexDirection: 'row', alignItems: 'center', gap: 14,
-    backgroundColor: '#1a1a2e',
-    borderRadius: Radius.lg, padding: Spacing.s4,
-    ...Shadow.lg,
+    backgroundColor: Semantic.fgDefault,
+    borderRadius: Radius.md, padding: Spacing.s4,
   },
   milestoneToast100: {
     backgroundColor: Semantic.colorBrand,
   },
   milestoneEmoji: { fontSize: 36 },
-  milestoneTitle: { fontSize: Typography.bodyLgSize, fontWeight: '800', color: '#fff', marginBottom: 2 },
-  milestoneSub:   { fontSize: Typography.captionSize, color: 'rgba(255,255,255,0.75)', lineHeight: 18 },
+  milestoneTitle: { fontSize: Typography.bodyLgSize, fontWeight: '800', color: Semantic.fgOnBrand, marginBottom: 2 },
+  milestoneSub:   { fontSize: Typography.captionSize, color: Semantic.fgOnBrand, lineHeight: 22 },
 
   // CCTV 미연동 배지
   cctvOffBadge: {
-    backgroundColor: Semantic.statusCautionBg, paddingHorizontal: 7, paddingVertical: 2,
+    backgroundColor: Semantic.statusCautionBg, paddingHorizontal: 8, paddingVertical: 2,
     borderRadius: Radius.pill,
   },
-  cctvOffText: { fontSize: 11, fontWeight: '700', color: Semantic.statusCaution },
-  cctvOffHint: { fontSize: Typography.captionSize, color: Semantic.statusCaution, marginTop: 1 },
-
-  // 자동 완료 배지
-  checkAuto: { backgroundColor: Semantic.colorGov, borderColor: Semantic.colorGov },
-  autoBadge: {
-    backgroundColor: Semantic.colorGovSoft, paddingHorizontal: 7, paddingVertical: 2,
-    borderRadius: Radius.pill, borderWidth: 1, borderColor: Semantic.colorGov + '44',
-  },
-  autoText: { fontSize: 11, fontWeight: '700', color: Semantic.colorGov },
+  cctvOffText: { fontSize: 14, fontWeight: '800', color: Semantic.statusCaution },
+  cctvOffHint: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusCaution, marginTop: 1 },
 });

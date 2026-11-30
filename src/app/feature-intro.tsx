@@ -34,11 +34,11 @@ const SLIDES: Slide[] = [
   },
   {
     icon: 'chatbubble-ellipses',
-    iconBg: '#4f46e5',
+    iconBg: Semantic.colorBrand,
     tag: '질문',
     title: '모르는 법령?\n바로 물어보세요',
     desc: '보상금 감액 기준, 과태료, 소독 방법을 물어보면 방역 지침과 법령 문서를 찾아 쉬운 말로 답하고, 참고한 문서도 함께 보여 드려요.',
-    bg: '#eef2ff',
+    bg: Semantic.colorBrandSoft,
   },
   {
     icon: 'notifications',
@@ -122,7 +122,7 @@ export default function FeatureIntroScreen() {
               <View style={[styles.deco1, { backgroundColor: s.iconBg }]} />
               <View style={[styles.deco2, { backgroundColor: s.iconBg }]} />
               <View style={[styles.iconCircle, { backgroundColor: s.iconBg }]}>
-                <Ionicons name={s.icon} size={48} color="#fff" />
+                <Ionicons name={s.icon} size={48} color={Semantic.fgOnBrand} />
               </View>
             </View>
             <View style={styles.textBox}>
@@ -149,7 +149,7 @@ export default function FeatureIntroScreen() {
           <Ionicons
             name={current < SLIDES.length - 1 ? 'arrow-forward' : 'checkmark'}
             size={20}
-            color="#fff"
+            color={Semantic.fgOnBrand}
           />
         </TouchableOpacity>
       </View>
@@ -246,5 +246,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.s2,
   },
-  btnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: '#fff', letterSpacing: -0.3 },
+  btnText: { fontSize: Typography.bodyLgSize, fontWeight: '700', color: Semantic.fgOnBrand, letterSpacing: -0.3 },
 });

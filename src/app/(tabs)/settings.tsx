@@ -4,10 +4,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useState, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import RecordRow from '../../components/common/RecordRow';
-import { Semantic, Typography, Spacing, Radius, Shadow, Colors } from '../../lib/theme';
+import { Semantic, Typography, Spacing, Radius } from '../../lib/theme';
 import { useAuth } from '../../lib/auth';
-import { useFontSize, FontSizeKey } from '../../lib/font-size';
+import { useFontSize, useScaledStyles, FontSizeKey } from '../../lib/font-size';
+import { Card, ServiceGrid, SectionTitle, ListRow } from '../../components/common/ui';
 
 const FONT_OPTIONS: { key: FontSizeKey; label: string; size: number }[] = [
   { key: 'small',  label: '보통',    size: 16 },
@@ -15,7 +15,9 @@ const FONT_OPTIONS: { key: FontSizeKey; label: string; size: number }[] = [
   { key: 'large',  label: '더 크게', size: 24 },
 ];
 
+// 설정(2026-11-30 개편 2차, 05_mypage): 이름 → 초록 큰 바 → 자주 찾는 서비스(4열 이모지) → 글자 크기 → 구분선 목록
 export default function SettingsScreen() {
+  const styles = useScaledStyles(baseStyles);
   const router = useRouter();
   const { fontSize, setFontSize, scale } = useFontSize();
   const { logout, userName } = useAuth();
@@ -45,50 +47,58 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>설정</Text>
+        <Text style={styles.headerTitle}>{userName}님</Text>
       </View>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* 프로필 카드 */}
-        <View style={[styles.profileCard, Shadow.sm]}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{userName?.charAt(0) ?? '농'}</Text>
-          </View>
-          <View style={styles.profileInfo}>
-            <Text style={styles.profileName}>{userName}</Text>
-            <Text style={styles.profileSub}>농장주</Text>
-          </View>
-        </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {/* 초록 큰 바(05 "내 예약내역") */}
+        <TouchableOpacity
+          style={styles.blueBar}
+          onPress={() => router.push('/(tabs)/barns' as any)}
+          activeOpacity={0.9}
+          accessibilityRole="button"
+          accessibilityLabel="내 농장 정보, 축사 관리"
+        >
+          <Text style={styles.blueBarText}>내 농장 정보</Text>
+          <Ionicons name="chevron-forward" size={28} color={Semantic.fgOnBrand} />
+        </TouchableOpacity>
 
-        {/* 글자 크기 */}
-        <View>
-          <Text style={styles.sectionLabel}>글자 크기 — 보기 편한 크기로 맞춰 주세요</Text>
-          <View style={[styles.fontCard, Shadow.sm]}>
+        {/* 자주 찾는 서비스(05) */}
+        <Card outlined style={styles.serviceCard}>
+          <SectionTitle small>자주 찾는 서비스</SectionTitle>
+          <ServiceGrid
+            columns={4}
+            items={[
+              { key: 'notif',   emoji: '🔔', label: '알림 설정',  onPress: () => router.push('/notification-settings' as any) },
+              { key: 'contact', emoji: '📞', label: '전화번호부', onPress: () => router.push('/contacts' as any) },
+              { key: 'family',  emoji: '👨‍👩‍👧', label: '가족 연결',  onPress: () => router.push('/family-connect' as any) },
+              { key: 'sos',     emoji: '🚨', label: '비상 연락처', onPress: () => router.push('/emergency-contact' as any) },
+              { key: 'barns',   emoji: '🏠', label: '축사 관리',  onPress: () => router.push('/(tabs)/barns' as any) },
+              { key: 'notice',  emoji: '📢', label: '공지사항',   onPress: () => router.push('/notices' as any) },
+              { key: 'intro',   emoji: '📖', label: '앱 소개',    onPress: handleReplayOnboarding },
+              { key: 'help',    emoji: '❓', label: '도움말',     onPress: () => router.push('/help' as any) },
+            ]}
+          />
+        </Card>
+
+        {/* 글자 크기(05 "포인트 혜택" 카드 모양) */}
+        <Card outlined style={styles.fontCard}>
+          <SectionTitle small>글자 크기</SectionTitle>
+          <Text style={styles.fontHint}>보기 편한 크기로 맞춰 주세요</Text>
+          <View style={styles.fontRow}>
             {FONT_OPTIONS.map(opt => {
               const active = fontSize === opt.key;
               return (
                 <TouchableOpacity
                   key={opt.key}
-                  style={[
-                    styles.fontBtn,
-                    active ? styles.fontBtnActive : styles.fontBtnIdle,
-                  ]}
+                  style={[styles.fontBtn, active && styles.fontBtnActive]}
                   onPress={() => setFontSize(opt.key)}
                   activeOpacity={0.75}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
                 >
-                  <Text
-                    style={[
-                      styles.fontBtnText,
-                      { fontSize: opt.size },
-                      active ? styles.fontBtnTextActive : styles.fontBtnTextIdle,
-                    ]}
-                  >
+                  <Text style={[styles.fontBtnText, { fontSize: opt.size }, active && styles.fontBtnTextActive]}>
                     {opt.label}
                   </Text>
                 </TouchableOpacity>
@@ -98,197 +108,62 @@ export default function SettingsScreen() {
           <Text style={[styles.fontPreview, { fontSize: Typography.bodySize * scale }]}>
             미리보기: 오늘도 방역 기록을 남겨볼까요?
           </Text>
-        </View>
+        </Card>
 
-        {/* 설정 메뉴 */}
-        <View style={[styles.menuCard, Shadow.sm]}>
-          <RecordRow
-            iconName="notifications"
-            iconAccent="forest"
-            title="알림 설정"
-            sub="긴급 알림, 일일 알림"
-            onPress={() => router.push('/notification-settings' as any)}
-          />
-          <RecordRow
-            iconName="book"
-            iconAccent="forest"
-            title="전화번호부"
-            sub="수의사, 가족, 방역관 등 연락처 관리"
-            onPress={() => router.push('/contacts' as any)}
-          />
-          <RecordRow
-            iconName="people"
-            iconAccent="forest"
+        {/* 구분선 목록(05 "진료 정보 · 진료리뷰") */}
+        <View>
+          <Text style={styles.groupLabel}>연락처</Text>
+          <ListRow
+            emoji="👨‍👩‍👧"
             title="가족 연결"
             sub={familyName ? `${familyName}${familyPhone ? ` · ${familyPhone}` : ''}` : '등록된 가족 없음'}
             onPress={() => router.push('/family-connect' as any)}
           />
-          <RecordRow
-            iconName="call"
-            iconAccent="forest"
+          <ListRow
+            emoji="🚨"
             title="비상 연락처"
             sub={emergencyName ? `${emergencyName}${emergencyPhone ? ` · ${emergencyPhone}` : ''}` : '등록된 연락처 없음'}
             onPress={() => router.push('/emergency-contact' as any)}
-          />
-          <RecordRow
-            iconName="help-circle"
-            iconAccent="info"
-            title="도움말"
-            onPress={() => router.push('/help' as any)}
-          />
-          <RecordRow
-            iconName="play-circle"
-            iconAccent="info"
-            title="앱 소개 다시 보기"
-            sub="처음 실행 때 나왔던 소개 화면"
-            isLast
-            onPress={handleReplayOnboarding}
+            divider={false}
           />
         </View>
 
-        {/* 로그아웃 */}
-        <TouchableOpacity style={styles.logoutBtn} onPress={logout} activeOpacity={0.8}>
-          <Ionicons name="log-out-outline" size={22} color={Semantic.statusDanger} />
-          <Text style={styles.logoutText}>로그아웃</Text>
-        </TouchableOpacity>
+        <View>
+          <Text style={styles.groupLabel}>계정</Text>
+          <ListRow emoji="🚪" title="로그아웃" titleColor={Semantic.statusDanger} onPress={logout} right={<View />} divider={false} />
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: Semantic.bgCanvas,
-  },
-  header: {
-    height: 64,
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.s4,
-    borderBottomWidth: 1,
-    borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
-  },
-  headerTitle: {
-    fontSize: Typography.h3Size,
-    fontWeight: Typography.h3Weight,
-    color: Semantic.fgDefault,
-    letterSpacing: -0.3,
-  },
-  scroll: {
-    flex: 1,
-  },
-  content: {
-    padding: Spacing.s5,
-    paddingBottom: Spacing.s10,
-    gap: Spacing.s5,
-  },
+const baseStyles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },
+  header: { minHeight: 64, justifyContent: 'center', paddingHorizontal: Spacing.s4 },
+  headerTitle: { fontSize: Typography.h3Size + 1, lineHeight: 30, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.4 },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s2, paddingBottom: Spacing.s10, gap: Spacing.s3 },
 
-  /* 프로필 */
-  profileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: 20,
-    padding: Spacing.s5,
+  blueBar: {
+    minHeight: 64, borderRadius: Radius.md, backgroundColor: Semantic.colorBrand,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: Spacing.s5,
   },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: Semantic.colorBrand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: Semantic.fgOnBrand,
-  },
-  profileInfo: {
-    flex: 1,
-  },
-  profileName: {
-    fontSize: Typography.h3Size,
-    fontWeight: '700',
-    color: Semantic.fgDefault,
-  },
-  profileSub: {
-    fontSize: Typography.captionSize,
-    color: Semantic.fgSubtle,
-    marginTop: 2,
-  },
+  blueBarText: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '700', color: Semantic.fgOnBrand },
 
-  /* 글자 크기 */
-  sectionLabel: {
-    fontSize: Typography.captionSize,
-    fontWeight: '700',
-    color: Semantic.fgSubtle,
-    letterSpacing: 0.5,
-    paddingHorizontal: Spacing.s1,
-    paddingBottom: Spacing.s2,
-  },
-  fontPreview: {
-    color: Semantic.fgSubtle,
-    paddingHorizontal: Spacing.s1,
-    paddingTop: Spacing.s2,
-  },
-  fontCard: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.lg,
-    padding: 18,
-  },
+  serviceCard: { gap: Spacing.s5 },
+
+  fontCard: { gap: Spacing.s3 },
+  fontHint: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: -Spacing.s2 },
+  fontRow: { flexDirection: 'row', gap: Spacing.s2 },
   fontBtn: {
-    flex: 1,
-    height: 72,
-    borderRadius: 14,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
+    flex: 1, minHeight: 60, borderRadius: 14, borderWidth: 1.5, borderColor: Semantic.borderDefault,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: Semantic.bgSurface,
   },
-  fontBtnActive: {
-    borderColor: Semantic.colorBrand,
-    backgroundColor: Semantic.colorBrandSoft,
-  },
-  fontBtnIdle: {
-    borderColor: Semantic.borderDefault,
-    backgroundColor: Semantic.bgSurface,
-  },
-  fontBtnText: {
-    fontWeight: '700',
-  },
-  fontBtnTextActive: {
-    color: Colors.green700,
-  },
-  fontBtnTextIdle: {
-    color: Semantic.fgMuted,
-  },
+  fontBtnActive: { borderColor: Semantic.colorBrand, borderWidth: 2, backgroundColor: Semantic.colorBrandTint },
+  fontBtnText: { fontWeight: '600', color: Semantic.fgMuted },
+  fontBtnTextActive: { color: Semantic.colorBrandStrong, fontWeight: '800' },
+  fontPreview: { color: Semantic.fgSubtle, lineHeight: 30 },
 
-  /* 메뉴 */
-  menuCard: {
-    borderRadius: Radius.lg,
-    overflow: 'hidden',
-    backgroundColor: Semantic.bgSurface,
-  },
-
-  /* 로그아웃 */
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 56,
-    borderRadius: Radius.sm,
-    borderWidth: 2,
-    borderColor: Semantic.statusDangerBg,
-    backgroundColor: Semantic.bgSurface,
-  },
-  logoutText: {
-    fontSize: Typography.bodyLgSize,
-    fontWeight: '700',
-    color: Semantic.statusDanger,
-  },
+  groupLabel: { fontSize: Typography.captionSize + 1, lineHeight: 24, color: Semantic.fgSubtle, marginTop: Spacing.s4, marginBottom: Spacing.s1 },
 });

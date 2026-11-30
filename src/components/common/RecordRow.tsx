@@ -1,6 +1,7 @@
 import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Semantic, Radius, Typography } from '../../lib/theme';
+import { Semantic, Typography } from '../../lib/theme';
+import { useScaledStyles } from '../../lib/font-size';
 
 type Accent = 'forest' | 'info' | 'caution' | 'danger';
 
@@ -22,6 +23,7 @@ const ACCENT: Record<Accent, { bg: string; fg: string }> = {
 };
 
 export default function RecordRow({ iconName, iconAccent = 'forest', title, sub, right, onPress, isLast }: Props) {
+  const styles = useScaledStyles(baseStyles);
   const { bg, fg } = ACCENT[iconAccent];
 
   return (
@@ -37,19 +39,19 @@ export default function RecordRow({ iconName, iconAccent = 'forest', title, sub,
         <Text style={styles.title}>{title}</Text>
         {sub ? <Text style={styles.sub}>{sub}</Text> : null}
       </View>
-      {right ?? <Ionicons name="chevron-forward" size={20} color={Semantic.fgPlaceholder} />}
+      {right ?? <Ionicons name="chevron-forward" size={20} color={Semantic.fgSubtle} />}
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
     minHeight: 72,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
     backgroundColor: Semantic.bgSurface,
   },
   border: {
@@ -59,7 +61,7 @@ const styles = StyleSheet.create({
   iconBox: {
     width: 48,
     height: 48,
-    borderRadius: Radius.md,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -68,7 +70,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   title: {
-    fontSize: Typography.bodyLgSize - 1,
+    fontSize: Typography.bodySize,
+    lineHeight: 26,
     fontWeight: '600',
     color: Semantic.fgDefault,
   },

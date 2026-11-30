@@ -1,100 +1,45 @@
-import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
-import { useFontSize, useScaledStyles } from '../../lib/font-size';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors, Semantic, Radius, Shadow } from '../../lib/theme';
+import { TouchableOpacity, Text, StyleSheet } from 'react-native';
+import { useScaledStyles } from '../../lib/font-size';
+import { Semantic, Radius, Spacing, Typography } from '../../lib/theme';
 
-type Tone = 'brand' | 'accent' | 'success' | 'warm' | 'gov';
-
+// 홈 정사각 타일(2026-11-30 개편 2차, 01_home "병원/약국 찾기"): 흰 타일, 큰 컬러 이모지, 가운데 굵은 두 줄 제목.
 type Props = {
-  size?: 'hero' | 'half';
-  icon: keyof typeof Ionicons.glyphMap;
+  emoji: string;
   title: string;
-  sub?: string;
-  tone?: Tone;
   onPress?: () => void;
 };
 
-const PALETTE: Record<Tone, { bg: string; fg: string; sub: string }> = {
-  brand:   { bg: Semantic.colorBrand,  fg: Semantic.fgOnBrand, sub: 'rgba(251,247,238,0.85)' },
-  accent:  { bg: Colors.lime500,       fg: Colors.green700,    sub: Colors.green700 },
-  success: { bg: Colors.greenOk,       fg: Colors.ivory,       sub: 'rgba(255,255,255,0.85)' },
-  warm:    { bg: Colors.amber500,      fg: Colors.ivory,       sub: 'rgba(255,255,255,0.90)' },
-  gov:     { bg: Semantic.colorGov,    fg: Semantic.fgOnGov,   sub: 'rgba(255,255,255,0.85)' },
-};
-
-export default function BigTile({ size = 'half', icon, title, sub, tone = 'brand', onPress }: Props) {
-  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
-  const { scale } = useFontSize();               // 아래 제목·부제목은 크기를 직접 지정하므로 배율을 곱한다
-  const pal = PALETTE[tone];
-  const hero = size === 'hero';
-
+export default function BigTile({ emoji, title, onPress }: Props) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용
   return (
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.85}
-      style={[
-        styles.container,
-        Shadow.sm,
-        {
-          backgroundColor: pal.bg,
-          minHeight: hero ? 220 : 168,
-          padding: hero ? 24 : 20,
-        },
-      ]}
+      accessibilityRole="button"
+      accessibilityLabel={title.replace('\n', ' ')}
+      style={styles.tile}
     >
-      {/* Watermark icon — top-right corner */}
-      <View
-        style={[
-          styles.iconBox,
-          {
-            width: hero ? 72 : 56,
-            height: hero ? 72 : 56,
-            borderRadius: hero ? 20 : 16,
-            top: hero ? 20 : 16,
-            right: hero ? 20 : 16,
-          },
-        ]}
-      >
-        <Ionicons name={icon} size={hero ? 44 : 32} color={pal.fg} />
-      </View>
-
-      {/* Push text to bottom */}
-      <View style={{ height: hero ? 80 : 56 }} />
-
-      <View>
-        <Text style={[styles.title, { fontSize: Math.round((hero ? 30 : 22) * scale), color: pal.fg }]}>
-          {title}
-        </Text>
-        {sub && (
-          <Text style={[styles.sub, { fontSize: Math.round((hero ? 16 : 14) * scale), color: pal.sub, marginTop: hero ? 8 : 4 }]}>
-            {sub}
-          </Text>
-        )}
-      </View>
+      <Text style={styles.emoji}>{emoji}</Text>
+      <Text style={styles.title}>{title}</Text>
     </TouchableOpacity>
   );
 }
 
 const baseStyles = StyleSheet.create({
-  container: {
-    position: 'relative',
+  tile: {
     width: '100%',
-    borderRadius: Radius.lg,
-    flexDirection: 'column',
-    overflow: 'hidden',
-  },
-  iconBox: {
-    position: 'absolute',
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    minHeight: 124,
+    backgroundColor: Semantic.bgSurface,
+    borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: Spacing.s2,
+    paddingVertical: Spacing.s4,
+    paddingHorizontal: Spacing.s1,
   },
+  emoji: { fontSize: 40, lineHeight: 50 },
   title: {
-    fontWeight: '800',
-    letterSpacing: -0.2,
-    lineHeight: 30,
-  },
-  sub: {
-    fontWeight: '600',
+    fontSize: Typography.bodySize, lineHeight: 24,
+    fontWeight: '700', color: Semantic.fgDefault, textAlign: 'center', letterSpacing: -0.3,
   },
 });
