@@ -454,7 +454,7 @@ const baseStyles = StyleSheet.create({
   },
   backBtn: { width: 48, height: 48, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
   headerCenter: { flex: 1, alignItems: 'center', gap: 4 },
-  headerTitle: { fontSize: 15, fontWeight: '700', color: Semantic.fgDefault },
+  headerTitle: { fontSize: Typography.h3Size, fontWeight: '700', color: Semantic.fgDefault },
 
 
   messageList: { padding: Spacing.s4, gap: Spacing.s3, paddingBottom: Spacing.s4 },
@@ -465,13 +465,12 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   bubble: {
-    maxWidth: '78%', borderRadius: Radius.lg, padding: Spacing.s3,
-    backgroundColor: Semantic.bgSurface,
-    ...Shadow.sm,
+    maxWidth: '80%', borderRadius: Radius.md, paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s3,
+    backgroundColor: Semantic.bgSurface,   // AI 말풍선: 흰 카드(그림자 없음)
   },
-  bubbleUser: { backgroundColor: Semantic.colorBrand, borderBottomRightRadius: 4 },
-  bubbleAi: { borderBottomLeftRadius: 4, borderLeftWidth: 3 },
-  bubbleText: { fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 26 },
+  bubbleUser: { backgroundColor: Semantic.colorBrand, borderBottomRightRadius: 6 },   // 내 말풍선: 진한 초록
+  bubbleAi: { borderBottomLeftRadius: 6, borderLeftWidth: 0 },
+  bubbleText: { fontSize: Typography.bodySize, color: Semantic.fgDefault, lineHeight: 27 },
   bubbleTextUser: { color: Semantic.fgOnBrand },
 
   sourcesWrap: {
@@ -480,8 +479,8 @@ const baseStyles = StyleSheet.create({
   },
   sourcesTitle: { fontSize: 12, fontWeight: '800' },
   sourceItem: { gap: 2 },
-  sourceName: { fontSize: 12, fontWeight: '700', color: Semantic.fgDefault },
-  sourceChunk: { fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+  sourceName: { fontSize: 15, fontWeight: '700', color: Semantic.fgDefault },
+  sourceChunk: { fontSize: 15, color: Semantic.fgSubtle, lineHeight: 22 },
   answeredBy: { marginTop: Spacing.s2, fontSize: 11, fontWeight: '700', opacity: 0.85 },
 
   loadingRow: {
@@ -498,13 +497,13 @@ const baseStyles = StyleSheet.create({
   },
   textInput: {
     flex: 1, minHeight: 44, maxHeight: 120,
-    backgroundColor: Semantic.bgCanvas, borderRadius: Radius.md,
-    paddingHorizontal: 14, paddingVertical: 10,
+    backgroundColor: Semantic.bgSurface, borderRadius: 14,   // 입력창: 흰 카드 + 회색 테두리
+    paddingHorizontal: 14, paddingVertical: 12,
     fontSize: Typography.bodySize, color: Semantic.fgDefault,
-    borderWidth: 1.5, borderColor: Semantic.hairline,
+    borderWidth: 1.5, borderColor: Semantic.borderDefault,
   },
   sendBtn: {
-    width: 44, height: 44, borderRadius: 22,
+    width: 48, height: 48, borderRadius: 24,
     alignItems: 'center', justifyContent: 'center',
   },
   // 본문(18)에 가깝게(QA 13, 2026-11-30): 11 → 16
@@ -556,15 +555,15 @@ const baseStyles = StyleSheet.create({
   },
   suggestionChip: {
     borderWidth: 1.5,
-    borderRadius: Radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     backgroundColor: Semantic.bgSurface,
     maxWidth: '48%',
   },
   suggestionText: {
-    fontSize: 13,
+    fontSize: 16,
     fontWeight: '600',
-    lineHeight: 18,
+    lineHeight: 22,
   },
 });
