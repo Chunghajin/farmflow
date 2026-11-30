@@ -6,7 +6,9 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Typography, Spacing, Radius } from '../lib/theme';
-import { ScreenHeader, SegmentedTabs, Card, StatusLabel, InfoBox, Button, BottomCTA } from '../components/common/ui';
+import { ScreenHeader, SegmentedTabs, Card, Button, BottomCTA } from '../components/common/ui';
+import DailyRing from '../components/common/DailyRing';
+import { CATEGORY_EMOJI } from '../lib/record-emoji';
 import { useAuth } from '../lib/auth';
 import { createRecord, stampTxHash, fetchRecords, hasCctvCameras, fetchBarns } from '../lib/db';
 import { supabase } from '../lib/supabase';
@@ -280,7 +282,7 @@ export default function ChecklistScreen() {
 
   return (
     <SafeAreaView style={s.root} edges={['top']}>
-      <ScreenHeader title="방역 체크리스트" onBack={() => router.back()} background={Semantic.bgCanvas} />
+      <ScreenHeader title="방역 체크리스트" align="left" onBack={() => router.back()} background={Semantic.bgCanvas} />
 
       {/* 일간·주간·월간 세그먼트 탭 */}
       <View style={s.tabWrap}>
@@ -292,29 +294,23 @@ export default function ChecklistScreen() {
           })}
           value={activeFreq}
           onChange={switchFreq}
+          onCanvas
         />
       </View>
 
       <ScrollView style={s.scroll} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-        {/* 상태 카드: 기간 → 남은 개수 문장 → 회색 박스(진행·필수) → 감액 위험 */}
+        {/* 상태 카드(03 "만보기"): 진행 원 + 완료 수 + 남은 개수 */}
         <Card style={s.progressCard}>
-          <StatusLabel tone={total - done > 0 ? 'caution' : 'brand'} icon="calendar-outline">
-            {getFreqLabel(activeFreq)}
-          </StatusLabel>
-          <Text style={s.statusTitle}>
-            {total - done > 0
-              ? `${FREQ_META[activeFreq].period} 방역 ${total - done}개가 남았어요`
-              : `${FREQ_META[activeFreq].period} 방역을 모두 마쳤어요`}
-          </Text>
-          <InfoBox>
-            <View style={s.progressRow}>
-              <Text style={s.progressLabel}>완료 {done} / {total}</Text>
-              <Text style={s.progressLabel}>필수 {mandDone} / {mandTotal}</Text>
+          <Text style={s.progressTitle}>{FREQ_META[activeFreq].period} 방역 · {getFreqLabel(activeFreq)}</Text>
+          <View style={s.progressRow}>
+            <DailyRing value={done} total={total} size={76} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.statusTitle}>
+                {total - done > 0 ? `${total - done}개가 남았어요` : '모두 마쳤어요'}
+              </Text>
+              <Text style={s.progressLabel}>필수 {mandDone} / {mandTotal} 완료</Text>
             </View>
-            <View style={s.bar}>
-              <View style={[s.barFill, { width: `${pct}%` as any }]} />
-            </View>
-          </InfoBox>
+          </View>
           {riskPct > 0 && (
             <View style={s.riskRow}>
               <Ionicons name="warning" size={20} color={Semantic.statusCaution} />
@@ -348,48 +344,52 @@ export default function ChecklistScreen() {
                     : effectiveLink;
                   router.push(target as any);
                 };
+                const manual = MANUAL_CHECK_IDS.includes(task.id) && !auto;
                 return (
                   <View key={task.id} style={s.taskRow}>
-                    {/* 체크 + 제목 + 오른쪽 기록하기 */}
+                    {/* 03_health: 왼쪽 이모지 + 제목 + 오른쪽 파랑 버튼 */}
                     <View style={s.taskHead}>
-                      <TouchableOpacity
-                        onPress={() => toggle(task.id)}
-                        activeOpacity={(MANUAL_CHECK_IDS.includes(task.id) && !auto) ? 0.75 : 1}
-                        disabled={!MANUAL_CHECK_IDS.includes(task.id) || auto}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: done }}
-                        accessibilityLabel={`${task.title} 체크`}
-                        style={s.checkHit}
-                      >
-                        <View style={[s.check, done && s.checkDone]}>
-                          {done && <Ionicons name="checkmark" size={20} color={Semantic.fgOnBrand} />}
-                        </View>
-                      </TouchableOpacity>
+                      <Text style={s.taskEmoji}>{CATEGORY_EMOJI[task.category] ?? '📌'}</Text>
                       <View style={s.taskTitleBox}>
                         <Text style={s.taskTitle}>{task.title}</Text>
-                        <View style={s.taskTitleRow}>
-                          {done && <Text style={s.doneText}>{auto ? '기록으로 완료' : '완료'}</Text>}
-                          {task.mandatory && !done && (
-                            <View style={s.mandatoryBadge}>
-                              <Text style={s.mandatoryText}>필수</Text>
-                            </View>
-                          )}
-                          {noCctv && !done && (
-                            <View style={s.cctvOffBadge}>
-                              <Text style={s.cctvOffText}>CCTV 미연동</Text>
-                            </View>
-                          )}
-                        </View>
+                        {((task.mandatory && !done) || (noCctv && !done)) && (
+                          <View style={s.taskTitleRow}>
+                            {task.mandatory && !done && (
+                              <View style={s.mandatoryBadge}><Text style={s.mandatoryText}>필수</Text></View>
+                            )}
+                            {noCctv && !done && (
+                              <View style={s.cctvOffBadge}><Text style={s.cctvOffText}>CCTV 미연동</Text></View>
+                            )}
+                          </View>
+                        )}
                       </View>
-                      {effectiveLink && !done && (
+                      {manual ? (
+                        // 직접 체크하는 항목(f1): 정상/이상을 골라야 완료. 완료 뒤 다시 누르면 체크와 결과를 함께 푼다
+                        <Button
+                          label={done ? '완료' : '결과 고르기'}
+                          variant={done ? 'soft' : 'primary'}
+                          compact
+                          block={false}
+                          icon={done ? 'checkmark' : undefined}
+                          onPress={() => toggle(task.id)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: done }}
+                          accessibilityLabel={`${task.title} 체크`}
+                        />
+                      ) : done ? (
+                        <View style={s.doneBox} accessibilityLabel={`${task.title} ${auto ? '기록으로 완료' : '완료'}`}>
+                          <Ionicons name="checkmark-circle" size={24} color={Semantic.colorBrand} />
+                          <Text style={s.doneText}>완료</Text>
+                        </View>
+                      ) : effectiveLink ? (
                         <Button
                           label={effectiveLink === '/(tabs)/cctv' ? '확인하기' : '기록하기'}
-                          variant="soft"
+                          compact
                           block={false}
                           onPress={goLink}
                           accessibilityLabel={`${task.title} ${linkLabel}`}
                         />
-                      )}
+                      ) : null}
                     </View>
                     <View style={s.taskBody}>
                       <Text style={s.taskDesc}>{task.desc}</Text>
@@ -413,6 +413,12 @@ export default function ChecklistScreen() {
                       )}
                       {noCctv && !done && (
                         <Text style={s.cctvOffHint}>CCTV가 연동되지 않았습니다. 화면 사진으로 증빙을 남겨주세요.</Text>
+                      )}
+                      {manual && effectiveLink && !done && (
+                        <TouchableOpacity style={s.textLink} onPress={goLink} accessibilityRole="button" accessibilityLabel={`${task.title} ${linkLabel}`}>
+                          <Text style={s.textLinkText}>{linkLabel}</Text>
+                          <Ionicons name="chevron-forward" size={18} color={Semantic.colorBrand} />
+                        </TouchableOpacity>
                       )}
                       {task.penalty && !done && (
                         <Text style={s.penaltyText}>
@@ -557,44 +563,40 @@ const baseS = StyleSheet.create({
 
   tabWrap: { paddingHorizontal: Spacing.s4, paddingBottom: Spacing.s3 },
 
-  // 상태 카드
-  progressCard: { gap: Spacing.s3, paddingTop: Spacing.s6 },
-  statusTitle: { fontSize: Typography.h2Size, lineHeight: Typography.h2Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.4 },
-  progressRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  progressLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgMuted },
-  bar:     { height: 12, backgroundColor: Semantic.borderDefault, borderRadius: Radius.pill, overflow: 'hidden' },
-  barFill: { height: '100%', borderRadius: Radius.pill, backgroundColor: Semantic.colorBrand },
+  // 상태 카드(03 "만보기")
+  progressCard: { gap: Spacing.s3 },
+  progressTitle: { fontSize: Typography.h3Size, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s4 },
+  statusTitle: { fontSize: Typography.h2Size + 1, lineHeight: 32, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.4 },
+  progressLabel: { fontSize: Typography.captionSize + 1, lineHeight: 24, color: Semantic.fgSubtle },
   riskRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  riskText: { flex: 1, fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusCaution, fontWeight: '700' },
+  riskText: { flex: 1, fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusCaution, fontWeight: '600' },
 
-  // 카테고리 & 항목
+  // 구역 & 항목(03 카드)
   section:       { gap: Spacing.s2 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s2, paddingHorizontal: Spacing.s1, paddingTop: Spacing.s2 },
-  sectionLabel:  { fontSize: Typography.h3Size, lineHeight: Typography.h3Line, fontWeight: '800', color: Semantic.fgDefault, flex: 1 },
-  sectionCount:  { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgSubtle },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s2, paddingHorizontal: Spacing.s1, paddingTop: Spacing.s3 },
+  sectionLabel:  { fontSize: Typography.h3Size, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault, flex: 1 },
+  sectionCount:  { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgSubtle },
 
-  taskRow: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, padding: Spacing.s4, gap: Spacing.s2 },
-  taskHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3 },
-  checkHit: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -6 },
-  check: {
-    width: 32, height: 32, borderRadius: 16, borderWidth: 2,
-    borderColor: Semantic.fgPlaceholder,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  checkDone: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
+  taskRow: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s4, gap: Spacing.s2 },
+  taskHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 52 },
+  taskEmoji: { fontSize: 32, width: 40, textAlign: 'center' },
   taskTitleBox: { flex: 1, gap: 4 },
   taskTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  taskTitle:    { fontSize: Typography.bodySize, lineHeight: 26, fontWeight: '800', color: Semantic.fgDefault },
-  doneText:     { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.colorBrand },
-  taskBody:     { paddingLeft: 50, gap: 4 },
+  taskTitle:    { fontSize: Typography.bodySize + 1, lineHeight: 27, fontWeight: '600', color: Semantic.fgDefault, letterSpacing: -0.3 },
+  doneBox: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: 4 },
+  doneText:     { fontSize: Typography.captionSize + 1, fontWeight: '700', color: Semantic.colorBrand },
+  taskBody:     { paddingLeft: 52, gap: 4 },
   taskDesc:     { fontSize: Typography.captionSize, color: Semantic.fgSubtle, lineHeight: 24 },
-  penaltyText:  { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusDanger, fontWeight: '700' },
+  penaltyText:  { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.statusDanger, fontWeight: '600' },
   penaltyNoteText: { fontSize: 14, lineHeight: 20, color: Semantic.fgSubtle },
   mandatoryBadge: {
     backgroundColor: Semantic.statusCautionBg,
-    paddingHorizontal: 8, paddingVertical: 2, borderRadius: Radius.pill,
+    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6,
   },
-  mandatoryText: { fontSize: 14, fontWeight: '800', color: Semantic.statusCaution },
+  mandatoryText: { fontSize: 14, fontWeight: '700', color: Semantic.statusCaution },
+  textLink: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, alignSelf: 'flex-start' },
+  textLinkText: { fontSize: Typography.captionSize + 1, fontWeight: '700', color: Semantic.colorBrand },
 
   // 정상/이상 결과
   resultBadge: { alignSelf: 'flex-start', marginTop: 6, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 12, paddingVertical: 4 },
