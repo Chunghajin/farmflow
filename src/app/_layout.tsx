@@ -14,14 +14,15 @@ if (typeof document !== 'undefined') {
     s.textContent = '* { word-break: keep-all; overflow-wrap: break-word; }';
     document.head.appendChild(s);
   }
-  // 글꼴: Pretendard(SIL OFL 1.1, 무료). 화면에 나온 글자 조각만 받는 동적 서브셋을 버전 고정으로 쓴다(2026-11-30 UI 개편 2차).
+  // 글꼴: Pretendard v1.3.9(SIL OFL 1.1, 무료)를 앱에 넣었다(public/fonts/pretendard, 라이선스 LICENSE.txt). 외부 CDN 없이 같은 주소에서 받는다.
+  // 화면에 나온 글자 조각만 받는 동적 서브셋(woff2 92개, 모두 3MB 중 필요한 것만)이다(2026-11-30 UI 개편 2차).
   // RN Web은 글자(Text)에 css-text-* 클래스로 시스템 글꼴을 준다. 그 클래스에만 Pretendard를 덮어쓰므로,
   // 인라인으로 font-family를 주는 아이콘(ionicons)과 fontFamily를 따로 지정한 글자(r-fontFamily-*, 예: 확인 코드 고정폭)는 그대로다.
   if (!document.getElementById('__ff_font')) {
     const l = document.createElement('link');
     l.id = '__ff_font';
     l.rel = 'stylesheet';
-    l.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css';
+    l.href = '/fonts/pretendard/pretendardvariable-dynamic-subset.css';
     document.head.appendChild(l);
     const f = document.createElement('style');
     f.id = '__ff_font_rule';
