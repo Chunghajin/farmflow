@@ -4,7 +4,7 @@ import { isAllowedPushEndpoint } from '../_shared/urls.ts';
 
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY')!;
 const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY')!;
-const VAPID_SUBJECT = 'mailto:ook1119@yonsei.ac.kr';
+const VAPID_SUBJECT = 'mailto:ethajin1203@yonsei.ac.kr';
 
 // ─── VAPID JWT (ES256) ──────────────────────────────────────────────────────
 
