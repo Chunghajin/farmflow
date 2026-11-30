@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Linking } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { Semantic, Typography, Spacing } from '../lib/theme';
+import { useScaledStyles } from '../lib/font-size';
+import { ScreenHeader, AccordionItem, Button } from '../components/common/ui';
 
 const FAQS = [
   {
@@ -32,124 +33,55 @@ const FAQS = [
   },
 ];
 
+// 도움말(2026-11-30 개편): 흰 화면에 질문 목록, 누르면 아래로 답이 펼쳐진다
 export default function HelpScreen() {
+  const styles = useScaledStyles(baseStyles);
   const router = useRouter();
   const [openIdx, setOpenIdx] = useState<number | null>(null);
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>도움말</Text>
-        <View style={{ width: 44 }} />
-      </View>
+      <ScreenHeader title="자주 묻는 질문" onBack={() => router.back()} />
 
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {FAQS.map((faq, i) => {
-          const open = openIdx === i;
-          return (
-            <TouchableOpacity
-              key={i}
-              style={[styles.item, Shadow.sm]}
-              onPress={() => setOpenIdx(open ? null : i)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.itemHeader}>
-                <Text style={styles.question}>{faq.q}</Text>
-                <Ionicons
-                  name={open ? 'chevron-up' : 'chevron-down'}
-                  size={20}
-                  color={Semantic.fgSubtle}
-                />
-              </View>
-              {open && (
-                <Text style={styles.answer}>{faq.a}</Text>
-              )}
-            </TouchableOpacity>
-          );
-        })}
+        {FAQS.map((faq, i) => (
+          <AccordionItem
+            key={i}
+            title={faq.q}
+            open={openIdx === i}
+            onToggle={() => setOpenIdx(openIdx === i ? null : i)}
+          >
+            <Text style={styles.answer}>{faq.a}</Text>
+          </AccordionItem>
+        ))}
 
-        <TouchableOpacity
-          style={styles.contactBtn}
-          onPress={() => Linking.openURL('mailto:ook1119@yonsei.ac.kr')}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="mail-outline" size={20} color={Semantic.colorBrand} />
-          <Text style={styles.contactText}>이메일로 문의하기</Text>
-        </TouchableOpacity>
+        <View style={styles.contact}>
+          <Text style={styles.contactLabel}>찾는 답이 없나요?</Text>
+          <Button
+            label="이메일로 문의하기"
+            icon="mail-outline"
+            variant="soft"
+            onPress={() => Linking.openURL('mailto:ook1119@yonsei.ac.kr')}
+          />
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Semantic.bgCanvas },
-
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.s4,
-    paddingVertical: Spacing.s3,
-    borderBottomWidth: 1,
-    borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
-  },
-  backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontSize: Typography.h3Size, fontWeight: '700', color: Semantic.fgDefault },
-
+const baseStyles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: Semantic.bgSurface },
   scroll: { flex: 1 },
-  content: { padding: Spacing.s5, gap: Spacing.s3, paddingBottom: Spacing.s10 },
-
-  item: {
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    padding: Spacing.s4,
-  },
-  itemHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.s3,
-  },
-  question: {
-    flex: 1,
-    fontSize: Typography.bodySize,
-    fontWeight: '600',
-    color: Semantic.fgDefault,
-    lineHeight: Typography.bodyLine,
-  },
+  content: { paddingHorizontal: Spacing.s5, paddingTop: Spacing.s2, paddingBottom: Spacing.s10 },
   answer: {
-    fontSize: Typography.captionSize,
-    color: Semantic.fgMuted,
-    lineHeight: Typography.captionLine + 2,
-    marginTop: Spacing.s3,
-    paddingTop: Spacing.s3,
-    borderTopWidth: 1,
-    borderTopColor: Semantic.hairline,
-  },
-
-  contactBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.s2,
-    paddingVertical: Spacing.s4,
-    borderRadius: Radius.md,
-    borderWidth: 1.5,
-    borderColor: Semantic.colorBrand,
-    backgroundColor: Semantic.bgSurface,
-    marginTop: Spacing.s2,
-  },
-  contactText: {
     fontSize: Typography.bodySize,
-    fontWeight: '600',
-    color: Semantic.colorBrand,
+    lineHeight: 30,
+    color: Semantic.fgMuted,
   },
+  contact: { marginTop: Spacing.s8, gap: Spacing.s3 },
+  contactLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
 });
