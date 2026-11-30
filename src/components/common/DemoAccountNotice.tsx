@@ -14,7 +14,7 @@ export default function DemoAccountNotice({ dark = false, style }: { dark?: bool
   if (!isDemo) return null;
   return (
     <View style={[st.box, dark && st.boxDark, style]} accessibilityRole="alert">
-      <Ionicons name="people-outline" size={18} color={dark ? '#fff' : Semantic.statusCaution} />
+      <Ionicons name="people-outline" size={18} color={dark ? Semantic.fgOnBrand : Semantic.statusCaution} />
       <Text style={[st.text, dark && st.textDark]}>{DEMO_NOTICE}</Text>
     </View>
   );
@@ -23,10 +23,10 @@ export default function DemoAccountNotice({ dark = false, style }: { dark?: bool
 const st = StyleSheet.create({
   box: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.s2,
-    backgroundColor: Semantic.statusCautionBg, borderRadius: Radius.md,
-    paddingHorizontal: Spacing.s3, paddingVertical: Spacing.s2,
+    backgroundColor: Semantic.statusCautionBg, borderRadius: Radius.sm,
+    paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s3,
   },
-  boxDark: { backgroundColor: 'rgba(0,0,0,0.6)' },
-  text: { flex: 1, fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.statusCaution, lineHeight: 20 },
-  textDark: { color: '#fff' },
+  boxDark: { backgroundColor: Semantic.overlay },
+  text: { flex: 1, fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.statusCaution, lineHeight: 22 },
+  textDark: { color: Semantic.fgOnBrand },
 });

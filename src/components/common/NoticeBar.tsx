@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useScaledStyles } from '../../lib/font-size';
 import { Ionicons } from '@expo/vector-icons';
-import { Semantic, Typography } from '../../lib/theme';
+import { Semantic, Typography, Radius } from '../../lib/theme';
 
 type Props = {
   items: { title: string }[];
@@ -25,7 +25,7 @@ export default function NoticeBar({ items = [], onMore }: Props) {
   return (
     <TouchableOpacity onPress={onMore} style={styles.container} activeOpacity={0.8}>
       <View style={styles.iconBox}>
-        <Ionicons name="megaphone" size={18} color={Semantic.fgOnGov} />
+        <Ionicons name="megaphone-outline" size={20} color={Semantic.colorBrand} />
       </View>
       <View style={styles.textBox}>
         <Text style={styles.label}>공지사항</Text>
@@ -33,7 +33,7 @@ export default function NoticeBar({ items = [], onMore }: Props) {
       </View>
       <View style={styles.more}>
         <Text style={styles.moreText}>더보기</Text>
-        <Ionicons name="chevron-forward" size={14} color={Semantic.colorGov} />
+        <Ionicons name="chevron-forward" size={18} color={Semantic.fgSubtle} />
       </View>
     </TouchableOpacity>
   );
@@ -47,15 +47,14 @@ const baseStyles = StyleSheet.create({
     minHeight: 56,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: Semantic.colorGovSoft,
-    borderBottomWidth: 1,
-    borderBottomColor: '#D0E1F8',
+    backgroundColor: Semantic.bgSurface,
+    borderRadius: Radius.md,
   },
   iconBox: {
     width: 36,
     height: 36,
-    borderRadius: 8,
-    backgroundColor: Semantic.colorGov,
+    borderRadius: 18,
+    backgroundColor: Semantic.colorBrandSoft,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -65,13 +64,12 @@ const baseStyles = StyleSheet.create({
     minWidth: 0,
   },
   label: {
-    fontSize: 13,
+    fontSize: Typography.captionSize,
     fontWeight: '700',
-    color: Semantic.colorGov,
-    letterSpacing: 0.2,
+    color: Semantic.colorBrand,
   },
   title: {
-    fontSize: Typography.labelSize - 1,
+    fontSize: Typography.labelSize,
     fontWeight: '600',
     color: Semantic.fgDefault,
     marginTop: 1,
@@ -83,8 +81,8 @@ const baseStyles = StyleSheet.create({
     flexShrink: 0,
   },
   moreText: {
-    fontSize: 14,
+    fontSize: Typography.captionSize,
     fontWeight: '600',
-    color: Semantic.colorGov,
+    color: Semantic.fgSubtle,
   },
 });
