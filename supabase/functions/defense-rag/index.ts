@@ -243,7 +243,11 @@ Deno.serve(async (req) => {
     const r = await generateDefenseAnswer(question, finalContext, grade, deadline);
 
     // provider·model: 실제로 답한 공급자·모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
-    return new Response(JSON.stringify({ answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade, retried, docCount: rows.length }), {
+    return new Response(JSON.stringify({
+      answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade, retried, docCount: rows.length,
+      // 답에 참고한 법령 조각(consultant-rag와 같은 형식). 화면은 "참고한 지침"으로 보여 준다(QA G, 2026-11-30)
+      sources: rows.map(d => ({ source: d.source, chunk: d.chunk })),
+    }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });
   } catch (e: any) {

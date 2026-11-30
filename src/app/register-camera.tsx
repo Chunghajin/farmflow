@@ -146,8 +146,9 @@ export default function RegisterCameraScreen() {
             <Ionicons name="information-circle" size={20} color={Semantic.statusInfo} />
             <Text style={styles.infoText}>
               {method === 'p2p'
-                ? 'DVR/NVR 뒷면이나 설정 메뉴에서 시리얼 번호를 확인해 주세요. 모르시면 FarmFlow 채팅으로 사진 보내주세요.'
-                : '공유기에서 포트포워딩이 설정된 경우에만 가능합니다. 모르시면 시리얼 번호 방식을 사용해 주세요.'}
+                // 용어 풀이를 붙이고, 앱에 없는 "FarmFlow 채팅" 안내는 뺐다(QA I, 2026-11-30)
+                ? 'CCTV 녹화기(DVR/NVR: 여러 카메라 영상을 모아 저장하는 상자) 뒷면 스티커나 설정 메뉴의 "시스템 정보"에서 시리얼 번호를 확인해 주세요. 시리얼 번호 방식(P2P: 제조사 서버를 거쳐 연결하는 방식)은 공유기 설정이 필요 없어요. 찾기 어려우면 CCTV를 설치한 업체에 시리얼 번호를 물어보세요.'
+                : 'IP 직접 연결(RTSP: 카메라 영상을 주소로 받아 보는 방식)은 공유기에 포트포워딩(밖에서 들어오는 연결을 녹화기로 넘겨 주는 설정)이 되어 있을 때만 됩니다. 잘 모르시면 시리얼 번호 방식을 쓰세요.'}
             </Text>
           </View>
 
@@ -211,10 +212,10 @@ export default function RegisterCameraScreen() {
                     autoCapitalize="characters"
                     autoCorrect={false}
                   />
-                  <Text style={styles.fieldHint}>DVR/NVR 뒷면 스티커 또는 설정 → 시스템 정보</Text>
+                  <Text style={styles.fieldHint}>녹화기(DVR/NVR) 뒷면 스티커 또는 설정 → 시스템 정보</Text>
                 </View>
                 <View style={[styles.fieldWrap, styles.fieldBorderTop]}>
-                  <Text style={styles.fieldLabel}>DVR 아이디</Text>
+                  <Text style={styles.fieldLabel}>녹화기(DVR) 아이디</Text>
                   <TextInput
                     style={styles.fieldInput}
                     placeholder="admin"
@@ -226,7 +227,7 @@ export default function RegisterCameraScreen() {
                   />
                 </View>
                 <View style={[styles.fieldWrap, styles.fieldBorderTop]}>
-                  <Text style={styles.fieldLabel}>DVR 비밀번호</Text>
+                  <Text style={styles.fieldLabel}>녹화기(DVR) 비밀번호</Text>
                   <TextInput
                     style={styles.fieldInput}
                     placeholder="비밀번호"

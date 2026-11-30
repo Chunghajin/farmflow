@@ -53,6 +53,8 @@ export default function HealthCheckScreen() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 저장을 눌렀을 때 고르지 않은 증상을 표시한다(QA F, 2026-11-30: 1개만 골라도 "건강 점검 완료!"가 떴다)
+  const [showMissing, setShowMissing] = useState(false);
 
   const hasSymptom = abnormalBehavior === 'yes' || appetiteLoss === 'yes' ||
     fever === 'yes' || cough === 'yes' || diarrhea === 'yes' || Number(deadCount) > 0;
@@ -63,8 +65,26 @@ export default function HealthCheckScreen() {
 
   const selectedBarn = barns.find(b => b.id === selectedBarnId);
 
+  const symptomRows: { label: string; value: YesNo; onChange: (v: YesNo) => void }[] = [
+    { label: '이상 행동', value: abnormalBehavior, onChange: setAbnormalBehavior },
+    { label: '식욕 저하', value: appetiteLoss, onChange: setAppetiteLoss },
+    { label: '발열', value: fever, onChange: setFever },
+    { label: '기침', value: cough, onChange: setCough },
+    { label: '설사', value: diarrhea, onChange: setDiarrhea },
+  ];
+  const missing = symptomRows.filter(r => r.value === null).map(r => r.label);
+  const markRestNormal = () => {
+    symptomRows.forEach(r => { if (r.value === null) r.onChange('no'); });
+    setError(null);
+  };
+
   const handleSave = async () => {
     if (!userId || saving) return;
+    if (missing.length > 0) {
+      setShowMissing(true);
+      setError(`아직 고르지 않은 항목이 있어요: ${missing.join(', ')}. 항목마다 '정상' 또는 '이상'을 골라 주세요.`);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -182,18 +202,20 @@ export default function HealthCheckScreen() {
           {/* 이상 증상 */}
           <View style={[s.card, Shadow.sm]}>
             <Text style={s.sectionLabel}>이상 증상 확인</Text>
-            {[
-              { label: '이상 행동', value: abnormalBehavior, onChange: setAbnormalBehavior },
-              { label: '식욕 저하', value: appetiteLoss, onChange: setAppetiteLoss },
-              { label: '발열', value: fever, onChange: setFever },
-              { label: '기침', value: cough, onChange: setCough },
-              { label: '설사', value: diarrhea, onChange: setDiarrhea },
-            ].map(({ label, value, onChange }) => (
-              <View key={label} style={s.checkRow}>
-                <Text style={s.checkLabel}>{label}</Text>
-                <YesNoToggle value={value as YesNo} onChange={onChange as (v: YesNo) => void} />
-              </View>
-            ))}
+            {symptomRows.map(({ label, value, onChange }) => {
+              const miss = showMissing && value === null;
+              return (
+                <View key={label} style={[s.checkRow, miss && s.checkRowMissing]}>
+                  <Text style={[s.checkLabel, miss && s.checkLabelMissing]}>{label}{miss ? ' (선택 필요)' : ''}</Text>
+                  <YesNoToggle value={value} onChange={v => { onChange(v); setError(null); }} />
+                </View>
+              );
+            })}
+            {missing.length > 0 && missing.length < symptomRows.length && (
+              <TouchableOpacity onPress={markRestNormal} style={s.restNormalBtn} activeOpacity={0.8}>
+                <Text style={s.restNormalText}>고르지 않은 {missing.length}개 모두 정상으로</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* 의심 증상 신고 — 이상 있을 때만 표시 */}
@@ -350,6 +372,10 @@ const s = StyleSheet.create({
 
   checkRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2 },
   checkLabel: { fontSize: Typography.bodySize, color: Semantic.fgDefault },
+  checkRowMissing: { backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.sm, paddingHorizontal: 6, marginHorizontal: -6 },
+  checkLabelMissing: { color: Semantic.statusDanger, fontWeight: '700' },
+  restNormalBtn: { alignSelf: 'flex-end', paddingVertical: 6 },
+  restNormalText: { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.colorBrand },
 
   toggleRow: { flexDirection: 'row', gap: 8 },
   toggleBtn: {

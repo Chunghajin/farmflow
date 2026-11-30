@@ -88,7 +88,8 @@ async function runDailyCheck(
       id: `engine-disinfect-${today}`,
       level: 2, type: 'nudge', isRead: false,
       title: '📋 오늘 소독기록 미작성',
-      body: '오늘 소독 기록이 없습니다. 역학조사관 방문 시 1일 누락도 감액 사유가 됩니다.',
+      // 감액 사유는 기록 누락이 아니라 소독 미실시(별표 2 제2호파목). send-push와 같은 문구(2026-11-30)
+      body: '오늘 소독 기록이 없어요. 소독을 하지 않으면 보상금이 감액될 수 있어요. 소독했다면 기록으로 남겨 두세요.',
       route: '/(tabs)/records',
       createdAt: new Date().toISOString(),
     });

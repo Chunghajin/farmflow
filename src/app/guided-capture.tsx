@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, Image, StatusBar, Animated, Modal,
+  ActivityIndicator, Image, StatusBar, Animated, Modal, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +13,8 @@ import { GUIDED_SITUATIONS, GuidedSituation, GuidedStep } from '../lib/guided-si
 import { uploadImage, createRecord, stampTxHash, fetchBarns } from '../lib/db';
 import type { Barn } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
+import { DEMO_NO_LOCATION } from '../lib/demo-account';
 
 // ─── Gyroscope Hook ──────────────────────────────────────────────────────────
 
@@ -192,13 +194,13 @@ function SealRectOverlay() {
   );
 }
 
-function GPSLocationOverlay({ gps }: { gps: { lat: number; lon: number } | null }) {
+function GPSLocationOverlay({ gps, isDemo }: { gps: { lat: number; lon: number } | null; isDemo?: boolean }) {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <View style={ov.gpsBadge}>
         <Ionicons name="location" size={14} color={Colors.lime500} />
         <Text style={ov.gpsText}>
-          {gps ? `${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}` : 'GPS 측위 중…'}
+          {isDemo ? DEMO_NO_LOCATION : gps ? `${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}` : 'GPS 측위 중…'}
         </Text>
       </View>
     </View>
@@ -206,8 +208,8 @@ function GPSLocationOverlay({ gps }: { gps: { lat: number; lon: number } | null 
 }
 
 function SituationOverlay({
-  step, beta, gps,
-}: { step: GuidedStep; beta: number | null; gps: { lat: number; lon: number } | null }) {
+  step, beta, gps, isDemo,
+}: { step: GuidedStep; beta: number | null; gps: { lat: number; lon: number } | null; isDemo?: boolean }) {
   switch (step.overlay) {
     case 'lime_grid': return <LimeGridOverlay />;
     case 'door_lock': return <DoorLockOverlay />;
@@ -222,7 +224,7 @@ function SituationOverlay({
     case 'ear_tag': return <EarTagOverlay />;
     case 'injection': return <InjectionOverlay />;
     case 'seal_rect': return <SealRectOverlay />;
-    case 'gps_location': return <GPSLocationOverlay gps={gps} />;
+    case 'gps_location': return <GPSLocationOverlay gps={gps} isDemo={isDemo} />;
     default: return null;
   }
 }
@@ -251,7 +253,7 @@ type Phase =
 
 export default function GuidedCaptureScreen() {
   const router = useRouter();
-  const { userId } = useAuth();
+  const { userId, isDemo } = useAuth();
   const { barnId } = useLocalSearchParams<{ barnId?: string }>();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
@@ -272,6 +274,7 @@ export default function GuidedCaptureScreen() {
   const [shooting, setShooting] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lon: number } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [permBlocked, setPermBlocked] = useState(false);   // 허용을 눌러도 권한이 없을 때 설정 안내
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(barnId ?? null);
   const [barns, setBarns] = useState<Barn[]>([]);
   const [barnPickerVisible, setBarnPickerVisible] = useState(false);
@@ -300,6 +303,7 @@ export default function GuidedCaptureScreen() {
   useEffect(() => {
     if (phase !== 'camera') return;
     if (step.overlay !== 'gps_location') return;
+    if (isDemo) return;   // 공개 데모 계정은 위치를 묻지도 저장하지도 않는다
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       p => setGps({ lat: p.coords.latitude, lon: p.coords.longitude }),
@@ -354,6 +358,7 @@ export default function GuidedCaptureScreen() {
 
   const getLocation = (): Promise<{ lat: number; lon: number } | null> =>
     new Promise(resolve => {
+      if (isDemo) return resolve(null);   // 데모 계정: 위치 저장 안 함
       if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve(null);
       navigator.geolocation.getCurrentPosition(
         p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
@@ -414,9 +419,21 @@ export default function GuidedCaptureScreen() {
         <View style={s.permBox}>
           <Ionicons name="camera-outline" size={64} color="#fff" />
           <Text style={s.permText}>카메라 권한이 필요합니다</Text>
-          <TouchableOpacity style={s.permBtn} onPress={requestPermission}>
+          <TouchableOpacity style={s.permBtn} onPress={async () => { const r = await requestPermission(); if (!r.granted) setPermBlocked(true); }}>
             <Text style={s.permBtnText}>권한 허용하기</Text>
           </TouchableOpacity>
+          {/* 가이드 촬영은 단계마다 카메라로 찍는다. 카메라를 쓸 수 없으면 일반 촬영 화면의 "갤러리에서 사진 고르기"로(QA D) */}
+          <TouchableOpacity style={s.permAltBtn} onPress={() => router.replace('/camera' as any)}>
+            <Ionicons name="images" size={18} color="#fff" />
+            <Text style={s.permAltText}>갤러리 사진 올리기 화면으로</Text>
+          </TouchableOpacity>
+          {permBlocked && (
+            <Text style={s.permGuideText}>
+              {Platform.OS === 'web'
+                ? '카메라를 쓸 수 없어요.\n· 아이폰: 설정 → Safari(홈 화면 앱이면 설정 → 팜플) → 카메라 → 허용\n· 안드로이드: 주소창 왼쪽 자물쇠 → 카메라 → 허용'
+                : '카메라를 쓸 수 없어요. 휴대폰 설정 → 애플리케이션 → 권한 → 카메라를 허용해 주세요.'}
+            </Text>
+          )}
         </View>
       </View>
     );
@@ -437,6 +454,7 @@ export default function GuidedCaptureScreen() {
           </View>
         </View>
         <ScrollView contentContainerStyle={s.selectList} showsVerticalScrollIndicator={false}>
+          <DemoAccountNotice />
           {GUIDED_SITUATIONS.map((sit, i) => (
             <TouchableOpacity
               key={sit.id}
@@ -484,7 +502,8 @@ export default function GuidedCaptureScreen() {
         {consentModal}
 
         {/* Situation overlay */}
-        <SituationOverlay step={step} beta={beta} gps={gps} />
+        <SituationOverlay step={step} beta={beta} gps={gps} isDemo={isDemo} />
+        <DemoAccountNotice dark style={s.demoNotice} />
 
         {/* Top bar */}
         <SafeAreaView edges={['top']} style={s.topBar}>
@@ -864,7 +883,14 @@ const s = StyleSheet.create({
   permText: { fontSize: 18, color: '#fff', textAlign: 'center' },
   permBtn: { backgroundColor: BLUE, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 14 },
   permBtnText: { fontSize: 18, fontWeight: '700', color: '#fff' },
+  permAltBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 12, paddingHorizontal: 20, paddingVertical: 12,
+  },
+  permAltText: { fontSize: 16, fontWeight: '700', color: '#fff' },
+  permGuideText: { fontSize: 14, color: 'rgba(255,255,255,0.85)', lineHeight: 21, paddingHorizontal: 24, textAlign: 'center' },
 
+  demoNotice: { position: 'absolute', top: 96, left: 16, right: 16 },
   stepDots: {
     flexDirection: 'row', justifyContent: 'center', gap: 8,
     position: 'absolute', top: 80, left: 0, right: 0,

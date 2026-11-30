@@ -1,10 +1,11 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { asksAboutFarm, buildConsultantPrompt, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { normalizeLawText } from '../_shared/grounding.ts';
+import { mergeDocRows, pickDocRows, type DocRow } from '../_shared/doc-merge.ts';
 import {
-  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible,
+  AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible, savedManualCheckedIds,
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
@@ -205,7 +206,9 @@ async function toolFarmProfile(userId: string): Promise<{ text: string; kinds: S
 // 완료 판정: form_data.checklist_item이 있으면 그 항목만, 없으면 기록 type 매핑(_shared/checklist.ts)
 // 축종 필터: 사용자 축종에 해당하는 항목만. 근로자 항목은 고용 여부를 앱 기기에만 저장하므로 제외(앱 기본값과 같음)
 function toolChecklist(rows: RecordRow[], kinds: Set<string> | null, now: Date): string {
+  // 기록으로 자동 판정한 항목 + 체크리스트 화면에서 직접 체크하고 저장한 항목(CCTV 정상 작동 확인 등)
   const done = computeAutoCheckedIds(rows, now, KST_OFFSET_MIN);
+  for (const id of savedManualCheckedIds(rows, now, KST_OFFSET_MIN)) done.add(id);
   const vehicleNone = hasVehicleNoneToday(rows, now, KST_OFFSET_MIN);
   const visible = CHECK_TASKS.filter(t => isTaskVisible(t, { hasWorkers: false, vehicleNone, farmKinds: kinds }));
 
@@ -255,19 +258,61 @@ const PRIORITY_TITLES = [...CHECK_TASKS]
 // v6: 3 → 5. q07 정답 청크(구제역 SOP 2.10.6 소독조 2~3일 교체)가 상위 3개 밖이었다(2026-11-29). 기준값 거름은 그대로
 const VECTOR_MATCH_COUNT = 5;
 
-async function toolVectorSearch(query: string): Promise<{ text: string; sources: Source[] }> {
+// v10: 보상금 질문은 COMPENSATION_QUERIES로 더 검색해 합친다(중복 제거, 유사도 순 — _shared/doc-merge.ts). 합친 뒤 최대 개수
+const VECTOR_MATCH_LIMIT_EXPANDED = 11;   // 질문 5 + 검색 문장 1 + 키워드 5. 조각 하나 약 500자라 프롬프트 상한(16,000자) 안
+
+async function searchRows(query: string): Promise<DocRow[]> {
   const embedding = await embedQuery(query);
   const { data, error } = await adminClient().rpc('search_legal_docs', {
     query_embedding: embedding,
     match_count: VECTOR_MATCH_COUNT,
   });
-  if (error || !data || data.length === 0) return { text: '', sources: [] };
+  if (error || !data) return [];
+  return (data as any[]).map(row => ({
+    id: row.id ?? null, source: String(row.source ?? ''), chunk: String(row.chunk ?? ''), similarity: Number(row.similarity ?? 0),
+  }));
+}
+
+// 조문 문구 문자열 검색: 문구마다 가장 앞(id 순) 조각 하나. 유사도가 없으므로 기준값으로 두어 거르지 않게 한다
+async function keywordRows(sourceLike: string, phrase: string, similarity: number): Promise<DocRow[]> {
+  const { data, error } = await adminClient()
+    .from('legal_docs')
+    .select('id, source, chunk')
+    .ilike('source', sourceLike)
+    .ilike('chunk', `%${phrase}%`)
+    .order('id', { ascending: true })
+    .limit(1);
+  if (error || !data) return [];
+  return (data as any[]).map(row => ({ id: row.id ?? null, source: String(row.source ?? ''), chunk: String(row.chunk ?? ''), similarity }));
+}
+
+// extraQueries: 같이 검색할 문장, keywords: 조문 문구 문자열 검색(둘 다 실패해도 질문 검색 결과로 답한다).
+// 질문 검색이 실패하면 오류를 그대로 던진다
+async function toolVectorSearch(
+  query: string, extraQueries: readonly string[] = [], keywords: readonly string[] = [], keywordSourceLike = '%',
+): Promise<{ text: string; sources: Source[] }> {
+  const soft = <T,>(p: Promise<T[]>, what: string) => p.catch(e => {
+    if (isRateLimitError(e)) throw e;
+    console.error(`[consultant-rag] ${what} 실패: ${e?.message ?? e}`);
+    return [] as T[];
+  });
+  const [main, ...extra] = await Promise.all([
+    searchRows(query),
+    ...extraQueries.map(q => soft(searchRows(q), '추가 검색')),
+    ...keywords.map(k => soft(keywordRows(keywordSourceLike, k, minSimilarity()), '조문 문구 검색')),
+  ]);
+  const data = extra.length ? mergeDocRows(main, ...extra) : main;
+  if (data.length === 0) return { text: '', sources: [] };
   const threshold = minSimilarity();
-  const kept = (data as any[]).filter(row => Number(row.similarity) >= threshold);
+  // 추가 검색 문장마다 1순위는 남기고 나머지는 유사도 순(pickDocRows). 추가 검색이 없으면 예전과 같다
+  const kept = extra.length
+    ? pickDocRows([main, ...extra], VECTOR_MATCH_LIMIT_EXPANDED, threshold)
+    : data.filter(row => row.similarity >= threshold).slice(0, VECTOR_MATCH_COUNT);
   console.log(JSON.stringify({ rag_vector: {
     threshold,
-    kept: kept.map(r => Number(Number(r.similarity).toFixed(4))),
-    dropped: (data as any[]).filter(r => Number(r.similarity) < threshold).map(r => Number(Number(r.similarity).toFixed(4))),
+    expanded: extraQueries.length,
+    kept: kept.map(r => Number(r.similarity.toFixed(4))),
+    dropped: data.filter(r => r.similarity < threshold).map(r => Number(r.similarity.toFixed(4))),
   } }));
   if (kept.length === 0) return { text: '', sources: [] };
   const sources: Source[] = kept.map(row => ({
@@ -388,7 +433,8 @@ Deno.serve(async (req) => {
     // 지침 검색은 항상 (유사도 기준값으로 거른다). planResult.useVector는 기록 조회 판단에만 쓰인다
     {
       // 항상 실행하므로, 임베딩 한도(하루 1,000건) 등으로 실패해도 답변 전체를 막지 않고 지침 없이 답한다
-      promises.push(toolVectorSearch(question).then(r => {
+      const comp = asksAboutCompensation(question);
+      promises.push(toolVectorSearch(question, comp ? COMPENSATION_QUERIES : [], comp ? COMPENSATION_KEYWORDS : [], COMPENSATION_SOURCE_LIKE).then(r => {
         if (r.text) toolResults.vector = r.text;
         sources = r.sources;
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));

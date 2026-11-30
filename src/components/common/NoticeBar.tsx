@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useScaledStyles } from '../../lib/font-size';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Typography } from '../../lib/theme';
 
@@ -9,6 +10,7 @@ type Props = {
 };
 
 export default function NoticeBar({ items = [], onMore }: Props) {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const [idx, setIdx] = useState(0);
 
   useEffect(() => {
@@ -37,7 +39,7 @@ export default function NoticeBar({ items = [], onMore }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',

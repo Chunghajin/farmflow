@@ -3,9 +3,10 @@ import { kstDateString } from '../lib/kst';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ActivityIndicator, Modal, TextInput, FlatList, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../lib/auth';
+import DemoAccountNotice from '../components/common/DemoAccountNotice';
 import { uploadImage, createRecord, stampTxHash, fetchBarns, type RecordFormData } from '../lib/db';
 import { useNotifStore } from '../lib/notification-store';
 import { getCaptureUri, getCaptureBase64, getCaptureBarnId, getCaptureChecklistItem, clearCaptureUri } from '../lib/capture-store';
@@ -19,6 +20,7 @@ const TYPES = [
   { key: '접종',   icon: 'medkit',       title: '예방 접종'       },
   { key: '점검',   icon: 'alert-circle', title: '시설 점검'       },
   { key: '긴급',   icon: 'warning',      title: '긴급 방역'       },
+  { key: '교육',   icon: 'school',       title: '방역 교육'       },   // 교육 관리 → 교육 현장 사진(QA C, 2026-11-30)
 ] as const;
 
 type TypeKey = typeof TYPES[number]['key'];
@@ -63,15 +65,18 @@ const TYPE_TO_ITEMS: Partial<Record<TypeKey, string[]>> = {
 
 export default function CapturedScreen() {
   const router = useRouter();
-  const { userId } = useAuth();
+  const { userId, isDemo } = useAuth();
   const upsertNotif = useNotifStore(s => s.upsertNotif);
   const [uri] = useState<string | null>(() => getCaptureUri());
   const [base64] = useState<string | null>(() => getCaptureBase64());
   const [storeChecklistItem] = useState<string | null>(() => getCaptureChecklistItem());
   const [checklistItem, setChecklistItem] = useState<string | null>(() => getCaptureChecklistItem());
+  const { type: typeParam } = useLocalSearchParams<{ type?: string }>();
   const [selectedType, setSelectedType] = useState<TypeKey>(() => {
     const item = getCaptureChecklistItem();
-    return (item && ITEM_TO_TYPE[item]) ? ITEM_TO_TYPE[item] : '소독';
+    if (item && ITEM_TO_TYPE[item]) return ITEM_TO_TYPE[item];
+    if (typeParam && TYPES.some(t => t.key === typeParam)) return typeParam as TypeKey;
+    return '소독';
   });
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(() => getCaptureBarnId());
   const [barns, setBarns] = useState<Barn[]>([]);
@@ -117,6 +122,7 @@ export default function CapturedScreen() {
 
   const getLocation = (): Promise<{ lat: number; lon: number } | null> =>
     new Promise(resolve => {
+      if (isDemo) return resolve(null);   // 공개 데모 계정은 위치를 묻지도 저장하지도 않는다
       if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve(null);
       navigator.geolocation.getCurrentPosition(
         pos => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
@@ -195,7 +201,7 @@ export default function CapturedScreen() {
           <Text style={styles.successSub}>방역 기록이 저장되었습니다.</Text>
           <View style={styles.hashBadge}>
             <Ionicons name="shield-checkmark" size={18} color={Semantic.colorGov} />
-            <Text style={styles.hashBadgeText}>기록 확인 코드(SHA-256) 저장됨</Text>
+            <Text style={styles.hashBadgeText}>기록 확인 코드 저장됨</Text>
           </View>
           <TouchableOpacity style={styles.homeBtn} onPress={() => router.replace('/(tabs)')} activeOpacity={0.85}>
             <Text style={styles.homeBtnText}>홈으로 이동 ({count}초 후)</Text>
@@ -216,6 +222,7 @@ export default function CapturedScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <DemoAccountNotice />
         {/* 체크리스트 컨텍스트 배너 */}
         {checklistItem && ITEM_LABELS[checklistItem] && (
           <View style={styles.checklistBanner}>

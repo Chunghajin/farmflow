@@ -11,6 +11,8 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
 import { PdfViewer } from '../components/common/PdfViewer';
 import { qrSvg } from '../lib/qr-svg';
 import { signImageRef, SIGNED_URL_TTL_PRINT } from '../lib/storage-image';
+import { useAuth } from '../lib/auth';
+import { DEMO_NO_LOCATION } from '../lib/demo-account';
 
 // 기록 확인 코드(tx_hash)가 실제로 확인하는 것 (Codex 검수 #4, 2026-11-29)
 //   SHA-256(기록 ID | 저장 시각 | 사진 주소). 사진 주소는 records.image_url에 저장된 문자열 그대로다
@@ -26,7 +28,7 @@ const HASH_LIMITS = '사진 파일 내용과 기록 종류·메모·양식 내�
 // QR은 앱 안에서 SVG로 만든다(src/lib/qr-svg.ts). 예전에는 api.qrserver.com에 QR 내용(기록 ID·시각·해시·위치)을 보냈다
 
 // photoUrl: 문서를 열기 직전에 받은 서명 URL(1시간). 사진 주소는 QR·본문 글자에는 넣지 않는다
-function buildCertHtml(record: DbRecord, hashMatch: boolean | null, photoUrl: string | null): string {
+function buildCertHtml(record: DbRecord, hashMatch: boolean | null, photoUrl: string | null, isDemo = false): string {
   const issueDate = new Date().toLocaleString('ko-KR', {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -40,9 +42,12 @@ function buildCertHtml(record: DbRecord, hashMatch: boolean | null, photoUrl: st
     ? `${record.tx_hash.slice(0, 16)} ${record.tx_hash.slice(16, 32)}\n${record.tx_hash.slice(32, 48)} ${record.tx_hash.slice(48)}`
     : '(해시 생성 중)';
 
-  const locationStr = (record.lat && record.lon)
-    ? `${record.lat.toFixed(6)}°N, ${record.lon.toFixed(6)}°E`
-    : '위치 정보 없음';
+  // 공개 데모 계정은 위치를 저장하지 않는다(2026-11-30). 예전 데모 기록에 좌표가 남아 있어도 보여 주지 않는다
+  const locationStr = isDemo
+    ? DEMO_NO_LOCATION
+    : (record.lat && record.lon)
+      ? `${record.lat.toFixed(6)}°N, ${record.lon.toFixed(6)}°E`
+      : '위치 정보 없음';
 
   const qrData = [
     `[팜플 방역기록 확인]`,
@@ -218,6 +223,7 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
 
 export default function AuthenticityReportScreen() {
   const router = useRouter();
+  const { isDemo } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [record, setRecord] = useState<DbRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -232,7 +238,7 @@ export default function AuthenticityReportScreen() {
   }, [id]);
 
   const handleFetchGps = async () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation || !record) return;
+    if (isDemo || typeof navigator === 'undefined' || !navigator.geolocation || !record) return;
     setGpsLoading(true);
     setGpsError(null);
     try {
@@ -280,7 +286,7 @@ export default function AuthenticityReportScreen() {
     if (!record) return;
     // 비공개 버킷: 문서용 사진은 인쇄할 시간을 고려해 1시간짜리 서명 URL을 열기 직전에 받는다
     const photoUrl = await signImageRef(record.image_url, SIGNED_URL_TTL_PRINT).catch(() => null);
-    const html = buildCertHtml(record, hashMatch, photoUrl);
+    const html = buildCertHtml(record, hashMatch, photoUrl, isDemo);
     if (Platform.OS === 'web') { setPdfHtml(html); return; }
   };
 
@@ -305,7 +311,7 @@ export default function AuthenticityReportScreen() {
   }
 
   const hasHash = !!record.tx_hash;
-  const hasLoc  = record.lat != null && record.lon != null;
+  const hasLoc  = !isDemo && record.lat != null && record.lon != null;
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -347,8 +353,8 @@ export default function AuthenticityReportScreen() {
           <Text style={styles.cardTitle}>문서에 담기는 내용</Text>
           {[
             { ok: true,           icon: 'document-text', label: '기록 종류 · 날짜 · 시각' },
-            { ok: hasHash,        icon: 'finger-print',  label: '기록 확인 코드 (SHA-256)' },
-            { ok: hasLoc,         icon: 'location',      label: hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: true },
+            { ok: hasHash,        icon: 'finger-print',  label: '기록 확인 코드 (기록 ID·저장 시각·사진 주소로 계산한 값)' },
+            { ok: hasLoc,         icon: 'location',      label: isDemo ? `촬영 위치 (${DEMO_NO_LOCATION})` : hasLoc ? `촬영 위치 (${record.lat!.toFixed(4)}°N, ${record.lon!.toFixed(4)}°E)` : '촬영 위치 (GPS 정보 없음)', isGps: !isDemo },
             { ok: true,           icon: 'qr-code',       label: 'QR코드 (스캔하면 기록 내용 확인)' },
             { ok: !!record.image_url, icon: 'camera',    label: '방역 사진' },
             { ok: true,           icon: 'pencil',        label: '서명란 (담당 공무원 · 농장주)' },
@@ -392,12 +398,12 @@ export default function AuthenticityReportScreen() {
         {/* 해시 전체 표시 */}
         {hasHash && (
           <View style={[styles.hashCard, Shadow.sm]}>
-            <Text style={styles.cardTitle}>기록 확인 코드 (SHA-256)</Text>
+            <Text style={styles.cardTitle}>기록 확인 코드</Text>
             <View style={styles.hashBox}>
               <Text style={styles.hashText}>{record.tx_hash}</Text>
             </View>
             <Text style={styles.hashDesc}>
-              기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요. 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
+              기록을 저장할 때 {HASH_SCOPE}로 계산해 둔 값이에요(계산 방식 이름: SHA-256). 이 화면에서 같은 방식으로 다시 계산해 저장된 값과 같은지 확인합니다.
             </Text>
             <Text style={styles.hashDesc}>{HASH_LIMITS}</Text>
           </View>

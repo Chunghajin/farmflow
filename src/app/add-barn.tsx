@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  Alert, KeyboardAvoidingView, Platform, ScrollView,
+  KeyboardAvoidingView, Platform, ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -31,18 +31,21 @@ export default function AddBarnScreen() {
   const [address,   setAddress]   = useState('');
   const [farmCode,  setFarmCode]  = useState('');
   const [saving,    setSaving]    = useState(false);
+  // 입력 안내는 화면 안에 보여 준다. Alert.alert는 웹에서 뜨지 않아 이름을 비우면 아무 반응이 없어 보였다(QA J, 2026-11-30)
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleSave = async () => {
     if (!name.trim()) {
-      Alert.alert('이름 입력 필요', '축사 이름을 입력해 주세요.');
+      setFormError('축사 이름을 입력해 주세요.');
       return;
     }
     const count = parseInt(headCount, 10);
     if (!headCount.trim() || isNaN(count) || count < 1) {
-      Alert.alert('사육두수 입력 필요', '사육 마릿수를 입력해 주세요.');
+      setFormError('사육 마릿수를 1 이상 숫자로 입력해 주세요.');
       return;
     }
 
+    setFormError(null);
     setSaving(true);
     const { error } = await supabase.from('barns').insert({
       user_id:    userId!,
@@ -56,7 +59,7 @@ export default function AddBarnScreen() {
 
     if (error) {
       setSaving(false);
-      Alert.alert('저장 실패', '잠시 후 다시 시도해 주세요.\n' + error.message);
+      setFormError('저장하지 못했어요. 잠시 후 다시 시도해 주세요.');
       return;
     }
 
@@ -82,7 +85,7 @@ export default function AddBarnScreen() {
             <TextInput
               style={styles.input}
               value={name}
-              onChangeText={setName}
+              onChangeText={t => { setName(t); setFormError(null); }}
               placeholder="예: 1번 축사, 돼지 A동"
               placeholderTextColor={Semantic.fgPlaceholder}
               maxLength={20}
@@ -116,7 +119,7 @@ export default function AddBarnScreen() {
             <TextInput
               style={[styles.input, styles.countInput]}
               value={headCount}
-              onChangeText={setHeadCount}
+              onChangeText={t => { setHeadCount(t); setFormError(null); }}
               placeholder="예: 200"
               placeholderTextColor={Semantic.fgPlaceholder}
               keyboardType="number-pad"
@@ -149,6 +152,12 @@ export default function AddBarnScreen() {
           </View>
 
           {/* 저장 */}
+          {formError && (
+            <View style={styles.formError} accessibilityRole="alert">
+              <Ionicons name="alert-circle" size={18} color={Semantic.statusDanger} />
+              <Text style={styles.formErrorText}>{formError}</Text>
+            </View>
+          )}
           <TouchableOpacity
             style={[styles.saveBtn, saving && { opacity: 0.6 }]}
             onPress={handleSave}
@@ -214,6 +223,11 @@ const styles = StyleSheet.create({
   kindLabel: { fontSize: Typography.captionSize + 1, fontWeight: '600', color: Semantic.fgMuted },
   kindLabelOn: { color: Semantic.colorBrand },
 
+  formError: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.md, padding: Spacing.s3,
+  },
+  formErrorText: { flex: 1, fontSize: Typography.bodySize - 2, fontWeight: '600', color: Semantic.statusDanger },
   saveBtn: {
     height: Size.hitCta, backgroundColor: Semantic.colorBrand,
     borderRadius: Radius.lg, flexDirection: 'row',

@@ -3,6 +3,7 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Alert, Linking,
 } from 'react-native';
+import { useScaledStyles } from '../lib/font-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -112,6 +113,7 @@ function sourceLabel(source: string): string {
 }
 
 export default function QaChatScreen() {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   // id: 예전 카테고리로 바로 들어가기(개발·확인용). 없으면 통합 입구 — 질문마다 qa-router가 기능을 고른다
   // q : AI 질문 탭에서 넘어온 첫 질문 (화면이 열리면 바로 보낸다)
@@ -238,7 +240,8 @@ export default function QaChatScreen() {
         addMessage('ai', r.answer, {
           route,
           routeReason: reason,
-          sources: route === 'consultant' && r.sources.length > 0 ? r.sources : undefined,
+          // 근거 문서는 지침·법령을 찾아 답하는 기능만(방역 도우미, 과태료 안내)
+          sources: (route === 'consultant' || route === 'defense') && r.sources.length > 0 ? r.sources : undefined,
         });
       } else if (forced.id === 'epidemiology') {
         const r = await callRag('graph-rag', { question: q, nearbyAlerts: await alertsRef.current });
@@ -249,7 +252,7 @@ export default function QaChatScreen() {
         addMessage('ai', r.answer);
       } else if (forced.id === 'defense') {
         const r = await callRag('defense-rag', { question: q });
-        addMessage('ai', r.answer);
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
       } else {
         // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
         const r = await callRag('consultant-rag', { question: q });
@@ -443,7 +446,7 @@ export default function QaChatScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
   header: {
     height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
@@ -504,8 +507,9 @@ const styles = StyleSheet.create({
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
   },
+  // 본문(18)에 가깝게(QA 13, 2026-11-30): 11 → 16
   privacyText: {
-    fontSize: 11, color: Semantic.fgSubtle, textAlign: 'center',
+    fontSize: 16, lineHeight: 22, color: Semantic.fgSubtle, textAlign: 'center', paddingHorizontal: Spacing.s4,
     paddingBottom: Spacing.s2, backgroundColor: Semantic.bgSurface,
   },
 

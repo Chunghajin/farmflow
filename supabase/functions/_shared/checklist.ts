@@ -65,17 +65,17 @@ export const CHECK_TASKS: CheckTaskDef[] = [
   { id: 'h1', freq: 'daily', category: 'health',       title: '가축 건강 일일 점검',        desc: '폐사·이상 행동·발열·기침·설사 여부 확인',           mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/health-check' },
   { id: 'h2', freq: 'daily', category: 'health',       title: '폐사 개체 기록 및 신고',      desc: '폐사 발생 시 개체 수·처리 방법·시각 기록',          mandatory: true,  penalty: '-10~60%', penaltyBasis: '제2호자목 신고 지연(다음날 10%~4일 이후 40%)·미신고 60%', link: '/health-check' },
   { id: 'd1', freq: 'daily', category: 'disinfection', title: '소독조 소독액 농도 확인',      desc: '적정 희석 배수 (제조사 권고 기준)',                 mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
-  { id: 'd2', freq: 'daily', category: 'disinfection', title: '출입구 소독시설 가동 기록',    desc: '가동 시작·종료 시각 및 소독액 교체 기록',           mandatory: true,                  link: '/camera' },
+  { id: 'd2', freq: 'daily', category: 'disinfection', title: '출입구 소독시설 가동 기록',    desc: '가동 시작·종료 시각 및 소독액 교체 기록',           mandatory: true,                  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'd3', freq: 'daily', category: 'disinfection', title: '전실(前室) 소독 현황 점검',    desc: '전실 내 보호복·장화 비치 및 상태 확인',             mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'd4', freq: 'daily', category: 'disinfection', title: '축사 내부 분무 소독',          desc: '매일 1회 이상 내부 소독 실시',                     mandatory: false, penalty: '-5%', penaltyBasis: '제2호파목 소독 미실시', link: '/camera' },
   { id: 'v1', freq: 'daily', category: 'vehicle',      title: '사료 차량 출입 기록',          desc: '차량번호, 기사명, 방문 목적, 출입 시각',           mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'v2', freq: 'daily', category: 'vehicle',      title: '차량 하부 소독 실시',          desc: '소독조 통과 또는 직접 분무 후 진입',               mandatory: true,  penalty: '-5%', penaltyBasis: '제2호파목 소독 미실시', link: '/camera' },
   { id: 'v3', freq: 'daily', category: 'vehicle',      title: '수의사·외부 방문자 기록',      desc: '방문자 성명, 연락처, 방문 목적, 방역복 착용 여부', mandatory: false,                 link: '/camera' },
-  { id: 'f1', freq: 'daily', category: 'facility',     title: 'CCTV 정상 작동 확인',          desc: '출입구·소독시설 촬영 구역 영상 점검',               mandatory: true,                  link: '/(tabs)/cctv' },
+  { id: 'f1', freq: 'daily', category: 'facility',     title: 'CCTV 정상 작동 확인',          desc: '출입구·소독시설 촬영 구역 영상 점검',               mandatory: true,                  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/(tabs)/cctv' },
   { id: 'f5', freq: 'daily', category: 'facility',     title: '분뇨 적치 상태 확인',          desc: '분뇨 넘침, 유출 등 위생 상태 점검',               mandatory: false,                 link: '/camera' },
   { id: 'f6', freq: 'daily', category: 'facility',     title: '사료 유출·야생동물 흔적 확인',  desc: '사료 보관 상태 및 설치류·야생동물 침입 흔적',       mandatory: false,                 link: '/camera' },
-  { id: 'r1', freq: 'daily', category: 'record',       title: '일일 예찰 기록 작성',          desc: '가축 행동 이상, 사료 섭취량, 폐사 여부 등',         mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/health-check' },
-  { id: 'r2', freq: 'daily', category: 'record',       title: '소독 일지 작성',               desc: '소독 약품명, 희석 농도, 실시 시각 기록',           mandatory: true,                  link: '/camera' },
+  { id: 'r1', freq: 'daily', category: 'record',       title: '일일 예찰 기록 작성',          desc: '예찰(가축 상태를 매일 살펴보기): 행동 이상, 사료 섭취량, 폐사 여부 등',         mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/health-check' },
+  { id: 'r2', freq: 'daily', category: 'record',       title: '소독 일지 작성',               desc: '소독 약품명, 희석 농도, 실시 시각 기록',           mandatory: true,                  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님 · 소독실시기록부를 갖추지 않으면 과태료 대상(시행령 별표 3 고목)', link: '/camera' },
   { id: 'w1', freq: 'daily', category: 'worker',       title: '외국인 근로자 입장 확인',       desc: '신규 입장 여부 및 교육 이수 상태 확인',             mandatory: false,                 link: '/workers' },
   { id: 'w2', freq: 'daily', category: 'worker',       title: '방역수칙 준수 여부 확인',       desc: '방역복 착용, 소독 절차 이행 여부',                 mandatory: false,                 link: '/workers' },
 
@@ -83,7 +83,7 @@ export const CHECK_TASKS: CheckTaskDef[] = [
   { id: 'f2', freq: 'weekly', category: 'facility', title: '울타리·방조망 파손 여부 확인',   desc: '외부 야생동물 침입 차단 시설 점검',       mandatory: false,                 link: '/camera' },
   { id: 'f3', freq: 'weekly', category: 'facility', title: '오폐수 처리시설 점검',           desc: '누수, 악취, 처리 용량 이상 여부 확인',   mandatory: false,                 link: '/camera' },
   { id: 'f4', freq: 'weekly', category: 'facility', title: '신발소독조·대인소독시설 점검',   desc: '소독액 교체 및 시설 정상 작동 여부',     mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
-  { id: 'f7', freq: 'weekly', category: 'facility', title: '차량소독시설 상태 점검',         desc: '소독 분무 노즐·압력·소독액 교체 확인',   mandatory: true,                  link: '/camera' },
+  { id: 'f7', freq: 'weekly', category: 'facility', title: '차량소독시설 상태 점검',         desc: '소독 분무 노즐·압력·소독액 교체 확인',   mandatory: true,                  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera', species: ['소'] },
   { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false, penalty: '-5%', penaltyBasis: '제2호파목 곤충 미제거', link: '/camera', species: ['소'] },
   // p3: 모든 축종 공통이라 'LSD 방제'(소 전용) 대신 시설 점검
@@ -177,6 +177,85 @@ export function computeAutoCheckedIds(
     }
   }
   return ids;
+}
+
+// ── 직접 체크한 항목 (기록으로 자동 판정할 수 없는 항목) ─────────────────────
+// 체크리스트 화면의 "저장"은 type '체크리스트' 기록의 form_data.notes(JSON)에 completedIds를 남긴다.
+// 예전에는 이 값을 다시 읽지 않아 새로고침하면 직접 체크한 항목이 풀렸다(QA, 2026-11-30).
+// 항목 주기 안에서 가장 최근에 저장한 체크리스트(같은 주기)의 completedIds에 있으면 완료로 본다.
+// 저장 기록이 같은 주기에 여럿이면 최신 것만 본다(체크를 풀고 다시 저장하면 풀린다).
+export const MANUAL_CHECK_IDS: readonly string[] = ['f1'];
+
+export function savedManualCheckedIds(
+  records: ChecklistRecord[],
+  now: Date,
+  utcOffsetMinutes: number,
+): Set<string> {
+  const p = periodStarts(now, utcOffsetMinutes);
+  const latest: Partial<Record<Freq, { t: number; ids: string[] }>> = {};
+  for (const r of records) {
+    if (r.type !== '체크리스트') continue;
+    const t = new Date(r.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const notes = (r.form_data as { notes?: unknown } | null | undefined)?.notes;
+    if (typeof notes !== 'string' || !notes) continue;
+    let parsed: { freq?: unknown; completedIds?: unknown };
+    try { parsed = JSON.parse(notes); } catch { continue; }
+    const freq = parsed?.freq;
+    if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly') continue;
+    if (!inPeriod(freq, t, p)) continue;
+    const ids = Array.isArray(parsed.completedIds) ? parsed.completedIds.filter((x): x is string => typeof x === 'string') : [];
+    const prev = latest[freq];
+    if (!prev || t > prev.t) latest[freq] = { t, ids };
+  }
+  const out = new Set<string>();
+  for (const id of MANUAL_CHECK_IDS) {
+    const task = CHECK_TASKS.find(x => x.id === id);
+    const saved = task ? latest[task.freq] : undefined;
+    if (saved && saved.ids.includes(id)) out.add(id);
+  }
+  return out;
+}
+
+// 직접 체크하는 항목은 정상/이상 결과를 골라야 완료다(2026-11-30). 저장 기록 notes.results에 { 항목 id: 'normal' | 'abnormal' }.
+// 화면은 이 결과로 체크를 되살리고, 결과가 없는 예전 저장은 미완료로 본다. 앱은 결과를 고른 항목만 completedIds에 넣으므로
+// savedManualCheckedIds(consultant-rag가 쓰는 판정)와 어긋나지 않는다
+export type ManualResult = 'normal' | 'abnormal';
+export const RESULT_REQUIRED_IDS: readonly string[] = ['f1'];
+
+export function savedManualResults(
+  records: ChecklistRecord[],
+  now: Date,
+  utcOffsetMinutes: number,
+): Map<string, ManualResult> {
+  const p = periodStarts(now, utcOffsetMinutes);
+  const latest: Partial<Record<Freq, { t: number; results: Record<string, unknown>; ids: string[] }>> = {};
+  for (const r of records) {
+    if (r.type !== '체크리스트') continue;
+    const t = new Date(r.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const notes = (r.form_data as { notes?: unknown } | null | undefined)?.notes;
+    if (typeof notes !== 'string' || !notes) continue;
+    let parsed: { freq?: unknown; completedIds?: unknown; results?: unknown };
+    try { parsed = JSON.parse(notes); } catch { continue; }
+    const freq = parsed?.freq;
+    if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly') continue;
+    if (!inPeriod(freq, t, p)) continue;
+    const prev = latest[freq];
+    if (!prev || t > prev.t) {
+      const results = parsed.results && typeof parsed.results === 'object' ? parsed.results as Record<string, unknown> : {};
+      const ids = Array.isArray(parsed.completedIds) ? parsed.completedIds.filter((x): x is string => typeof x === 'string') : [];
+      latest[freq] = { t, results, ids };
+    }
+  }
+  const out = new Map<string, ManualResult>();
+  for (const id of RESULT_REQUIRED_IDS) {
+    const task = CHECK_TASKS.find(x => x.id === id);
+    const saved = task ? latest[task.freq] : undefined;
+    const v = saved?.results[id];
+    if (saved && saved.ids.includes(id) && (v === 'normal' || v === 'abnormal')) out.set(id, v);
+  }
+  return out;
 }
 
 // 오늘 '차량없음' 기록이 있으면 차량 항목을 숨긴다(클라이언트의 "오늘 차량 출입 없음" 토글이 만드는 기록)

@@ -1,12 +1,14 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { supabase } from './supabase';
 import type { Session } from '@supabase/supabase-js';
+import { isDemoEmail } from './demo-account';
 
 type AuthCtx = {
   isLoggedIn: boolean;
   isLoading: boolean;
   userId: string | null;
   userName: string;
+  isDemo: boolean;          // 공개 데모 계정으로 로그인했는지 (GPS 저장 안 함, 개인정보 안내)
   farmSetupDone: boolean;
   refreshFarmSetup: () => Promise<void>;
   login: (email: string, pw: string) => Promise<string | null>;
@@ -79,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       userId: session?.user.id ?? null,
       userName,
+      isDemo: isDemoEmail(session?.user.email),
       farmSetupDone,
       refreshFarmSetup,
       login,

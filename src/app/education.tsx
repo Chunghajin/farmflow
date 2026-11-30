@@ -195,13 +195,13 @@ export default function EducationScreen() {
               style={s.photoBtn}
               onPress={() => {
                 setCaptureBarnId(null);
-                router.push('/camera' as any);
+                router.push('/camera?type=교육' as any);
               }}
               activeOpacity={0.75}
             >
               <Ionicons name="camera-outline" size={24} color={Semantic.colorGov} />
               <Text style={s.photoBtnText}>교육 현장 사진 촬영</Text>
-              <Text style={s.photoBtnSub}>촬영 후 기록 저장에서 '교육' 유형 선택</Text>
+              <Text style={s.photoBtnSub}>촬영하면 '교육' 기록으로 저장돼요</Text>
             </TouchableOpacity>
           </View>
 

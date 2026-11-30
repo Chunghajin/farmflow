@@ -1,16 +1,17 @@
 import { useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  ScrollView, Dimensions, Platform,
+  ScrollView, Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Semantic, Typography, Spacing, Radius, Size } from '../lib/theme';
 
+// 슬라이드 폭은 실제 슬라이드 영역 폭(onLayout)으로 정한다. 예전에는 웹에서 390px로 고정해서
+// 360px 폰에서는 오른쪽이 잘리고, 412px 폰에서는 마지막 장이 22px 밀려 이전 장이 비쳤다(2026-11-30)
 const { width: SCREEN_W } = Dimensions.get('window');
-const SLIDE_W = Platform.OS === 'web' ? 390 : SCREEN_W;
 
 type Slide = {
   icon: 'camera' | 'chatbubble-ellipses' | 'notifications';
@@ -26,8 +27,9 @@ const SLIDES: Slide[] = [
     icon: 'camera',
     iconBg: Semantic.colorBrand,
     tag: '기록',
-    title: '기록은 CCTV가\n알아서 합니다',
-    desc: '기존 CCTV에 연동만 하면 소독·차량 출입·접종 장면을 AI가 자동으로 인식해 기록부에 저장합니다. 따로 촬영할 필요 없어요.',
+    // 실제 기능에 맞춤(QA 4, 2026-11-30): CCTV 자동 인식은 제조사 연동이 아직이라, 사진 기록과 방역일지 자동 채우기가 중심이다
+    title: '사진 한 장으로\n방역 기록 끝',
+    desc: '소독·차량 출입 장면을 찍어 저장하면 기록이 남고, 방역일지 칸은 AI가 사진을 보고 채워 드려요. 남긴 기록은 체크리스트에 바로 반영돼요.',
     bg: Semantic.colorBrandSoft,
   },
   {
@@ -35,28 +37,34 @@ const SLIDES: Slide[] = [
     iconBg: '#4f46e5',
     tag: '질문',
     title: '모르는 법령?\n바로 물어보세요',
-    desc: '보상금 계산, 신고 기준, 소독 방법까지 궁금한 것을 입력하시면 AI가 쉬운 말로 바로 답변해 드립니다.',
+    desc: '보상금 감액 기준, 과태료, 소독 방법을 물어보면 방역 지침과 법령 문서를 찾아 쉬운 말로 답하고, 참고한 문서도 함께 보여 드려요.',
     bg: '#eef2ff',
   },
   {
     icon: 'notifications',
     iconBg: Semantic.statusCaution,
     tag: '알림',
-    title: '주변 발생,\n먼저 알려드립니다',
-    desc: '내 농장 근처에서 가축전염병이 발생하면 즉시 알림으로 알려드립니다. 방역 조치도 바로 시작할 수 있어요.',
+    // 실제 푸시는 오늘 소독·차량 기록이 없을 때의 알림뿐이다(send-push). 발생 정보는 공지 화면에서 모아 보여 준다
+    title: '빠뜨린 기록과\n방역 소식을 챙겨요',
+    desc: '오늘 소독·차량 기록이 없으면 알림으로 알려 드리고, 검역본부·농식품부 방역 공지는 앱에서 모아 볼 수 있어요.',
     bg: Semantic.statusCautionBg,
   },
 ];
 
 export default function FeatureIntroScreen() {
   const router = useRouter();
+  // replay=1: 설정 → "앱 소개 다시 보기". 저장값을 바꾸지 않고, 끝나면(시작하기·건너뛰기) 설정으로 돌아간다.
+  // 처음 가입한 사용자(파라미터 없음)는 예전처럼 feature_intro_done을 저장하고 농장 설정으로 간다
+  const { replay } = useLocalSearchParams<{ replay?: string }>();
+  const isReplay = replay === '1';
   const scrollRef = useRef<ScrollView>(null);
   const [current, setCurrent] = useState(0);
+  const [slideW, setSlideW] = useState(SCREEN_W);
 
   const goNext = () => {
     if (current < SLIDES.length - 1) {
       const next = current + 1;
-      scrollRef.current?.scrollTo({ x: SLIDE_W * next, animated: true });
+      scrollRef.current?.scrollTo({ x: slideW * next, animated: true });
       setCurrent(next);
     } else {
       finish();
@@ -64,6 +72,11 @@ export default function FeatureIntroScreen() {
   };
 
   const finish = async () => {
+    if (isReplay) {
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)/settings' as any);   // 새로고침 등으로 기록이 없을 때
+      return;
+    }
     await AsyncStorage.setItem('feature_intro_done', '1');
     router.replace('/farm-setup');
   };
@@ -95,9 +108,16 @@ export default function FeatureIntroScreen() {
         showsHorizontalScrollIndicator={false}
         scrollEnabled={false}
         style={styles.scroll}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0 && Math.abs(w - slideW) > 0.5) {
+            setSlideW(w);
+            scrollRef.current?.scrollTo({ x: w * current, animated: false });   // 화면 폭이 바뀌어도 보던 장 유지
+          }
+        }}
       >
         {SLIDES.map((s, i) => (
-          <View key={i} style={[styles.slide, { width: SLIDE_W }]}>
+          <View key={i} style={[styles.slide, { width: slideW }]}>
             <View style={[styles.illustBox, { backgroundColor: s.bg }]}>
               <View style={[styles.deco1, { backgroundColor: s.iconBg }]} />
               <View style={[styles.deco2, { backgroundColor: s.iconBg }]} />

@@ -92,6 +92,14 @@ function ChipSelect({
   );
 }
 
+// 저장값(yes/no)을 서식에 한글로 보여 준다(QA F, 2026-11-30). 증상은 정상/이상, 신고는 신고함/신고 안 함
+const SYMPTOM_LABEL: Record<string, string> = { no: '정상', yes: '이상' };
+const REPORT_LABEL: Record<string, string> = { yes: '신고함', no: '신고 안 함' };
+const YESNO_LABEL: Record<string, string> = { yes: '예', no: '아니오' };
+// 근로자 기록은 true/false로 저장된다(예전 화면에서는 빈칸으로 보였다)
+const label = (map: Record<string, string>, v: unknown): string =>
+  v === true ? map.yes : v === false ? map.no : typeof v === 'string' && v ? (map[v] ?? v) : '미입력';
+
 function InfoRow({ label, value }: { label: string; value?: string | null }) {
   return (
     <View style={styles.fieldRow}>
@@ -384,16 +392,16 @@ export default function FormFillScreen() {
             <InfoRow label="점검 날짜"  value={form.recDate} />
             <InfoRow label="시각"       value={form.recTime} />
             <InfoRow label="폐사 마릿수" value={form.deadCount ? `${form.deadCount}마리` : '없음'} />
-            <InfoRow label="이상 행동"  value={form.abnormalBehavior} />
-            <InfoRow label="식욕 저하"  value={form.appetiteLoss} />
-            <InfoRow label="발열"       value={form.fever} />
-            <InfoRow label="기침"       value={form.cough} />
-            <InfoRow label="설사"       value={form.diarrhea} />
-            <InfoRow label="당국 신고"  value={form.reportedToAuth} />
+            <InfoRow label="이상 행동"  value={label(SYMPTOM_LABEL, form.abnormalBehavior)} />
+            <InfoRow label="식욕 저하"  value={label(SYMPTOM_LABEL, form.appetiteLoss)} />
+            <InfoRow label="발열"       value={label(SYMPTOM_LABEL, form.fever)} />
+            <InfoRow label="기침"       value={label(SYMPTOM_LABEL, form.cough)} />
+            <InfoRow label="설사"       value={label(SYMPTOM_LABEL, form.diarrhea)} />
+            <InfoRow label="당국 신고"  value={label(REPORT_LABEL, form.reportedToAuth)} />
             <InfoRow label="특이사항"   value={form.healthNotes} />
           </Section>
         ) : record.type === '근로자' ? (() => {
-          let entries: { name?: string; entered?: string; educated?: string; compliant?: string }[] = [];
+          let entries: { name?: string; entered?: unknown; educated?: unknown; compliant?: unknown }[] = [];
           try { entries = JSON.parse(form.workerEntries ?? '[]'); } catch {}
           return (
             <Section title="외국인 근로자 일일 확인">
@@ -401,9 +409,9 @@ export default function FormFillScreen() {
               {entries.map((e, i) => (
                 <View key={i} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' }}>
                   <Text style={[styles.fieldLabel, { width: '100%', marginBottom: 4 }]}>{e.name ?? `근로자 ${i + 1}`}</Text>
-                  <InfoRow label="입장 여부"        value={e.entered} />
-                  <InfoRow label="교육 이수"        value={e.educated} />
-                  <InfoRow label="방역수칙 준수"    value={e.compliant} />
+                  <InfoRow label="입장 여부"        value={label(YESNO_LABEL, e.entered)} />
+                  <InfoRow label="교육 이수"        value={label(YESNO_LABEL, e.educated)} />
+                  <InfoRow label="방역수칙 준수"    value={label(YESNO_LABEL, e.compliant)} />
                 </View>
               ))}
               {entries.length === 0 && <InfoRow label="근로자" value="기록 없음" />}

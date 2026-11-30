@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { useScaledStyles } from '../../lib/font-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -8,6 +9,7 @@ import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
 
 // 질문창 하나 + 예시 질문. 어느 기능이 답할지는 qa-chat이 질문 내용으로 정한다(src/lib/qa-router.ts)
 export default function QuestionsScreen() {
+  const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const [input, setInput] = useState('');
 
@@ -56,7 +58,7 @@ export default function QuestionsScreen() {
           </TouchableOpacity>
         </View>
         <View style={styles.privacyRow}>
-          <Ionicons name="lock-closed-outline" size={13} color={Semantic.fgSubtle} />
+          <Ionicons name="lock-closed-outline" size={16} color={Semantic.fgSubtle} />
           <Text style={styles.privacyText}>{PRIVACY_HINT}</Text>
         </View>
 
@@ -80,7 +82,7 @@ export default function QuestionsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
   header: {
     height: 64,
@@ -129,7 +131,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   privacyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.s3 },
-  privacyText: { flex: 1, fontSize: 12, color: Semantic.fgSubtle, lineHeight: 17 },
+  privacyText: { flex: 1, fontSize: 16, color: Semantic.fgSubtle, lineHeight: 22 },   // 12 → 16 (QA 13)
   examples: { gap: Spacing.s2 },
   examplesLabel: {
     fontSize: Typography.captionSize,

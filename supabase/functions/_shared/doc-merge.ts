@@ -28,3 +28,27 @@ export function mergeDocRows(...lists: DocRow[][]): DocRow[] {
     .sort((a, b) => (b.row.similarity - a.row.similarity) || (a.order - b.order))
     .map((x) => x.row);
 }
+
+// 여러 검색 결과에서 최대 limit개를 고른다. 각 추가 검색(lists[1..])의 1순위(minSimilarity 이상)는 반드시 남기고,
+// 나머지는 합친 결과의 유사도 순으로 채운다. 결과는 유사도 순(2026-11-30).
+// 왜: consultant 보상금 질문에서 질문 검색 상위가 닭 폐사율 기준 줄로 채워져, 미신고 조항을 찾으려고 따로 돌린
+// 검색 문장의 1순위가 유사도 순 자르기에서 밀려났다(별표 2 자목 줄은 앞부분이 같아 유사도가 비슷하다).
+export function pickDocRows(lists: DocRow[][], limit: number, minSimilarity: number): DocRow[] {
+  const keyOfRow = (r: DocRow) => (r.id != null ? `id:${r.id}` : `t:${r.source}\u0000${r.chunk}`);
+  const merged = mergeDocRows(...lists).filter((r) => r.similarity >= minSimilarity);
+  const chosen = new Map<string, DocRow>();
+  for (const list of lists.slice(1)) {
+    const top = list.filter((r) => r.similarity >= minSimilarity).sort((a, b) => b.similarity - a.similarity)[0];
+    if (top && chosen.size < limit) {
+      const k = keyOfRow(top);
+      chosen.set(k, merged.find((r) => keyOfRow(r) === k) ?? top);
+    }
+  }
+  for (const r of merged) {
+    if (chosen.size >= limit) break;
+    const k = keyOfRow(r);
+    if (!chosen.has(k)) chosen.set(k, r);
+  }
+  const order = new Map(merged.map((r, i) => [keyOfRow(r), i]));
+  return [...chosen.entries()].sort((a, b) => (order.get(a[0]) ?? 0) - (order.get(b[0]) ?? 0)).map(([, r]) => r);
+}

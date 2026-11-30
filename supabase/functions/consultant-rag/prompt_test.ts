@@ -1,12 +1,12 @@
 // consultant-rag/prompt.ts 단위 테스트 (v4: 체크리스트·기록을 넣을 질문 판별)
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
-import { asksAboutFarm, buildConsultantPrompt, limitOtherIncomplete, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, limitOtherIncomplete, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
 const list: { id: string; question: string }[] = Array.isArray(questions) ? questions : questions.questions;
 
-Deno.test('v9 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v9-2026-11-29', CONSULTANT_PROMPT_VERSION));
+Deno.test('v10 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v10-2026-11-30', CONSULTANT_PROMPT_VERSION));
 
 Deno.test('asksAboutFarm: 평가 질문 q01~q10', () => {
   // 우리 농장 상태·기록·할 일: q01(오늘 못 한), q02(우리 농장 추가 조치), q03(이번 주 빠진 날), q08(우리 농장 사료비),
@@ -51,4 +51,30 @@ Deno.test('v6: 프롬프트 상한이 gemma 16K TPM 안에 듦', () => {
   ok(est < 16000, `상한 ${PROMPT_LIMITS.promptChars}자 → 약 ${est}토큰`);
   const huge = buildConsultantPrompt('오늘 뭐부터 해야 해?', { farm: 'x', checklist: 'y', records: '기록 '.repeat(5000), vector: '지침 '.repeat(5000) }, '11월 29일');
   ok(huge.length <= PROMPT_LIMITS.promptChars, `긴 context도 상한 안으로 줄임: ${huge.length}자`);
+});
+
+// v10: 보상금 질문 판별과 규칙 (숫자를 박지 않는다)
+Deno.test('asksAboutCompensation: 보상금·감액 질문만', () => {
+  for (const q of ['닭이 조류독감으로 살처분됐는데 보상금을 얼마나 받을 수 있나요?', '방역수칙을 안 지키면 살처분 보상금이 얼마나 깎여?', '감액 기준 알려줘',
+    '살처분하면 얼마나 받아?', '돼지가 죽었는데 신고를 늦게 하면 어떻게 돼?', '폐사 신고를 3일 늦게 하면 손해가 있어?',
+    '의심축 신고 지연하면 불이익 있어?', '신고 안 하면 보상 못 받아?', '보상을 덜 받는 경우가 뭐야?', '늦게 신고하면 어떻게 돼?', '미신고 농가는 어떻게 돼?'])
+    ok(asksAboutCompensation(q), q);
+  for (const q of ['출입기록부에 뭘 적어야 해?', '소독조 소독액은 며칠마다 갈아야 해?', '오늘 아직 못 한 방역 항목 중에 뭘 먼저 해야 해?',
+    '소독은 얼마나 자주 해야 하나요?', '돼지 몇 마리가 열이 나고 사료를 잘 안 먹어. 무슨 병이야?', '의심 증상이 있으면 어디에 신고해?',
+    '이번 주에 출입 차량 소독 기록이 빠진 날 있어?', '가축전염병예방법 제99조의7에 따른 방역 장려금은 어떻게 신청해?'])
+    ok(!asksAboutCompensation(q), q);
+});
+
+Deno.test('보상금 규칙은 보상금 질문에만, 숫자 없이', () => {
+  const comp = buildConsultantPrompt('닭이 조류독감으로 살처분됐는데 보상금을 얼마나 받을 수 있나요?', { vector: '[1] 자료' }, '11월 30일');
+  ok(comp.includes('발생 농가') && comp.includes('신고해야 하는 날(기준일)'), '보상금 규칙 없음');
+  const rule = comp.split('\n').filter(l => l.includes('발생 농가') || l.includes('기준일') || l.includes('가축평가액에 따라')).join('\n');
+  ok(!/\d+\s*%/.test(rule), `규칙에 비율 숫자: ${rule}`);
+  const other = buildConsultantPrompt('출입기록부에 뭘 적어야 해?', { vector: '[1] 자료' }, '11월 30일');
+  ok(!other.includes('발생 농가'), '보상금이 아닌 질문에 보상금 규칙');
+});
+
+Deno.test('asksAboutCompensation: 평가 질문 q01~q10 중 켜지는 것은 q05뿐(v10 확장 전후 같음)', () => {
+  const on = list.filter(q => asksAboutCompensation(q.question)).map(q => q.id);
+  ok(JSON.stringify(on) === JSON.stringify(['q05']), JSON.stringify(on));
 });

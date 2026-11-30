@@ -1,5 +1,12 @@
 import { supabase } from './supabase';
 import type { Barn, Notice, Notification } from './supabase';
+import { DEMO_NO_LOCATION, isDemoEmail } from './demo-account';
+
+// 공개 데모 계정은 위치를 저장하지 않는다. 화면에서도 위치를 묻지 않지만, 저장 함수에서 한 번 더 막는다(2026-11-30)
+async function isDemoSession(): Promise<boolean> {
+  const { data } = await supabase.auth.getSession();
+  return isDemoEmail(data.session?.user.email);
+}
 
 // ─── 방역 기록 ────────────────────────────────────────────────
 export type RecordFormData = {
@@ -72,6 +79,9 @@ export async function createRecord(
   createdAt?: string,
   formData?: Partial<RecordFormData>,
 ): Promise<DbRecord> {
+  if ((payload.lat != null || payload.lon != null) && await isDemoSession()) {
+    payload = { ...payload, lat: null, lon: null };
+  }
   const { data, error } = await supabase
     .from('records')
     .insert({
@@ -186,6 +196,7 @@ export async function computeTxHash(id: string, createdAt: string, imageUrl: str
 }
 
 export async function updateRecordLocation(id: string, lat: number, lon: number): Promise<void> {
+  if (await isDemoSession()) throw new Error(DEMO_NO_LOCATION);
   await supabase.from('records').update({ lat, lon }).eq('id', id);
 }
 
