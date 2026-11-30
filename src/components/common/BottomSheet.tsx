@@ -89,7 +89,8 @@ export function RadioCard({ label, sub, icon, emoji, selected, onPress, disabled
       disabled={disabled}
       activeOpacity={0.85}
       accessibilityRole="radio"
-      accessibilityState={{ selected, disabled: !!disabled }}
+      accessibilityState={{ selected, checked: selected, disabled: !!disabled }}
+      aria-checked={selected}
       accessibilityLabel={sub ? `${label}, ${sub}` : label}
     >
       {emoji ? <Text style={s.emoji}>{emoji}</Text> : null}

@@ -165,6 +165,8 @@ export function Button({
       accessibilityRole={accessibilityRole ?? 'button'}
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: !!off, ...accessibilityState }}
+      aria-disabled={!!off}
+      aria-checked={accessibilityState?.checked}
       style={[
         s.base,
         { backgroundColor: v.bg, borderColor: v.border, borderWidth: variant === 'outline' ? 1.5 : 0 },
@@ -259,6 +261,7 @@ export function SegmentedTabs<K extends string>({ items, value, onChange, onCanv
             activeOpacity={0.85}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
+            aria-selected={on}
           >
             <Text style={[s.label, on && (activeBlue ? s.labelOnBlue : s.labelOn)]}>
               {it.label}{it.badge != null ? ` ${it.badge}` : ''}
@@ -302,6 +305,7 @@ export function UnderlineTabs<K extends string>({ items, value, onChange }: {
             onPress={() => onChange(it.key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
+            aria-selected={on}
           >
             <Text style={[s.label, on && s.labelOn]}>
               {it.label}{it.badge != null ? ` ${it.badge}` : ''}
@@ -444,6 +448,7 @@ export function AccordionItem({ title, open, onToggle, children }: {
         activeOpacity={0.7}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
+        aria-expanded={open}
       >
         <Text style={s.title}>{title}</Text>
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={22} color="#2F2F2F" />
@@ -545,7 +550,8 @@ export function SelectTile({ emoji, label, selected, onPress, wide, sub }: {
       onPress={onPress}
       activeOpacity={0.85}
       accessibilityRole="radio"
-      accessibilityState={{ selected: !!selected }}
+      accessibilityState={{ selected: !!selected, checked: !!selected }}
+      aria-checked={!!selected}
       accessibilityLabel={label}
     >
       <Text style={s.emoji}>{emoji}</Text>
