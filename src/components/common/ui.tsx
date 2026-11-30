@@ -317,8 +317,8 @@ const ulStyles = StyleSheet.create({
   row: { flexDirection: 'row', gap: Spacing.s5, paddingHorizontal: Spacing.s4, backgroundColor: Semantic.bgSurface },
   tab: { minHeight: 52, justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent', paddingHorizontal: 4 },
   tabOn: { borderBottomColor: Semantic.fgDefault },
-  label: { fontSize: Typography.bodySize + 1, fontWeight: '700', color: Semantic.fgSubtle },
-  labelOn: { color: Semantic.fgDefault, fontWeight: '800' },
+  label: { fontSize: Typography.bodySize + 1, fontWeight: '600', color: Semantic.fgSubtle },
+  labelOn: { color: Semantic.fgDefault, fontWeight: '700' },
 });
 
 // ── ScreenHeader: 뒤로(←) + 가운데 제목 ───────────────────
