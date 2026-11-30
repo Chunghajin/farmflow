@@ -17,8 +17,7 @@ import {
   type CheckTaskDef, type CheckCategory, type Freq,
 } from '../../supabase/functions/_shared/checklist';
 
-const HAS_WORKERS_KEY  = 'farm_has_foreign_workers';
-const VEHICLE_NONE_KEY = 'vehicle_none_date';
+import { HAS_WORKERS_KEY, VEHICLE_NONE_KEY, loadFarmKinds } from '../lib/checklist-status';
 
 // ─── 타입 ────────────────────────────────────────────────────────────────────
 
@@ -46,16 +45,7 @@ const FREQ_META: Record<Freq, { label: string; sub: string; color: string }> = {
 
 const INITIAL_TASKS: CheckTask[] = CHECK_TASKS.map(t => ({ ...t, done: false }));
 
-// ─── 축종 필터 ────────────────────────────────────────────────────────────────
-
-// 축사(barns.kind)의 축종을 우선 사용하고, 축사가 없으면 농장 설정(profiles.farm_types)을 쓴다.
-// 둘 다 없으면 null → 전체 항목 표시
-async function loadFarmKinds(userId: string): Promise<Set<string> | null> {
-  const barns = await fetchBarns(userId);
-  if (barns.some(b => !!b.kind)) return resolveFarmKinds(barns.map(b => b.kind), null);
-  const { data } = await supabase.from('profiles').select('farm_types').eq('id', userId).single();
-  return resolveFarmKinds([], data?.farm_types);
-}
+// 축종 필터(loadFarmKinds)와 저장 키는 홈 상태 카드와 함께 쓰려고 lib/checklist-status.ts로 옮겼다(동작 같음)
 
 // ─── 날짜 레이블 ──────────────────────────────────────────────────────────────
 

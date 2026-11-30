@@ -6,9 +6,11 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NoticeBar from '../../components/common/NoticeBar';
 import BigTile from '../../components/common/BigTile';
-import { Semantic, Typography, Spacing, Radius, Shadow } from '../../lib/theme';
+import { Card, StatusLabel, InfoBox, InfoRow, Button, ServiceGrid, SectionTitle } from '../../components/common/ui';
+import { Semantic, Typography, Spacing, Radius } from '../../lib/theme';
+import { loadDailyStatus, type DailyStatus } from '../../lib/checklist-status';
 import { useAuth } from '../../lib/auth';
-import { useFontSize, useScaledStyles } from '../../lib/font-size';
+import { useScaledStyles } from '../../lib/font-size';
 import { fetchRecords, fetchNotices } from '../../lib/db';
 import { setCaptureBarnId } from '../../lib/capture-store';
 import { NOTICES as NOTICE_DATA } from '../../lib/mock-data';
@@ -29,13 +31,14 @@ export default function HomeScreen() {
   const styles = useScaledStyles(baseStyles);   // 설정의 글자 크기 배율 적용(QA H)
   const router = useRouter();
   const { userId, userName } = useAuth();
-  const { scale } = useFontSize();
   const { notifications } = useNotifStore();
   const notifCount = unreadCount(notifications);
   useNotificationEngine(userId);
   const [hasCctv, setHasCctv] = useState(false);
   const [todayCount, setTodayCount] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
+  // 오늘 체크리스트 남은 수(체크리스트 화면과 같은 판정). undefined = 계산 중, null = 계산 실패
+  const [daily, setDaily] = useState<DailyStatus | null | undefined>(undefined);
   const [noticeItems, setNoticeItems] = useState<{ title: string }[]>([]);
   const [nearNotice, setNearNotice] = useState<string | null>(null);
   // null = 아직 클라이언트 체크 전 (SSR/prerender에서 window 없으므로 반드시 useEffect로 읽어야 함)
@@ -102,7 +105,8 @@ export default function HomeScreen() {
         const todayRecs = records.filter(r => new Date(r.created_at).toDateString() === todayStr);
         setTodayCount(todayRecs.length);
         setPendingCount(todayRecs.filter(r => !r.tx_hash).length);
-      }).catch(() => {});
+        loadDailyStatus(userId, records).then(setDaily).catch(() => setDaily(null));
+      }).catch(() => setDaily(null));
     }, [userId])
   );
 
@@ -110,24 +114,32 @@ export default function HomeScreen() {
     ? `${getTodayLabel()} · CCTV가 지켜드리고 있어요`
     : `${getTodayLabel()} · 편안한 하루 되세요`;
 
+  // 상태 문장(2026-11-30 개편): 오늘 남은 방역을 제목으로 크게
+  const statusTitle = daily === undefined
+    ? '오늘 방역을 확인하고 있어요'
+    : daily === null
+      ? `오늘 남긴 기록이 ${todayCount}건이에요`
+      : daily.remaining > 0
+        ? `오늘 방역 ${daily.remaining}개가 남았어요`
+        : '오늘 방역을 모두 마쳤어요';
+  const statusTone = daily && daily.remaining > 0 ? 'caution' : 'brand';
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      {/* 상단 헤더 — 로고 왼쪽 끝 + 알림 오른쪽 끝 */}
+      {/* 상단 헤더 — 로고 왼쪽 + 알림 오른쪽 */}
       <View style={styles.topHeader}>
-        <View style={{ width: 48 }} />
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Image
-            source={require('../../../assets/images/logo.png')}
-            style={styles.headerLogo}
-            resizeMode="contain"
-          />
-        </View>
+        <Image
+          source={require('../../../assets/images/logo.png')}
+          style={styles.headerLogo}
+          resizeMode="contain"
+          accessibilityLabel="팜플"
+        />
         <TouchableOpacity
           style={styles.bellBtn}
-          accessibilityLabel="알림"
+          accessibilityLabel={notifCount > 0 ? `알림 ${notifCount}개` : '알림'}
           onPress={() => router.push('/notifications' as any)}
         >
-          <Ionicons name="notifications" size={26} color={Semantic.fgMuted} />
+          <Ionicons name="notifications-outline" size={28} color={Semantic.fgDefault} />
           {notifCount > 0 && (
             <View style={styles.badgeDot}>
               <Text style={styles.badgeDotText}>{notifCount > 9 ? '9+' : notifCount}</Text>
@@ -136,165 +148,122 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      <NoticeBar items={noticeItems} onMore={() => router.push('/notices' as any)} />
-
-      {/* 알림 배너 (notifPerm null = 클라이언트 로드 전, 렌더 안 함) */}
-      {isIosAddToHome ? (
-        <View style={[styles.notifBanner, styles.notifBannerDenied]}>
-          <Ionicons name="add-circle-outline" size={20} color={Semantic.fgSubtle} />
-          <Text style={styles.notifBannerDeniedText}>
-            방역 알림을 받으려면 사파리 하단 공유 버튼 → <Text style={{ fontWeight: '700' }}>홈 화면에 추가</Text>로 설치해 주세요
-          </Text>
-        </View>
-      ) : notifPerm === 'denied' ? (
-        <View style={[styles.notifBanner, styles.notifBannerDenied]}>
-          <Ionicons name="notifications-off-outline" size={20} color={Semantic.fgSubtle} />
-          <Text style={styles.notifBannerDeniedText}>
-            브라우저 설정에서 알림을 허용하면 방역 누락 시 알림을 받을 수 있어요
-          </Text>
-        </View>
-      ) : (notifPerm === 'default' || (notifPerm === 'granted' && pushSubscribed === false)) ? (
-        <TouchableOpacity style={styles.notifBanner} onPress={handleRequestNotif} activeOpacity={0.85}>
-          <Ionicons name="notifications-outline" size={20} color={Semantic.colorGov} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.notifBannerTitle}>방역 마감 알림 허용하기</Text>
-            <Text style={styles.notifBannerSub}>소독·차량 기록 누락 시 알려드려요</Text>
-          </View>
-          <Text style={styles.notifBannerBtn}>허용</Text>
-        </TouchableOpacity>
-      ) : null}
-
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 인사 행 */}
+        {/* 인사 */}
         <View style={styles.greetRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.greetName, { fontSize: Typography.h3Size * scale }]}>
-              {userName}님, 안녕하세요
-            </Text>
-            <Text style={[styles.greetSub, { fontSize: Typography.captionSize * scale }]}>
-              {greetSub}
-            </Text>
-          </View>
+          <Text style={styles.greetName}>{userName}님, 안녕하세요</Text>
+          <Text style={styles.greetSub}>{greetSub}</Text>
         </View>
 
-        {/* 오늘 남긴 기록 카드 — CCTV 자동 기록만이 아니라 직접 남긴 기록까지 센다(QA 6, 2026-11-30) */}
-        <TouchableOpacity
-          style={[styles.statusCard, Shadow.sm]}
-          activeOpacity={0.8}
-          onPress={() => router.push('/(tabs)/records' as any)}
-        >
-          <View>
-            <Text style={styles.statusLabel}>오늘 남긴 기록</Text>
-            <Text style={styles.statusCount}>
-              <Text style={styles.statusNum}>{todayCount}</Text>
-              {' '}건
+        <NoticeBar items={noticeItems} onMore={() => router.push('/notices' as any)} />
+
+        {/* 알림 안내 (notifPerm null = 클라이언트 로드 전, 렌더 안 함) */}
+        {isIosAddToHome ? (
+          <Card style={styles.notifCard}>
+            <Ionicons name="add-circle-outline" size={24} color={Semantic.fgSubtle} />
+            <Text style={styles.notifDeniedText}>
+              방역 알림을 받으려면 사파리 하단 공유 버튼 → <Text style={{ fontWeight: '700' }}>홈 화면에 추가</Text>로 설치해 주세요
             </Text>
-          </View>
-          {pendingCount > 0 && (
-            <View style={styles.reviewPill}>
-              <Text style={styles.reviewText}>검토 {pendingCount}건 {'>'}</Text>
+          </Card>
+        ) : notifPerm === 'denied' ? (
+          <Card style={styles.notifCard}>
+            <Ionicons name="notifications-off-outline" size={24} color={Semantic.fgSubtle} />
+            <Text style={styles.notifDeniedText}>
+              브라우저 설정에서 알림을 허용하면 방역 누락 시 알림을 받을 수 있어요
+            </Text>
+          </Card>
+        ) : (notifPerm === 'default' || (notifPerm === 'granted' && pushSubscribed === false)) ? (
+          <Card style={styles.notifCard} onPress={handleRequestNotif} accessibilityLabel="방역 마감 알림 허용하기">
+            <Ionicons name="notifications-outline" size={24} color={Semantic.colorBrand} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.notifTitle}>방역 마감 알림 받기</Text>
+              <Text style={styles.notifSub}>소독·차량 기록 누락 시 알려드려요</Text>
             </View>
-          )}
-        </TouchableOpacity>
+            <View style={styles.notifBtn}><Text style={styles.notifBtnText}>허용</Text></View>
+          </Card>
+        ) : null}
 
-        {/* CCTV 히어로 타일 */}
-        <BigTile
-          size="hero"
-          tone="brand"
-          icon="videocam"
-          title={hasCctv ? 'CCTV 확인' : 'CCTV를 등록해 주세요'}
-          sub={hasCctv ? '지금 축사 모습 보기' : '자동으로 방역 기록이 남아요'}
-          onPress={() => router.push('/(tabs)/cctv' as any)}
-        />
+        {/* 오늘 상태 카드 — 상태 라벨 → 큰 제목 → 회색 정보 박스 → 넓은 버튼.
+            남은 수는 체크리스트와 같은 판정, 오늘 남긴 기록은 직접 남긴 기록까지 센다(QA 6) */}
+        <Card style={styles.statusCard}>
+          <StatusLabel tone={statusTone} icon={statusTone === 'caution' ? 'alert-circle' : 'checkmark-circle'}>
+            {getTodayLabel()} 방역
+          </StatusLabel>
+          <Text style={styles.statusTitle}>{statusTitle}</Text>
+          <InfoBox>
+            {daily ? <InfoRow label="체크리스트" value={`${daily.total - daily.remaining} / ${daily.total} 완료`} /> : null}
+            <InfoRow label="오늘 기록" value={`${todayCount}건`} />
+            {pendingCount > 0 && (
+              <InfoRow label="확인 대기" value={`${pendingCount}건`} valueStyle={{ color: Semantic.statusCaution }} />
+            )}
+          </InfoBox>
+          <Button
+            label={daily && daily.remaining === 0 ? '체크리스트 보기' : '남은 방역 하러 가기'}
+            onPress={() => router.push('/checklist' as any)}
+          />
+          <TouchableOpacity
+            style={styles.moreLink}
+            onPress={() => router.push('/(tabs)/records' as any)}
+            accessibilityRole="button"
+          >
+            <Text style={styles.moreLinkText}>오늘 기록 보기</Text>
+            <Ionicons name="chevron-forward" size={20} color={Semantic.fgMuted} />
+          </TouchableOpacity>
+        </Card>
 
-        {/* 하프 타일 행 */}
-        <View style={styles.halfRow}>
-          <View style={styles.halfCell}>
+        {/* 큰 타일 3개 */}
+        <View style={styles.tileRow}>
+          <View style={styles.tileCell}>
             <BigTile
-              size="half"
-              tone="success"
-              icon={hasCctv ? 'videocam' : 'camera'}
-              title={hasCctv ? '기록 확인' : '직접 촬영'}
-              sub={hasCctv ? '자동 영상 모아보기' : '수동으로 기록'}
-              onPress={() => hasCctv
-                ? router.push('/(tabs)/records' as any)
-                : (setCaptureBarnId(null), router.push('/camera' as any))
-              }
+              size="third"
+              icon="camera-outline"
+              title="직접 촬영"
+              onPress={() => { setCaptureBarnId(null); router.push('/camera' as any); }}
             />
           </View>
-          <View style={styles.halfCell}>
+          <View style={styles.tileCell}>
             <BigTile
-              size="half"
-              tone="warm"
-              icon="calculator"
+              size="third"
+              icon="calculator-outline"
               title="보상금 계산"
-              sub="예상 금액 확인"
               onPress={() => router.push('/compensation' as any)}
             />
           </View>
-        </View>
-
-        {/* 방역 체크리스트 */}
-        <BigTile
-          size="half"
-          tone="success"
-          icon="checkmark-circle"
-          title="방역 체크리스트"
-          sub="일간 · 주간 · 월간 관리"
-          onPress={() => router.push('/checklist' as any)}
-        />
-
-        {/* 일일 관리 타일 행 */}
-        <View style={styles.halfRow}>
-          <View style={styles.halfCell}>
+          <View style={styles.tileCell}>
             <BigTile
-              size="half"
-              tone="gov"
-              icon="fitness"
-              title="가축 건강 점검"
-              sub="폐사·이상증상 일일 기록"
-              onPress={() => router.push('/health-check' as any)}
-            />
-          </View>
-          <View style={styles.halfCell}>
-            <BigTile
-              size="half"
-              tone="warm"
-              icon="people"
-              title="근로자 관리"
-              sub="외국인 근로자 일일 확인"
-              onPress={() => router.push('/workers' as any)}
+              size="third"
+              icon="checkbox-outline"
+              title="체크리스트"
+              onPress={() => router.push('/checklist' as any)}
             />
           </View>
         </View>
-
-        {/* 교육 관리 */}
-        <BigTile
-          size="half"
-          tone="accent"
-          icon="school"
-          title="교육 관리"
-          sub="방역·안전교육 기록 및 서명"
-          onPress={() => router.push('/education' as any)}
-        />
 
         {/* 근처 방역 소식 */}
         {nearNotice && (
-          <TouchableOpacity
-            style={[styles.nearNoticeCard, Shadow.sm]}
-            activeOpacity={0.8}
-            onPress={() => router.push('/notices' as any)}
-          >
-            <View style={[styles.nearNoticeIcon, { backgroundColor: Semantic.statusDangerBg }]}>
-              <Ionicons name="warning" size={18} color={Semantic.statusDanger} />
+          <Card style={styles.nearNoticeCard} onPress={() => router.push('/notices' as any)} accessibilityLabel={`방역 소식: ${nearNotice}`}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <StatusLabel tone="danger" icon="warning">방역 소식</StatusLabel>
+              <Text style={styles.nearNoticeTitle} numberOfLines={2}>{nearNotice}</Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.nearNoticeLabel}>방역 소식</Text>
-              <Text style={styles.nearNoticeTitle} numberOfLines={1}>{nearNotice}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={Semantic.fgPlaceholder} />
-          </TouchableOpacity>
+            <Ionicons name="chevron-forward" size={22} color={Semantic.fgSubtle} />
+          </Card>
         )}
+
+        {/* 자주 쓰는 기능 */}
+        <Card style={{ gap: Spacing.s4 }}>
+          <SectionTitle>자주 쓰는 기능</SectionTitle>
+          <ServiceGrid
+            items={[
+              { key: 'cctv', icon: 'videocam-outline', label: hasCctv ? 'CCTV 보기' : 'CCTV 등록', onPress: () => router.push('/(tabs)/cctv' as any) },
+              { key: 'health', icon: 'fitness-outline', label: '가축 건강\n점검', onPress: () => router.push('/health-check' as any) },
+              { key: 'workers', icon: 'people-outline', label: '근로자\n관리', onPress: () => router.push('/workers' as any) },
+              { key: 'edu', icon: 'school-outline', label: '교육\n관리', onPress: () => router.push('/education' as any) },
+              { key: 'notices', icon: 'megaphone-outline', label: '방역 소식', onPress: () => router.push('/notices' as any) },
+              { key: 'help', icon: 'help-circle-outline', label: '도움말', onPress: () => router.push('/help' as any) },
+            ]}
+          />
+        </Card>
       </ScrollView>
     </SafeAreaView>
   );
@@ -304,123 +273,66 @@ const baseStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Semantic.bgCanvas },
 
   scroll: { flex: 1 },
-  content: { padding: Spacing.s5, paddingBottom: Spacing.s10, gap: 14 },
+  content: { paddingHorizontal: Spacing.s4, paddingTop: Spacing.s2, paddingBottom: Spacing.s10, gap: Spacing.s3 },
 
   topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     height: 64,
-    paddingHorizontal: Spacing.s4,
-    borderBottomWidth: 1,
-    borderBottomColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSurface,
+    paddingLeft: Spacing.s2,
+    paddingRight: Spacing.s3,
+    backgroundColor: Semantic.bgCanvas,
   },
-  headerLogo: {
-    width: 230,
-    height: 77,
-  },
-  greetRow: {
-    paddingVertical: Spacing.s2,
-  },
-  greetName: {
-    fontWeight: '700',
-    color: Semantic.fgDefault,
-    letterSpacing: -0.3,
-  },
-  greetSub: {
-    color: Semantic.fgSubtle,
-    marginTop: 2,
-  },
+  headerLogo: { width: 180, height: 60, marginLeft: -Spacing.s4 },
   bellBtn: {
     position: 'relative',
-    width: 48, height: 48,
-    borderRadius: Radius.sm,
+    width: 56, height: 56,
     alignItems: 'center', justifyContent: 'center',
   },
   badgeDot: {
-    position: 'absolute', top: 8, right: 8,
-    minWidth: 18, height: 18, borderRadius: 9,
+    position: 'absolute', top: 8, right: 6,
+    minWidth: 22, height: 22, borderRadius: 11,
     backgroundColor: Semantic.statusDanger,
     alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 5,
   },
-  badgeDotText: { fontSize: 11, fontWeight: '700', color: '#fff', lineHeight: 13 },
+  badgeDotText: { fontSize: 13, fontWeight: '800', color: Semantic.fgOnBrand },
 
-  statusCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    padding: Spacing.s4,
+  greetRow: { paddingHorizontal: Spacing.s1, paddingTop: Spacing.s2, paddingBottom: Spacing.s2 },
+  greetName: {
+    fontSize: Typography.h2Size, lineHeight: Typography.h2Line,
+    fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.3,
   },
-  statusLabel: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginBottom: 2 },
-  statusCount: {
-    fontSize: Typography.bodyLgSize,
-    color: Semantic.fgDefault,
-    fontWeight: '600',
-    lineHeight: 40,
-  },
-  statusNum: {
-    fontSize: 34,
-    fontWeight: '800',
-    color: Semantic.fgDefault,
-  },
-  reviewPill: {
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: Radius.pill,
-    backgroundColor: Semantic.statusCautionBg,
-  },
-  reviewText: { fontSize: Typography.captionSize, fontWeight: '700', color: Semantic.statusCaution },
+  greetSub: { fontSize: Typography.captionSize, lineHeight: Typography.captionLine, color: Semantic.fgSubtle, marginTop: 4 },
 
-  halfRow: { flexDirection: 'row', gap: 14 },
-  halfCell: { flex: 1 },
+  notifCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, paddingVertical: Spacing.s4 },
+  notifDeniedText: { flex: 1, fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle },
+  notifTitle: { fontSize: Typography.bodySize, lineHeight: 24, fontWeight: '700', color: Semantic.fgDefault },
+  notifSub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
+  notifBtn: {
+    minHeight: 44, paddingHorizontal: Spacing.s4, borderRadius: Radius.pill,
+    backgroundColor: Semantic.colorBrandSoft, alignItems: 'center', justifyContent: 'center',
+  },
+  notifBtnText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
 
-  nearNoticeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    padding: Spacing.s4,
+  statusCard: { gap: Spacing.s4, paddingTop: Spacing.s6 },
+  statusTitle: {
+    fontSize: Typography.h2Size, lineHeight: Typography.h2Line,
+    fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.4, marginTop: -Spacing.s2,
   },
-  nearNoticeIcon: {
-    width: 36, height: 36, borderRadius: Radius.sm,
-    alignItems: 'center', justifyContent: 'center',
-    flexShrink: 0,
+  moreLink: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2,
+    minHeight: 44, borderTopWidth: 1, borderTopColor: Semantic.hairline, paddingTop: Spacing.s3,
   },
-  nearNoticeLabel: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
+  moreLinkText: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgMuted },
+
+  tileRow: { flexDirection: 'row', gap: Spacing.s3 },
+  tileCell: { flex: 1 },
+
+  nearNoticeCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3 },
   nearNoticeTitle: {
-    fontSize: Typography.bodySize,
-    fontWeight: '600',
-    color: Semantic.fgDefault,
-    marginTop: 1,
-  },
-
-  notifBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Semantic.colorGovSoft,
-    borderBottomWidth: 1, borderBottomColor: Semantic.colorGov + '33',
-    paddingHorizontal: Spacing.s4, paddingVertical: 10,
-  },
-  notifBannerDenied: {
-    backgroundColor: Semantic.bgSubtle,
-    borderBottomColor: Semantic.hairline,
-  },
-  notifBannerDeniedText: {
-    flex: 1, fontSize: 12, color: Semantic.fgSubtle, lineHeight: 18,
-  },
-  notifBannerTitle: {
-    fontSize: 14, fontWeight: '700', color: Semantic.colorGov,
-  },
-  notifBannerSub: {
-    fontSize: 12, color: Semantic.colorGov, opacity: 0.75, marginTop: 1,
-  },
-  notifBannerBtn: {
-    fontSize: 13, fontWeight: '800', color: Semantic.colorGov,
-    backgroundColor: Semantic.colorGov + '22',
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: Radius.pill,
-    overflow: 'hidden',
+    fontSize: Typography.bodySize, lineHeight: 26,
+    fontWeight: '700', color: Semantic.fgDefault,
   },
 });
