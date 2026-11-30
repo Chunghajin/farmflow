@@ -241,7 +241,7 @@ export function SegmentedTabs<K extends string>({ items, value, onChange, onWhit
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
           >
-            <Text style={[s.label, on && s.labelOn]} numberOfLines={1}>{it.label}</Text>
+            <Text style={[s.label, on && s.labelOn]}>{it.label}</Text>
             {it.badge != null && <Text style={[s.badge, on && s.badgeOn]}>{it.badge}</Text>}
           </TouchableOpacity>
         );
@@ -259,8 +259,10 @@ const segStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    flexWrap: 'wrap',          // 큰 글자에서는 이름 아래로 개수가 내려간다(잘리지 않게)
+    columnGap: 6,
     paddingHorizontal: Spacing.s2,
+    paddingVertical: 4,
   },
   segOn: { backgroundColor: Semantic.bgSurface },
   label: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgSubtle },
