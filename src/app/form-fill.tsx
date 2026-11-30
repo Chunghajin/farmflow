@@ -551,7 +551,7 @@ function Header({ title, sub, onBack, right }: {
   return (
     <View style={styles.header}>
       <TouchableOpacity onPress={onBack} style={styles.backBtn}>
-        <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+        <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
       </TouchableOpacity>
       <View style={{ flex: 1 }}>
         <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>

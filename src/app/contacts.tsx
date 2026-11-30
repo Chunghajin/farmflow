@@ -74,7 +74,7 @@ export default function ContactsScreen() {
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/settings' as any)} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>전화번호부</Text>
         <TouchableOpacity style={styles.addBtn} onPress={() => setShowForm(v => !v)}>

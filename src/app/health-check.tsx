@@ -156,7 +156,7 @@ export default function HealthCheckScreen() {
       <SafeAreaView style={s.root} edges={['top']}>
         <View style={s.header}>
           <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+            <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
           </TouchableOpacity>
           <Text style={s.headerTitle}>가축 건강 일일 점검</Text>
           <View style={{ width: 48 }} />

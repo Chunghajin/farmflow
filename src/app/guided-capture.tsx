@@ -411,7 +411,7 @@ export default function GuidedCaptureScreen() {
       <View style={s.root}>
         <SafeAreaView edges={['top']} style={s.topBar}>
           <TouchableOpacity onPress={goBack} style={s.backBtn}>
-            <Ionicons name="chevron-back" size={28} color="#fff" />
+            <Ionicons name="arrow-back" size={28} color="#fff" />
           </TouchableOpacity>
           <Text style={s.topTitle}>가이드 촬영</Text>
           <View style={{ width: 48 }} />
@@ -446,7 +446,7 @@ export default function GuidedCaptureScreen() {
         {consentModal}
         <View style={s.selectHeader}>
           <TouchableOpacity onPress={goBack} style={s.backBtnDark}>
-            <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+            <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={s.selectTitle}>방역 상황 선택</Text>
@@ -508,7 +508,7 @@ export default function GuidedCaptureScreen() {
         {/* Top bar */}
         <SafeAreaView edges={['top']} style={s.topBar}>
           <TouchableOpacity onPress={() => setPhase('select')} style={s.backBtn}>
-            <Ionicons name="chevron-back" size={28} color="#fff" />
+            <Ionicons name="arrow-back" size={28} color="#fff" />
           </TouchableOpacity>
           <View style={{ flex: 1, alignItems: 'center' }}>
             <Text style={s.topTitle}>{situation.title}</Text>

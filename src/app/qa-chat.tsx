@@ -323,7 +323,7 @@ export default function QaChatScreen() {
       {/* 헤더 */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>

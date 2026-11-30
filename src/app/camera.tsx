@@ -82,7 +82,7 @@ export default function CameraScreen() {
         />
         <SafeAreaView edges={['top']} style={styles.topBar}>
           <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={28} color="#fff" />
+            <Ionicons name="arrow-back" size={28} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.topTitle}>방역 촬영</Text>
           <View style={{ width: 48 }} />
@@ -127,7 +127,7 @@ export default function CameraScreen() {
 
       <SafeAreaView edges={['top']} style={styles.topBar}>
         <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')} style={styles.backBtn} accessibilityLabel="뒤로">
-          <Ionicons name="chevron-back" size={28} color="#fff" />
+          <Ionicons name="arrow-back" size={28} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.topTitle}>방역 촬영</Text>
         <TouchableOpacity

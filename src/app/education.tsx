@@ -109,7 +109,7 @@ export default function EducationScreen() {
       <SafeAreaView style={s.root} edges={['top']}>
         <View style={s.header}>
           <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+            <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
           </TouchableOpacity>
           <Text style={s.headerTitle}>교육 관리</Text>
           <View style={{ width: 48 }} />

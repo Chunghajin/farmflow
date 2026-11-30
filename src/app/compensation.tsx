@@ -144,7 +144,7 @@ export default function CompensationScreen() {
           onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
           style={styles.headerBtn}
         >
-          <Ionicons name="chevron-back" size={28} color={Semantic.fgDefault} />
+          <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>내 보상금 시뮬레이션</Text>
         <View style={styles.headerBtn} />
