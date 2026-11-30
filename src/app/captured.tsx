@@ -11,6 +11,8 @@ import { uploadImage, createRecord, stampTxHash, fetchBarns, type RecordFormData
 import { useNotifStore } from '../lib/notification-store';
 import { getCaptureUri, getCaptureBase64, getCaptureBarnId, getCaptureChecklistItem, clearCaptureUri } from '../lib/capture-store';
 import { Semantic, Typography, Spacing, Radius, Shadow } from '../lib/theme';
+import { BottomSheet, RadioCard } from '../components/common/BottomSheet';
+import { Button } from '../components/common/ui';
 import type { Barn } from '../lib/supabase';
 
 const TYPES = [
@@ -78,6 +80,14 @@ export default function CapturedScreen() {
     if (typeParam && TYPES.some(t => t.key === typeParam)) return typeParam as TypeKey;
     return '소독';
   });
+  const [typeSheet, setTypeSheet] = useState(false);
+  const [typeDraft, setTypeDraft] = useState<TypeKey>(selectedType);
+  // 유형을 바꾸면 예전 칩을 누를 때와 같이 체크리스트 항목·차량 입력을 비운다
+  const selectType = (key: TypeKey) => {
+    setSelectedType(key);
+    if (!storeChecklistItem) setChecklistItem(null);
+    if (key !== '차량') { setCertStatus(null); setVehicleNum(''); setCertIssuer(''); setCertImageUri(null); }
+  };
   const [selectedBarnId, setSelectedBarnId] = useState<string | null>(() => getCaptureBarnId());
   const [barns, setBarns] = useState<Barn[]>([]);
   const [barnPickerVisible, setBarnPickerVisible] = useState(false);
@@ -245,28 +255,27 @@ export default function CapturedScreen() {
           )}
         </View>
 
-        {/* 기록 유형 선택 */}
+        {/* 기록 유형: 지금 유형을 한 줄로 보여 주고, 누르면 바텀시트에서 고른다(2026-11-30 개편) */}
         <View style={[styles.card, Shadow.sm]}>
-          <View style={styles.sectionRow}>
-            <Text style={styles.sectionLabel}>기록 유형 선택</Text>
-          </View>
-          <View style={styles.typeGrid}>
-            {TYPES.map(t => (
-              <TouchableOpacity
-                key={t.key}
-                style={[styles.typeChip, selectedType === t.key && styles.typeChipSelected]}
-                onPress={() => {
-                  setSelectedType(t.key);
-                  if (!storeChecklistItem) setChecklistItem(null);
-                  if (t.key !== '차량') { setCertStatus(null); setVehicleNum(''); setCertIssuer(''); setCertImageUri(null); }
-                }}
-                activeOpacity={0.75}
-              >
-                <Ionicons name={t.icon as any} size={20} color={selectedType === t.key ? Semantic.fgOnBrand : Semantic.fgMuted} />
-                <Text style={[styles.typeChipText, selectedType === t.key && styles.typeChipTextSelected]}>{t.key}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <TouchableOpacity
+            style={styles.typeRow}
+            onPress={() => { setTypeDraft(selectedType); setTypeSheet(true); }}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`기록 유형: ${selectedType}. 눌러서 바꾸기`}
+          >
+            <View style={styles.typeIcon}>
+              <Ionicons name={TYPES.find(t => t.key === selectedType)!.icon as any} size={26} color={Semantic.colorBrand} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.typeRowLabel}>기록 유형</Text>
+              <Text style={styles.typeRowValue}>{TYPES.find(t => t.key === selectedType)!.title}</Text>
+            </View>
+            <View style={styles.typeChange}>
+              <Text style={styles.typeChangeText}>바꾸기</Text>
+              <Ionicons name="chevron-down" size={20} color={Semantic.colorBrandStrong} />
+            </View>
+          </TouchableOpacity>
         </View>
 
         {/* 체크리스트 항목 선택 (직접 촬영 시) */}
@@ -480,6 +489,22 @@ export default function CapturedScreen() {
           ))}
         </View>
       </Modal>
+      <BottomSheet
+        visible={typeSheet}
+        onClose={() => setTypeSheet(false)}
+        title="어떤 기록인가요?"
+        footer={<Button label="이 유형으로 기록" onPress={() => { selectType(typeDraft); setTypeSheet(false); }} />}
+      >
+        {TYPES.map(t => (
+          <RadioCard
+            key={t.key}
+            icon={(t.icon + '-outline') as any}
+            label={t.title}
+            selected={typeDraft === t.key}
+            onPress={() => setTypeDraft(t.key)}
+          />
+        ))}
+      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -502,16 +527,16 @@ const styles = StyleSheet.create({
   sectionLabel: { fontSize: Typography.labelSize, fontWeight: '700', color: Semantic.fgDefault },
   aiBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Semantic.colorBrandSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
   aiBadgeText: { fontSize: 13, fontWeight: '600', color: Semantic.colorBrand },
-  typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  typeChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 16, paddingVertical: 12,
-    borderRadius: Radius.pill, borderWidth: 1.5, borderColor: Semantic.hairline,
-    backgroundColor: Semantic.bgSubtle,
+  typeRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 64 },
+  typeIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: Semantic.colorBrandSoft, alignItems: 'center', justifyContent: 'center' },
+  typeRowLabel: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle },
+  typeRowValue: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '800', color: Semantic.fgDefault },
+  typeChange: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    minHeight: 48, paddingHorizontal: Spacing.s4, borderRadius: Radius.pill,
+    backgroundColor: Semantic.colorBrandSoft,
   },
-  typeChipSelected: { backgroundColor: Semantic.colorBrand, borderColor: Semantic.colorBrand },
-  typeChipText: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgMuted },
-  typeChipTextSelected: { color: Semantic.fgOnBrand },
+  typeChangeText: { fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.colorBrandStrong },
 
   dateRow: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
