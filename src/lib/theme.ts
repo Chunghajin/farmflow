@@ -49,7 +49,7 @@ export const Colors = {
   amber100: '#FFF4E5',
   amber500: '#B54708',  // 경고·감액
   red100:   '#FDECEC',
-  red500:   '#D93036',  // 위험
+  red500:   '#C62828',  // 위험(연한 빨강 바탕 위 4.9:1)
   blueInfo:    '#5B6470',
   blueInfo100: '#F3F5F6',
   greenOk:     '#2F6EFF',
