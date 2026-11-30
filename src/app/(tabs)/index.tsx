@@ -295,7 +295,7 @@ const baseStyles = StyleSheet.create({
   badgeDotText: { fontSize: 13, fontWeight: '800', color: Semantic.fgOnBrand },
 
   quizCard: { gap: Spacing.s4, paddingTop: Spacing.s5 },
-  quizTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.s2 },
+  quizTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: Spacing.s2 },   // 큰 글자에서는 링크가 다음 줄로
   hintLink: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
   hintText: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
   quizRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
