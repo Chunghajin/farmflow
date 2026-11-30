@@ -1,4 +1,4 @@
-// 바텀시트 + 라디오 카드(2026-11-30 개편). 고르면 초록 테두리와 연한 초록 바탕.
+// 바텀시트 + 라디오 카드(2026-11-30 개편, 08_bottomsheet_radio). 고르면 파랑 테두리와 연한 파랑 바탕.
 // 웹에서도 동작하도록 RN Modal(transparent)로 띄우고, 바깥을 누르거나 뒤로 가기로 닫는다.
 import { ReactNode } from 'react';
 import { Modal, View, Text, TouchableOpacity, Pressable, ScrollView, StyleSheet } from 'react-native';
@@ -61,7 +61,7 @@ const sheetStyles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center',
     paddingLeft: Spacing.s5, paddingRight: Spacing.s3, paddingTop: Spacing.s4, paddingBottom: Spacing.s3,
   },
-  title: { flex: 1, fontSize: Typography.h2Size, lineHeight: Typography.h2Line, fontWeight: '800', color: Semantic.fgDefault },
+  title: { flex: 1, fontSize: Typography.h1Size, lineHeight: Typography.h1Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.5 },
   close: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
   body: { flexGrow: 0 },
   bodyContent: { paddingHorizontal: Spacing.s5, paddingBottom: Spacing.s4, gap: Spacing.s3 },
@@ -71,10 +71,11 @@ const sheetStyles = StyleSheet.create({
   },
 });
 
-export function RadioCard({ label, sub, icon, selected, onPress, disabled }: {
+export function RadioCard({ label, sub, icon, emoji, selected, onPress, disabled }: {
   label: string;
   sub?: string;
   icon?: IconName;
+  emoji?: string;
   selected: boolean;
   onPress: () => void;
   disabled?: boolean;
@@ -91,7 +92,8 @@ export function RadioCard({ label, sub, icon, selected, onPress, disabled }: {
       accessibilityState={{ selected, disabled: !!disabled }}
       accessibilityLabel={sub ? `${label}, ${sub}` : label}
     >
-      {icon && (
+      {emoji ? <Text style={s.emoji}>{emoji}</Text> : null}
+      {!emoji && icon && (
         <View style={[s.iconWrap, selected && s.iconWrapOn]}>
           <Ionicons name={icon} size={Math.round(26 * scale)} color={selected ? Semantic.colorBrand : Semantic.fgMuted} />
         </View>
@@ -113,23 +115,24 @@ const radioStyles = StyleSheet.create({
     minHeight: 76,
     paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s4,
     borderRadius: Radius.md,
-    borderWidth: 2, borderColor: Semantic.borderDefault,
+    borderWidth: 1.5, borderColor: Semantic.borderDefault,
     backgroundColor: Semantic.bgSurface,
   },
-  cardOn: { borderColor: Semantic.colorBrand, backgroundColor: Semantic.colorBrandSoft },
+  cardOn: { borderColor: Semantic.colorBrand, borderWidth: 2, backgroundColor: Semantic.colorBrandTint },
+  emoji: { fontSize: 34, width: 48, textAlign: 'center' },
   cardOff: { opacity: 0.45 },
   iconWrap: {
     width: 48, height: 48, borderRadius: 24,
     backgroundColor: Semantic.bgCanvas, alignItems: 'center', justifyContent: 'center',
   },
   iconWrapOn: { backgroundColor: Semantic.bgSurface },
-  label: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault },
+  label: { fontSize: Typography.bodySize + 1, lineHeight: 27, fontWeight: '700', color: Semantic.fgDefault },
   sub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
   radio: {
     width: 28, height: 28, borderRadius: 14,
-    borderWidth: 2, borderColor: Semantic.fgPlaceholder,
+    borderWidth: 2, borderColor: Semantic.borderDefault,
     alignItems: 'center', justifyContent: 'center',
   },
-  radioOn: { borderColor: Semantic.colorBrand },
+  radioOn: { borderColor: Semantic.colorBrand, borderWidth: 3 },
   radioDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: Semantic.colorBrand },
 });

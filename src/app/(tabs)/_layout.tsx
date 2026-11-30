@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { View } from 'react-native';
+import { View, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Size, Radius } from '../../lib/theme';
 import { useFontSize } from '../../lib/font-size';
@@ -8,40 +8,39 @@ type IoniconsName = keyof typeof Ionicons.glyphMap;
 
 function tabIcon(active: IoniconsName, inactive: IoniconsName) {
   return ({ color, focused }: { color: string; focused: boolean }) => (
-    <Ionicons name={focused ? active : inactive} size={28} color={color} />
+    <Ionicons name={focused ? active : inactive} size={30} color={focused ? color : Semantic.fgTabIdle} />
   );
 }
 
-// 하단 탭바(2026-11-30 개편): 위 모서리 둥글게, 선 아이콘, 선택된 탭만 채운 아이콘(검정).
-// 강조색 초록은 화면의 핵심 버튼에만 쓰고 탭바는 검정·회색으로 둔다.
+// 하단 탭바(2026-11-30 개편 2차, 01_home과 같게): 흰색, 위 모서리 둥글게, 회색 선 아이콘, 선택된 탭만 검정으로 채운 아이콘.
 // 둥근 모서리 뒤로 화면 바탕(연회색)이 보이도록 배경을 직접 그린다.
-function TabBarBackground() {
+// corner: 둥근 모서리 바깥에 보일 색(그 화면의 바탕색). 설정(05_mypage)은 흰 화면이다
+function TabBarBackground({ corner }: { corner: string }) {
   return (
-    <View style={{ flex: 1, backgroundColor: Semantic.bgCanvas }}>
+    <View style={{ flex: 1, backgroundColor: corner }}>
       <View
         style={{
           flex: 1,
           backgroundColor: Semantic.bgSurface,
           borderTopLeftRadius: Radius.lg,
           borderTopRightRadius: Radius.lg,
-          borderWidth: 1,
-          borderBottomWidth: 0,
-          borderColor: Semantic.hairline,
         }}
       />
     </View>
   );
 }
 
+const WHITE_SCREENS = ['settings'];
+
 export default function TabLayout() {
   const { scale } = useFontSize();
   return (
     <Tabs
-      screenOptions={{
+      screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: Semantic.fgDefault,
-        tabBarInactiveTintColor: Semantic.fgSubtle,
-        tabBarBackground: () => <TabBarBackground />,
+        tabBarActiveTintColor: Semantic.fgTabActive,
+        tabBarInactiveTintColor: Semantic.fgSubtle,   // 글씨는 대비 4.5 이상(아이콘 색은 tabIcon에서 따로)
+        tabBarBackground: () => <TabBarBackground corner={WHITE_SCREENS.includes(route.name) ? Semantic.bgSurface : Semantic.bgCanvas} />,
         tabBarStyle: {
           height: Size.hitTab,
           backgroundColor: 'transparent',
@@ -50,13 +49,15 @@ export default function TabLayout() {
         },
         tabBarLabelStyle: {
           fontSize: Math.round(14 * Math.min(scale, 1.2)),
-          fontWeight: '700',
+          fontWeight: '500',
+          // react-navigation이 글꼴을 따로 지정해서 _layout의 Pretendard 규칙이 닿지 않는다 → 웹에서는 직접 지정
+          ...(Platform.OS === 'web' ? { fontFamily: '"Pretendard Variable", Pretendard, -apple-system, system-ui, sans-serif' } : null),
           marginBottom: 6,
         },
         tabBarIconStyle: {
           marginTop: 6,
         },
-      }}
+      })}
     >
       <Tabs.Screen
         name="index"

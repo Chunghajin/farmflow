@@ -1,7 +1,6 @@
-// 개편 공통 부품(2026-11-30): 연회색 바탕 위 흰 카드, 강조색은 초록 하나, 그림자 없음.
-// 카드 구조는 "작은 상태 라벨 → 굵은 큰 제목 → 회색 정보 박스 → 넓은 버튼" 순서로 쓴다.
-// 화면마다 진한 버튼(primary)은 핵심 행동 하나만, 보조 버튼은 soft(연한 초록 바탕)나 outline을 쓴다.
-// 모든 글씨는 useScaledStyles로 설정의 글자 크기 배율을 따른다.
+// 공통 부품(2026-11-30 UI 개편 2차): design/reference 캡처를 재서 맞춘 치수.
+// 카드: 흰색·모서리 20·그림자 없음. 목록: 흰 바탕 + 얇은 구분선(10·11). 버튼: 파랑 꽉 찬·연한 파랑·회색 테두리(09·04·10).
+// 아이콘은 레퍼런스 3D 그림 대신 컬러 이모지를 크게 쓴다. 모든 글씨는 useScaledStyles로 설정의 글자 크기 배율을 따른다.
 import { ReactNode } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
@@ -15,37 +14,31 @@ import { useFontSize, useScaledStyles } from '../../lib/font-size';
 type IconName = keyof typeof Ionicons.glyphMap;
 
 // ── Card ─────────────────────────────────────────────
-export function Card({ children, style, onPress, accessibilityLabel }: {
+export function Card({ children, style, onPress, accessibilityLabel, outlined }: {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   onPress?: () => void;
   accessibilityLabel?: string;
+  /** 흰 화면 위 카드(05 "자주 찾는 서비스")는 회색 테두리 */
+  outlined?: boolean;
 }) {
+  const st = [cardStyles.card, outlined && cardStyles.outlined, style];
   if (onPress) {
     return (
-      <TouchableOpacity
-        style={[cardStyles.card, style]}
-        onPress={onPress}
-        activeOpacity={0.85}
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel}
-      >
+      <TouchableOpacity style={st} onPress={onPress} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={accessibilityLabel}>
         {children}
       </TouchableOpacity>
     );
   }
-  return <View style={[cardStyles.card, style]}>{children}</View>;
+  return <View style={st}>{children}</View>;
 }
 
 const cardStyles = StyleSheet.create({
-  card: {
-    backgroundColor: Semantic.bgSurface,
-    borderRadius: Radius.md,
-    padding: Spacing.s5,
-  },
+  card: { backgroundColor: Semantic.bgSurface, borderRadius: Radius.md, padding: Spacing.s5 },
+  outlined: { borderWidth: 1.5, borderColor: Semantic.borderDefault },
 });
 
-// ── StatusLabel: 카드 맨 위 작은 상태 글씨 ─────────────
+// ── StatusLabel: 카드 맨 위 작은 파랑 상태 글씨(04 "약 수령완료") ───────
 export type Tone = 'brand' | 'caution' | 'danger' | 'neutral';
 
 export const TONE_COLOR: Record<Tone, string> = {
@@ -59,7 +52,7 @@ export const TONE_BG: Record<Tone, string> = {
   brand:   Semantic.colorBrandSoft,
   caution: Semantic.statusCautionBg,
   danger:  Semantic.statusDangerBg,
-  neutral: Semantic.bgCanvas,
+  neutral: Semantic.bgSubtle,
 };
 
 export function StatusLabel({ children, tone = 'brand', icon, style }: {
@@ -80,28 +73,44 @@ export function StatusLabel({ children, tone = 'brand', icon, style }: {
 
 const labelStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  text: { fontSize: Typography.captionSize, lineHeight: Typography.captionLine, fontWeight: '700' },
+  text: { fontSize: Typography.captionSize, lineHeight: 22, fontWeight: '600' },
 });
 
-// ── InfoBox: 카드 안 회색 정보 박스 ────────────────────
+// ── Chip: 연한 파랑 바탕 작은 칩(01 "매일 포인트박스") ─────────────────
+export function Chip({ children, emoji }: { children: ReactNode; emoji?: string }) {
+  const s = useScaledStyles(chipStyles);
+  return (
+    <View style={s.chip}>
+      {emoji ? <Text style={s.emoji}>{emoji}</Text> : null}
+      <Text style={s.text}>{children}</Text>
+    </View>
+  );
+}
+
+const chipStyles = StyleSheet.create({
+  chip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
+    backgroundColor: Semantic.colorBrandSoft, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
+  },
+  emoji: { fontSize: 18 },
+  text: { fontSize: Typography.captionSize, lineHeight: 22, fontWeight: '600', color: Semantic.colorBrandStrong },
+});
+
+// ── InfoBox: 카드 안 회색 정보 박스(04) ───────────────────
 export function InfoBox({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[infoStyles.box, style]}>{children}</View>;
 }
 
 const infoStyles = StyleSheet.create({
-  box: {
-    backgroundColor: Semantic.bgSubtle,
-    borderRadius: Radius.sm,
-    padding: Spacing.s4,
-    gap: Spacing.s2,
-  },
+  box: { backgroundColor: Semantic.bgInfoBox, borderRadius: 14, padding: Spacing.s4, gap: Spacing.s2 },
 });
 
-// 회색 박스 안 "라벨 | 값" 한 줄
-export function InfoRow({ label, value, valueStyle }: {
+// "회색 라벨 | 값" 한 줄(09 "예약번호 6F95B158")
+export function InfoRow({ label, value, valueStyle, right }: {
   label: string;
   value: ReactNode;
   valueStyle?: StyleProp<TextStyle>;
+  right?: ReactNode;
 }) {
   const s = useScaledStyles(infoRowStyles);
   return (
@@ -110,32 +119,39 @@ export function InfoRow({ label, value, valueStyle }: {
       {typeof value === 'string' || typeof value === 'number'
         ? <Text style={[s.value, valueStyle]}>{value}</Text>
         : <View style={{ flex: 1 }}>{value}</View>}
+      {right}
     </View>
   );
 }
 
 const infoRowStyles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.s3 },
-  label: { width: 96, fontSize: Typography.captionSize, lineHeight: 26, color: Semantic.fgSubtle, fontWeight: '500' },
-  value: { flex: 1, fontSize: Typography.bodySize, lineHeight: 26, color: Semantic.fgDefault, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.s4, paddingVertical: 8 },
+  label: { width: 104, fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgSubtle },
+  value: { flex: 1, fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgDefault, fontWeight: '600' },
 });
 
-// ── Button ──────────────────────────────────────────
+// ── Button: 파랑 꽉 찬(primary)·연한 파랑(soft)·회색 테두리(outline) ──────
 export type ButtonVariant = 'primary' | 'soft' | 'outline' | 'danger';
 
 export function Button({
-  label, onPress, variant = 'primary', icon, disabled, loading, block = true, style, accessibilityLabel,
+  label, onPress, variant = 'primary', icon, emoji, iconColor, disabled, loading, block = true, compact, style, accessibilityLabel, accessibilityRole, accessibilityState,
 }: {
   label: string;
   onPress?: () => void;
   variant?: ButtonVariant;
   icon?: IconName;
+  emoji?: string;
+  iconColor?: string;
   disabled?: boolean;
   loading?: boolean;
   /** true면 가로로 꽉 차게(기본). 카드 오른쪽 작은 버튼은 false */
   block?: boolean;
+  /** 카드 오른쪽 작은 버튼(03 "등록하기", 높이 48) */
+  compact?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  accessibilityRole?: 'button' | 'checkbox';
+  accessibilityState?: { checked?: boolean };
 }) {
   const s = useScaledStyles(btnStyles);
   const { scale } = useFontSize();
@@ -146,13 +162,14 @@ export function Button({
       onPress={onPress}
       disabled={off}
       activeOpacity={0.85}
-      accessibilityRole="button"
+      accessibilityRole={accessibilityRole ?? 'button'}
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: !!off }}
+      accessibilityState={{ disabled: !!off, ...accessibilityState }}
       style={[
         s.base,
-        { backgroundColor: v.bg, borderColor: v.border },
+        { backgroundColor: v.bg, borderColor: v.border, borderWidth: variant === 'outline' ? 1.5 : 0 },
         block ? s.block : s.inline,
+        compact && s.compact,
         off && s.disabled,
         style,
       ]}
@@ -161,8 +178,9 @@ export function Button({
         ? <ActivityIndicator color={v.fg} />
         : (
           <>
-            {icon && <Ionicons name={icon} size={Math.round(22 * scale)} color={v.fg} />}
-            <Text style={[s.label, { color: v.fg }]}>{label}</Text>
+            {emoji ? <Text style={s.emoji}>{emoji}</Text> : null}
+            {icon && <Ionicons name={icon} size={Math.round(22 * scale)} color={iconColor ?? v.fg} />}
+            <Text style={[s.label, compact && s.labelCompact, { color: v.fg }]}>{label}</Text>
           </>
         )}
     </TouchableOpacity>
@@ -170,17 +188,16 @@ export function Button({
 }
 
 const BTN_VARIANT: Record<ButtonVariant, { bg: string; fg: string; border: string }> = {
-  primary: { bg: Semantic.colorBrand,     fg: Semantic.fgOnBrand,  border: Semantic.colorBrand },
+  primary: { bg: Semantic.colorBrand,     fg: Semantic.fgOnBrand,        border: Semantic.colorBrand },
   soft:    { bg: Semantic.colorBrandSoft, fg: Semantic.colorBrandStrong, border: Semantic.colorBrandSoft },
-  outline: { bg: Semantic.bgSurface,      fg: Semantic.fgDefault,  border: Semantic.borderDefault },
-  danger:  { bg: Semantic.statusDangerBg, fg: Semantic.statusDanger, border: Semantic.statusDangerBg },
+  outline: { bg: Semantic.bgSurface,      fg: Semantic.fgDefault,        border: Semantic.borderDefault },
+  danger:  { bg: Semantic.statusDangerBg, fg: Semantic.statusDanger,     border: Semantic.statusDangerBg },
 };
 
 const btnStyles = StyleSheet.create({
   base: {
     minHeight: Size.btn,
     borderRadius: Radius.sm,
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -188,8 +205,11 @@ const btnStyles = StyleSheet.create({
   },
   block: { alignSelf: 'stretch', paddingHorizontal: Spacing.s5 },
   inline: { paddingHorizontal: Spacing.s4 },
+  compact: { minHeight: 48, borderRadius: 12, paddingHorizontal: Spacing.s4 },
   disabled: { opacity: 0.45 },
+  emoji: { fontSize: 22 },
   label: { fontSize: Typography.bodySize, lineHeight: 24, fontWeight: '700', textAlign: 'center' },
+  labelCompact: { fontSize: 17 },
 });
 
 // ── BottomCTA: 화면 아래쪽 꽉 찬 핵심 버튼 자리 ─────────
@@ -207,29 +227,28 @@ const ctaStyles = StyleSheet.create({
     backgroundColor: Semantic.bgSurface,
     borderTopWidth: 1,
     borderTopColor: Semantic.hairline,
-    paddingHorizontal: Spacing.s5,
+    paddingHorizontal: Spacing.s4,
     paddingTop: Spacing.s3,
     gap: Spacing.s2,
   },
 });
 
-// ── SegmentedTabs: 알약 모양 세그먼트 탭 ───────────────
+// ── SegmentedTabs: 알약 탭(10 "작성 가능 | 작성 완료", 01 "비대면 진료 | 최저가 병원 예약") ──
 export type Segment<K extends string> = { key: K; label: string; badge?: string };
 
-export function SegmentedTabs<K extends string>({ items, value, onChange, onWhite, style }: {
+export function SegmentedTabs<K extends string>({ items, value, onChange, onCanvas, activeBlue, style }: {
   items: Segment<K>[];
   value: K;
   onChange: (k: K) => void;
-  /** 흰 카드 위에 놓을 때 true(바깥 바탕을 더 연하게) */
-  onWhite?: boolean;
+  /** 연회색 화면 바탕 위에 놓을 때 true(바깥을 조금 더 진하게) */
+  onCanvas?: boolean;
+  /** 고른 칸 글씨를 파랑으로(01_home). 기본은 검정(10) */
+  activeBlue?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const s = useScaledStyles(segStyles);
   return (
-    <View
-      style={[s.track, { backgroundColor: onWhite ? Semantic.bgCanvas : Semantic.borderDefault }, style]}
-      accessibilityRole="tablist"
-    >
+    <View style={[s.track, onCanvas && s.trackOnCanvas, style]} accessibilityRole="tablist">
       {items.map(it => {
         const on = it.key === value;
         return (
@@ -241,8 +260,9 @@ export function SegmentedTabs<K extends string>({ items, value, onChange, onWhit
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
           >
-            <Text style={[s.label, on && s.labelOn]}>{it.label}</Text>
-            {it.badge != null && <Text style={[s.badge, on && s.badgeOn]}>{it.badge}</Text>}
+            <Text style={[s.label, on && (activeBlue ? s.labelOnBlue : s.labelOn)]}>
+              {it.label}{it.badge != null ? ` ${it.badge}` : ''}
+            </Text>
           </TouchableOpacity>
         );
       })}
@@ -251,34 +271,79 @@ export function SegmentedTabs<K extends string>({ items, value, onChange, onWhit
 }
 
 const segStyles = StyleSheet.create({
-  track: { flexDirection: 'row', borderRadius: Radius.pill, padding: 4, gap: 4 },
+  track: { flexDirection: 'row', borderRadius: 16, padding: 4, gap: 4, backgroundColor: Semantic.bgSubtle },
+  trackOnCanvas: { backgroundColor: '#DCDFE3' },
   seg: {
-    flex: 1,
-    minHeight: 52,
-    borderRadius: Radius.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexWrap: 'wrap',          // 큰 글자에서는 이름 아래로 개수가 내려간다(잘리지 않게)
-    columnGap: 6,
-    paddingHorizontal: Spacing.s2,
-    paddingVertical: 4,
+    flex: 1, minHeight: 52, borderRadius: 12,
+    alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: Spacing.s2, paddingVertical: 4,
   },
   segOn: { backgroundColor: Semantic.bgSurface },
-  label: { fontSize: Typography.bodySize, fontWeight: '600', color: Semantic.fgSubtle },
-  labelOn: { color: Semantic.colorBrand, fontWeight: '800' },
-  badge: { fontSize: Typography.captionSize, fontWeight: '600', color: Semantic.fgSubtle },
-  badgeOn: { color: Semantic.colorBrand, fontWeight: '700' },
+  label: { fontSize: Typography.bodySize, lineHeight: 24, fontWeight: '600', color: Semantic.fgSubtle, textAlign: 'center' },
+  labelOn: { color: Semantic.fgDefault, fontWeight: '700' },
+  labelOnBlue: { color: Semantic.colorBrand, fontWeight: '700' },
 });
 
-// ── ScreenHeader: 뒤로 + 가운데 제목 ───────────────────
-export function ScreenHeader({ title, onBack, right, background = Semantic.bgSurface }: {
+// ── UnderlineTabs: 밑줄 탭(04 "전체 | 비대면 진료 | 대면 진료") ───────────
+export function UnderlineTabs<K extends string>({ items, value, onChange }: {
+  items: Segment<K>[];
+  value: K;
+  onChange: (k: K) => void;
+}) {
+  const s = useScaledStyles(ulStyles);
+  return (
+    <View style={s.row} accessibilityRole="tablist">
+      {items.map(it => {
+        const on = it.key === value;
+        return (
+          <TouchableOpacity
+            key={it.key}
+            style={[s.tab, on && s.tabOn]}
+            onPress={() => onChange(it.key)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+          >
+            <Text style={[s.label, on && s.labelOn]}>
+              {it.label}{it.badge != null ? ` ${it.badge}` : ''}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+const ulStyles = StyleSheet.create({
+  row: { flexDirection: 'row', gap: Spacing.s5, paddingHorizontal: Spacing.s4, backgroundColor: Semantic.bgSurface },
+  tab: { minHeight: 52, justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent', paddingHorizontal: 4 },
+  tabOn: { borderBottomColor: Semantic.fgDefault },
+  label: { fontSize: Typography.bodySize + 1, fontWeight: '700', color: Semantic.fgSubtle },
+  labelOn: { color: Semantic.fgDefault, fontWeight: '800' },
+});
+
+// ── ScreenHeader: 뒤로(←) + 가운데 제목 ───────────────────
+export function ScreenHeader({ title, onBack, right, background = Semantic.bgSurface, align = 'center' }: {
   title?: string;
   onBack?: () => void;
   right?: ReactNode;
   background?: string;
+  /** 'left'면 03_health·05_mypage처럼 왼쪽에 큰 제목 */
+  align?: 'center' | 'left';
 }) {
   const s = useScaledStyles(headerStyles);
+  if (align === 'left') {
+    return (
+      <View style={[s.header, { backgroundColor: background }]}>
+        {onBack && (
+          <TouchableOpacity onPress={onBack} style={s.side} accessibilityRole="button" accessibilityLabel="뒤로 가기">
+            <Ionicons name="arrow-back" size={28} color={Semantic.fgDefault} />
+          </TouchableOpacity>
+        )}
+        <Text style={[s.titleLeft, !onBack && { paddingLeft: Spacing.s1 }]} numberOfLines={1}>{title ?? ''}</Text>
+        <View style={{ alignItems: 'flex-end' }}>{right}</View>
+      </View>
+    );
+  }
   return (
     <View style={[s.header, { backgroundColor: background }]}>
       {onBack ? (
@@ -293,41 +358,52 @@ export function ScreenHeader({ title, onBack, right, background = Semantic.bgSur
 }
 
 const headerStyles = StyleSheet.create({
-  header: {
-    minHeight: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.s3,
-  },
-  side: { width: 56, minHeight: 56, justifyContent: 'center', paddingHorizontal: 6 },
-  title: { flex: 1, textAlign: 'center', fontSize: 20, lineHeight: 28, fontWeight: '800', color: Semantic.fgDefault },
+  header: { minHeight: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.s3 },
+  side: { width: 56, minHeight: 56, justifyContent: 'center', paddingHorizontal: 4 },
+  title: { flex: 1, textAlign: 'center', fontSize: Typography.h3Size, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault },
+  titleLeft: { flex: 1, fontSize: Typography.h2Size, lineHeight: 32, fontWeight: '800', color: Semantic.fgDefault },
 });
 
-// ── Stepper: 점과 선 단계 표시 ─────────────────────────
-/** current: 지금 단계(0부터). current보다 앞 단계는 완료(체크), current는 진행 중. */
+// ── StatusHead: 큰 상태 문장 + 회색 설명(09) ───────────────
+export function StatusHead({ title, sub, titleColor }: { title: string; sub?: string; titleColor?: string }) {
+  const s = useScaledStyles(statusHeadStyles);
+  return (
+    <View style={s.wrap}>
+      <Text style={[s.title, titleColor ? { color: titleColor } : null]} accessibilityRole="header">{title}</Text>
+      {sub ? <Text style={s.sub}>{sub}</Text> : null}
+    </View>
+  );
+}
+
+const statusHeadStyles = StyleSheet.create({
+  wrap: { gap: 8 },
+  title: { fontSize: Typography.h1Size, lineHeight: Typography.h1Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.6 },
+  sub: { fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgSubtle },
+});
+
+// ── Stepper: 번호 점과 선(09). 지난 단계는 회색, 지금 단계는 파랑 ─────────
+const STEP_PAST = '#8D97A5';   // 09 지난 단계 점(글씨가 아니라 장식이므로 레퍼런스 색 그대로)
+
 export function Stepper({ steps, current }: { steps: string[]; current: number }) {
   const s = useScaledStyles(stepStyles);
   const { scale } = useFontSize();
-  const dot = Math.round(34 * Math.min(scale, 1.3));
+  const dot = Math.round(30 * Math.min(scale, 1.3));
   return (
     <View style={s.row} accessibilityLabel={`${steps.length}단계 중 ${current + 1}단계: ${steps[current] ?? ''}`}>
       {steps.map((label, i) => {
-        const done = i < current;
         const now = i === current;
-        const leftOn = i <= current;
-        const rightOn = i < current;
+        const past = i < current;
+        const color = now ? Semantic.colorBrand : past ? STEP_PAST : Semantic.borderDefault;
         return (
           <View key={label} style={s.col}>
             <View style={s.dotRow}>
-              <View style={[s.line, i === 0 && s.hidden, { backgroundColor: leftOn ? Semantic.colorBrand : Semantic.borderDefault }]} />
-              <View style={[s.dot, { width: dot, height: dot, borderRadius: dot / 2 }, (done || now) ? s.dotOn : s.dotOff]}>
-                {done
-                  ? <Ionicons name="checkmark" size={18} color={Semantic.fgOnBrand} />
-                  : <Text style={[s.num, (now) ? s.numOn : s.numOff]}>{i + 1}</Text>}
+              <View style={[s.line, i === 0 && s.hidden, { backgroundColor: i <= current ? STEP_PAST : Semantic.borderDefault }]} />
+              <View style={[s.dot, { width: dot, height: dot, borderRadius: dot / 2, backgroundColor: color }]}>
+                <Text style={s.num}>{i + 1}</Text>
               </View>
-              <View style={[s.line, i === steps.length - 1 && s.hidden, { backgroundColor: rightOn ? Semantic.colorBrand : Semantic.borderDefault }]} />
+              <View style={[s.line, i === steps.length - 1 && s.hidden, { backgroundColor: i < current ? STEP_PAST : Semantic.borderDefault }]} />
             </View>
-            <Text style={[s.label, now ? s.labelNow : done ? s.labelDone : null]} numberOfLines={2}>{label}</Text>
+            <Text style={[s.label, now && s.labelNow]} numberOfLines={2}>{label}</Text>
           </View>
         );
       })}
@@ -337,22 +413,22 @@ export function Stepper({ steps, current }: { steps: string[]; current: number }
 
 const stepStyles = StyleSheet.create({
   row: { flexDirection: 'row' },
-  col: { flex: 1, alignItems: 'center', gap: 6 },
+  col: { flex: 1, alignItems: 'center', gap: 8 },
   dotRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch' },
-  line: { flex: 1, height: 3 },
+  line: { flex: 1, height: 2 },
   hidden: { opacity: 0 },
-  dot: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  dotOn: { backgroundColor: Semantic.colorBrand },
-  dotOff: { backgroundColor: Semantic.borderDefault },
-  num: { fontSize: 16, fontWeight: '800' },
-  numOn: { color: Semantic.fgOnBrand },
-  numOff: { color: Semantic.fgSubtle },
-  label: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, fontWeight: '500', textAlign: 'center' },
-  labelNow: { color: Semantic.colorBrand, fontWeight: '800' },
-  labelDone: { color: Semantic.fgMuted, fontWeight: '600' },
+  dot: { alignItems: 'center', justifyContent: 'center' },
+  num: { fontSize: 16, fontWeight: '700', color: Semantic.fgOnBrand },
+  label: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, textAlign: 'center' },
+  labelNow: { color: Semantic.colorBrand, fontWeight: '700' },
 });
 
-// ── AccordionItem: 접고 펴는 질문 한 줄(도움말) ─────────
+// ── SectionBand: 구역 사이 굵은 회색 띠(09) ──────────────────
+export function SectionBand() {
+  return <View style={{ height: 10, backgroundColor: Semantic.bgSubtle }} />;
+}
+
+// ── AccordionItem: 접고 펴는 질문 한 줄(11·12) ─────────────
 export function AccordionItem({ title, open, onToggle, children }: {
   title: string;
   open: boolean;
@@ -369,8 +445,8 @@ export function AccordionItem({ title, open, onToggle, children }: {
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
       >
-        <Text style={[s.title, open && s.titleOpen]}>{title}</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={24} color={Semantic.fgSubtle} />
+        <Text style={s.title}>{title}</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={22} color="#2F2F2F" />
       </TouchableOpacity>
       {open && <View style={s.body}>{children}</View>}
     </View>
@@ -378,24 +454,53 @@ export function AccordionItem({ title, open, onToggle, children }: {
 }
 
 const accStyles = StyleSheet.create({
-  head: {
-    minHeight: 64,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.s3,
-    paddingVertical: Spacing.s4,
-  },
-  title: { flex: 1, fontSize: Typography.bodySize, lineHeight: 28, color: Semantic.fgDefault, fontWeight: '500' },
-  titleOpen: { fontWeight: '800' },
-  body: { paddingBottom: Spacing.s5, paddingRight: Spacing.s6 },
+  head: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, paddingVertical: 18 },
+  title: { flex: 1, fontSize: Typography.bodySize, lineHeight: 27, color: Semantic.fgDefault },
+  body: { paddingBottom: Spacing.s4, paddingRight: Spacing.s6 },
 });
 
-// ── ServiceGrid: 아이콘 + 이름 줄 ──────────────────────
-export type ServiceItem = { key: string; icon: IconName; label: string; onPress: () => void; badge?: string };
+// ── ListRow: 흰 바탕 + 얇은 구분선 목록 한 줄(05 "진료리뷰", 09 "처방전") ──────
+export function ListRow({ emoji, title, sub, onPress, right, divider = true }: {
+  emoji?: string;
+  title: string;
+  sub?: string;
+  onPress?: () => void;
+  right?: ReactNode;
+  divider?: boolean;
+}) {
+  const s = useScaledStyles(listStyles);
+  return (
+    <TouchableOpacity
+      style={[s.row, divider && s.divider]}
+      onPress={onPress}
+      disabled={!onPress}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={sub ? `${title}, ${sub}` : title}
+    >
+      {emoji ? <Text style={s.emoji}>{emoji}</Text> : null}
+      <View style={{ flex: 1 }}>
+        <Text style={s.title}>{title}</Text>
+        {sub ? <Text style={s.sub}>{sub}</Text> : null}
+      </View>
+      {right ?? (onPress ? <Ionicons name="chevron-forward" size={24} color="#2F2F2F" /> : null)}
+    </TouchableOpacity>
+  );
+}
 
-export function ServiceGrid({ items, columns = 3 }: { items: ServiceItem[]; columns?: number }) {
+const listStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s3, minHeight: 64, paddingVertical: 14 },
+  divider: { borderBottomWidth: 1, borderBottomColor: Semantic.hairline },
+  emoji: { fontSize: 28, width: 36, textAlign: 'center' },
+  title: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '500', color: Semantic.fgDefault },
+  sub: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgSubtle, marginTop: 2 },
+});
+
+// ── ServiceGrid: 4열 이모지 아이콘 줄(01 "비대면 진료", 05 "자주 찾는 서비스") ──
+export type ServiceItem = { key: string; emoji: string; label: string; onPress: () => void; badge?: string };
+
+export function ServiceGrid({ items, columns = 4 }: { items: ServiceItem[]; columns?: number }) {
   const s = useScaledStyles(gridStyles);
-  const { scale } = useFontSize();
   return (
     <View style={s.grid}>
       {items.map(it => (
@@ -405,14 +510,9 @@ export function ServiceGrid({ items, columns = 3 }: { items: ServiceItem[]; colu
           onPress={it.onPress}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel={it.label}
+          accessibilityLabel={it.label.replace('\n', ' ')}
         >
-          <View style={s.iconWrap}>
-            <Ionicons name={it.icon} size={30} color={Semantic.colorBrand} />
-            {it.badge && (
-              <View style={s.badge}><Text style={[s.badgeText, { fontSize: Math.round(12 * scale) }]}>{it.badge}</Text></View>
-            )}
-          </View>
+          <Text style={s.emoji}>{it.emoji}</Text>
           <Text style={s.label} numberOfLines={2}>{it.label}</Text>
         </TouchableOpacity>
       ))}
@@ -421,34 +521,89 @@ export function ServiceGrid({ items, columns = 3 }: { items: ServiceItem[]; colu
 }
 
 const gridStyles = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: Spacing.s4 },
-  cell: { alignItems: 'center', gap: Spacing.s2, paddingHorizontal: 2, minHeight: 104 },
-  iconWrap: {
-    width: 60, height: 60, borderRadius: 30,
-    backgroundColor: Semantic.colorBrandSoft,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  badge: {
-    position: 'absolute', top: -2, right: -6,
-    minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 5,
-    backgroundColor: Semantic.statusDanger, alignItems: 'center', justifyContent: 'center',
-  },
-  badgeText: { color: Semantic.fgOnBrand, fontWeight: '800' },
-  label: { fontSize: Typography.captionSize, lineHeight: 22, color: Semantic.fgDefault, fontWeight: '600', textAlign: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: Spacing.s5 },
+  cell: { alignItems: 'center', gap: 6, paddingHorizontal: 2, minHeight: 92 },
+  emoji: { fontSize: 38, lineHeight: 48 },
+  label: { fontSize: Typography.captionSize + 1, lineHeight: 23, color: Semantic.fgMuted, textAlign: 'center' },
 });
 
-// ── SectionTitle: 카드 밖 구역 제목 ────────────────────
-export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
+// ── SelectTile: 2열 이모지 타일(06 "어떤 수액을 찾으시나요?") ──────────────
+export function SelectTile({ emoji, label, selected, onPress, wide, sub }: {
+  emoji: string;
+  label: string;
+  selected?: boolean;
+  onPress: () => void;
+  /** 마지막 홀수 칸처럼 가로로 꽉 차게 */
+  wide?: boolean;
+  sub?: string;
+}) {
+  const s = useScaledStyles(tileStyles);
+  return (
+    <TouchableOpacity
+      style={[s.tile, wide ? s.wide : s.half, selected && s.tileOn]}
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: !!selected }}
+      accessibilityLabel={label}
+    >
+      <Text style={s.emoji}>{emoji}</Text>
+      <Text style={[s.label, selected && s.labelOn]}>{label}</Text>
+      {sub ? <Text style={s.sub}>{sub}</Text> : null}
+    </TouchableOpacity>
+  );
+}
+
+export function SelectGrid({ children }: { children: ReactNode }) {
+  return <View style={tileStyles.grid}>{children}</View>;
+}
+
+const tileStyles = StyleSheet.create({
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
+  tile: {
+    minHeight: 108, borderRadius: 16, borderWidth: 1.5, borderColor: Semantic.borderDefault,
+    backgroundColor: Semantic.bgSurface, paddingHorizontal: Spacing.s4, paddingVertical: Spacing.s4,
+    justifyContent: 'space-between', gap: Spacing.s2,
+  },
+  half: { width: '48.6%' },
+  wide: { width: '100%' },
+  tileOn: { borderColor: Semantic.colorBrand, borderWidth: 2, backgroundColor: Semantic.colorBrandTint },
+  emoji: { fontSize: 34, lineHeight: 42 },
+  label: { fontSize: Typography.bodySize, lineHeight: 26, fontWeight: '700', color: Semantic.fgDefault },
+  labelOn: { color: Semantic.colorBrandStrong },
+  sub: { fontSize: Typography.captionSize - 1, lineHeight: 20, color: Semantic.fgSubtle },
+});
+
+// ── SectionTitle: 구역 제목(09 "받은 진료 서류", 05 "자주 찾는 서비스") ──────
+export function SectionTitle({ children, right, small }: { children: ReactNode; right?: ReactNode; small?: boolean }) {
   const s = useScaledStyles(secStyles);
   return (
     <View style={s.row}>
-      <Text style={s.title}>{children}</Text>
+      <Text style={small ? s.small : s.title}>{children}</Text>
       {right}
     </View>
   );
 }
 
 const secStyles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: Spacing.s2 },
-  title: { fontSize: Typography.h3Size, lineHeight: Typography.h3Line, fontWeight: '800', color: Semantic.fgDefault },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  title: { fontSize: Typography.h2Size, lineHeight: Typography.h2Line, fontWeight: '800', color: Semantic.fgDefault, letterSpacing: -0.3 },
+  small: { fontSize: Typography.bodyLgSize, lineHeight: 28, fontWeight: '700', color: Semantic.fgDefault },
+});
+
+// ── MoreLink: "자세히 보기 ›"(04, 검정 동그라미 화살표) ──────────────────
+export function MoreLink({ label = '자세히 보기', onPress }: { label?: string; onPress?: () => void }) {
+  const s = useScaledStyles(moreStyles);
+  return (
+    <TouchableOpacity style={s.row} onPress={onPress} disabled={!onPress} accessibilityRole="button" accessibilityLabel={label}>
+      <Text style={s.text}>{label}</Text>
+      <View style={s.circle}><Ionicons name="chevron-forward" size={16} color={Semantic.fgOnBrand} /></View>
+    </TouchableOpacity>
+  );
+}
+
+const moreStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, minHeight: 48 },
+  text: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
+  circle: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#2F2F2F', alignItems: 'center', justifyContent: 'center' },
 });
