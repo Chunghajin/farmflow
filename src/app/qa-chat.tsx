@@ -171,6 +171,8 @@ export default function QaChatScreen() {
     })();
     alertsRef.current.then(setNearbyAlerts);
   }, [usesAlerts, userId]);
+  // 감염 경로 답이 화면에 있을 때(또는 감염 경로 카테고리로 고정)만 인근 공지를 빨간 상자로 보여 준다
+  const graphShown = !!forced || messages.some(m => m.route === 'graph');
   const flatListRef = useRef<FlatList>(null);
   const msgIdRef = useRef(1);
 
@@ -359,6 +361,28 @@ export default function QaChatScreen() {
       </View>
 
       {/* 메시지 목록 */}
+      {/* 인근 방역 공지(최근 7일, 축사 지역명이 제목에 있는 공지). 2026-12-01: 예전에는 질문 종류와 상관없이 입력창 위에 빨간 상자로 떠서
+          방역 도우미·과태료 답에도 보였다 → 화면 위쪽으로 옮기고, 감염 경로 답(graph)일 때만 빨간 상자, 그 밖에는 작은 회색 안내 한 줄 */}
+      {usesAlerts && nearbyAlerts.length > 0 && (graphShown ? (
+        <View style={styles.alertBanner}>
+          <Ionicons name="warning" size={16} color={Semantic.statusDanger} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.alertBannerTitle}>
+              {`내 농장 인근 방역 공지 ${nearbyAlerts.length}건이 AI에 전달됨`}
+            </Text>
+            <Text style={styles.alertBannerSub} numberOfLines={1}>
+              {nearbyAlerts[0]}
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.alertHint}>
+          <Text style={styles.alertHintText} numberOfLines={2}>
+            📍 내 농장 인근 방역 공지 {nearbyAlerts.length}건 · 감염 경로 질문에 함께 전달돼요
+          </Text>
+        </View>
+      ))}
+
       <FlatList
         ref={flatListRef}
         data={messages}
@@ -367,23 +391,6 @@ export default function QaChatScreen() {
         contentContainerStyle={styles.messageList}
         onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
       />
-
-      {/* 인근 방역 경보 배너 */}
-      {usesAlerts && nearbyAlerts.length > 0 && (
-        <View style={styles.alertBanner}>
-          <Ionicons name="warning" size={16} color={Semantic.statusDanger} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.alertBannerTitle}>
-              {forced
-                ? `내 농장 인근 방역 공지 ${nearbyAlerts.length}건이 AI에 전달됨`
-                : `내 농장 인근 방역 공지 ${nearbyAlerts.length}건 (감염 경로 질문에 함께 전달)`}
-            </Text>
-            <Text style={styles.alertBannerSub} numberOfLines={1}>
-              {nearbyAlerts[0]}
-            </Text>
-          </View>
-        </View>
-      )}
 
       {/* 추천 질문 칩 */}
       {showSuggestions && suggestions.length > 0 && (
@@ -531,10 +538,12 @@ const baseStyles = StyleSheet.create({
 
   alertBanner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    marginHorizontal: Spacing.s4, marginBottom: Spacing.s2,
+    marginHorizontal: Spacing.s4, marginVertical: Spacing.s2,
     backgroundColor: Semantic.statusDangerBg, borderRadius: Radius.md,
     padding: Spacing.s3, borderWidth: 1, borderColor: Semantic.statusDangerBg,
   },
+  alertHint: { paddingHorizontal: Spacing.s4, paddingVertical: 8, backgroundColor: Semantic.bgSubtle },
+  alertHintText: { fontSize: 15, lineHeight: 21, color: Semantic.fgSubtle },
   alertBannerTitle: { fontSize: 15, fontWeight: '700', color: Semantic.statusDanger },
   alertBannerSub:   { fontSize: 14, color: Semantic.statusDanger, marginTop: 1 },
 
