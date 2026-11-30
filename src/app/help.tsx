@@ -33,7 +33,7 @@ const FAQS = [
   },
 ];
 
-// 도움말(2026-11-30 개편): 흰 화면에 질문 목록, 누르면 아래로 답이 펼쳐진다
+// 도움말(2026-11-30 개편, 11_faq·12_faq_expanded): 흰 화면에 질문 목록, 누르면 아래로 회색 답이 펼쳐진다
 export default function HelpScreen() {
   const styles = useScaledStyles(baseStyles);
   const router = useRouter();
@@ -64,7 +64,7 @@ export default function HelpScreen() {
           <Button
             label="이메일로 문의하기"
             icon="mail-outline"
-            variant="soft"
+            variant="outline"
             onPress={() => Linking.openURL('mailto:ook1119@yonsei.ac.kr')}
           />
         </View>
@@ -79,8 +79,8 @@ const baseStyles = StyleSheet.create({
   content: { paddingHorizontal: Spacing.s5, paddingTop: Spacing.s2, paddingBottom: Spacing.s10 },
   answer: {
     fontSize: Typography.bodySize,
-    lineHeight: 30,
-    color: Semantic.fgMuted,
+    lineHeight: 29,
+    color: Semantic.fgSubtle,   // 12_faq_expanded 회색 답(대비 4.5 이상으로 진하게)
   },
   contact: { marginTop: Spacing.s8, gap: Spacing.s3 },
   contactLabel: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },

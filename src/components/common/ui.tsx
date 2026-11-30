@@ -460,9 +460,10 @@ const accStyles = StyleSheet.create({
 });
 
 // ── ListRow: 흰 바탕 + 얇은 구분선 목록 한 줄(05 "진료리뷰", 09 "처방전") ──────
-export function ListRow({ emoji, title, sub, onPress, right, divider = true }: {
+export function ListRow({ emoji, title, sub, onPress, right, divider = true, titleColor }: {
   emoji?: string;
   title: string;
+  titleColor?: string;
   sub?: string;
   onPress?: () => void;
   right?: ReactNode;
@@ -480,7 +481,7 @@ export function ListRow({ emoji, title, sub, onPress, right, divider = true }: {
     >
       {emoji ? <Text style={s.emoji}>{emoji}</Text> : null}
       <View style={{ flex: 1 }}>
-        <Text style={s.title}>{title}</Text>
+        <Text style={[s.title, titleColor ? { color: titleColor } : null]}>{title}</Text>
         {sub ? <Text style={s.sub}>{sub}</Text> : null}
       </View>
       {right ?? (onPress ? <Ionicons name="chevron-forward" size={24} color="#2F2F2F" /> : null)}
