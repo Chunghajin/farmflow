@@ -2706,3 +2706,8 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - **PR 정리(승인받고 진행)**: PR #6(`hajin/upgrade` → `main`)을 머지했다(2026-11-30 17:14 KST, merge commit). PR #7 대상을 `main`으로 바꿨다(커밋 28개, 파일 162개, `supabase/`·`scripts/` 변경 0, 충돌 없음).
 - 미리보기: https://farmflow-git-hajin-ui-redesign-mikechung0918.vercel.app (Vercel 배포 보호가 켜져 있어 Vercel에 로그인한 브라우저에서만 열린다).
 - 남은 일: PR #7 머지 뒤 `docs/screenshots/`를 새 화면으로 다시 찍는다.
+
+### PR #7 머지, docs/screenshots 재촬영
+- PR #7(UI 개편)을 Vercel 검사 통과 확인 후 머지(2026-11-30 17:18 KST).
+- 운영 사이트에서 docs/screenshots 10장 재촬영(데모 계정, 375px, 운영 DB 쓰기 차단 0건, AI 대화 3장은 실제 답), README 갱신. PR #8.
+- 첨부 화면은 쓰기를 막아 새 첨부가 없고 아래로 넘기지 못해 기록 상세와 같은 화면이 찍혔다(다음 촬영 때 보완).
