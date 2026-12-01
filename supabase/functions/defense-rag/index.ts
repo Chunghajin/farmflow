@@ -1,7 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { FINE_BASIS_RULE, finalizeAnswerBasis, generalModeRules, groundingRules, normalizeLawText, type AnswerBasis } from '../_shared/grounding.ts';
+import { FINE_BASIS_RULE, finalizeAnswerBasis, generalModeRules, groundingRules, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, type DocRow } from '../_shared/doc-merge.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
@@ -190,7 +190,7 @@ ${FINE_BASIS_RULE.replace(/^- /, '✅ ')}
   if (!r.text) return { ...r, text: '답변을 생성할 수 없습니다.', basis: 'grounded', generalRemoved: 0 };
   const fin = finalizeAnswerBasis(r.text, { forcedGeneral, question });
   if (fin.removed.length) console.log(JSON.stringify({ defense_general_removed: fin.removed }));
-  return { ...r, text: fin.text, basis: fin.basis, generalRemoved: fin.removed.length };
+  return { ...r, text: fin.basis === 'grounded' ? normalizePercentWords(fin.text) : fin.text, basis: fin.basis, generalRemoved: fin.removed.length };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
