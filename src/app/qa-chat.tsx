@@ -15,6 +15,8 @@ import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { extractRegionKeywords } from '../lib/notification-engine';
 import { callEdgeAsUser, EdgeAuthError, EdgeRateLimitError, RATE_LIMIT_MESSAGE } from '../lib/edge';
+import { groupSources } from '../lib/source-lines';
+import { GENERAL_PREFIX } from '../../supabase/functions/_shared/grounding';
 
 type RagSource = { source: string; chunk: string };
 
@@ -23,11 +25,12 @@ type Message = {
   role: 'user' | 'ai';
   text: string;
   sources?: RagSource[];   // 답변에 참고한 지침 조각 (consultant-rag)
+  basis?: 'general';       // 2026-12-01: 근거 없이 일반 안내로 답함 → "참고한 지침" 대신 "일반 안내" 라벨
   route?: QaRoute;         // 통합 입구에서 이 답을 만든 기능 (답 아래 작은 표시)
   routeReason?: string;    // 분류 이유 (화면에는 안 보이고 기록에만 남김)
 };
 
-type RagResult = { answer: string; sources: RagSource[] };
+type RagResult = { answer: string; sources: RagSource[]; general: boolean };
 
 type Block =
   | { type: 'para'; text: string }
@@ -98,13 +101,16 @@ const REPORT_PHONES = ['1588-4060', '1588-9060'];
 // 모든 RAG Edge Function은 로그인 사용자 JWT를 요구한다(없으면 401 → EdgeAuthError).
 // 세션의 access_token을 Authorization에 넣어 호출한다.
 async function callRag(endpoint: string, body: Record<string, unknown>): Promise<RagResult> {
-  const json = await callEdgeAsUser<{ answer?: string; sources?: unknown }>(endpoint, body);
+  const json = await callEdgeAsUser<{ answer?: string; sources?: unknown; basis?: unknown }>(endpoint, body);
   const sources: RagSource[] = Array.isArray(json.sources)
     ? json.sources
         .filter((s: any) => s && typeof s.chunk === 'string' && s.chunk.trim())
         .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
     : [];
-  return { answer: json.answer ?? '답변을 가져올 수 없습니다.', sources };
+  const answer = json.answer ?? '답변을 가져올 수 없습니다.';
+  // 일반 안내: 서버가 basis로 알려 준다(consultant·defense). 예전 함수 응답이면 답 첫 문장으로 판단
+  const general = json.basis === 'general' || answer.startsWith(GENERAL_PREFIX);
+  return { answer, sources: general ? [] : sources, general };
 }
 
 // 원본 파일명에서 확장자를 떼어 표시용 이름으로
@@ -216,7 +222,7 @@ export default function QaChatScreen() {
   const addMessage = useCallback((
     role: 'user' | 'ai',
     text: string,
-    extra?: Pick<Message, 'sources' | 'route' | 'routeReason'>,
+    extra?: Pick<Message, 'sources' | 'route' | 'routeReason' | 'basis'>,
   ) => {
     const id = String(msgIdRef.current++);
     setMessages(prev => [...prev, { id, role, text, ...extra }]);
@@ -244,6 +250,7 @@ export default function QaChatScreen() {
           routeReason: reason,
           // 근거 문서는 지침·법령을 찾아 답하는 기능만(방역 도우미, 과태료 안내)
           sources: (route === 'consultant' || route === 'defense') && r.sources.length > 0 ? r.sources : undefined,
+          basis: (route === 'consultant' || route === 'defense') && r.general ? 'general' : undefined,
         });
       } else if (forced.id === 'epidemiology') {
         const r = await callRag('graph-rag', { question: q, nearbyAlerts: await alertsRef.current });
@@ -254,11 +261,11 @@ export default function QaChatScreen() {
         addMessage('ai', r.answer);
       } else if (forced.id === 'defense') {
         const r = await callRag('defense-rag', { question: q });
-        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined, basis: r.general ? 'general' : undefined });
       } else {
         // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
         const r = await callRag('consultant-rag', { question: q });
-        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined });
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined, basis: r.general ? 'general' : undefined });
       }
     } catch (e: any) {
       addMessage('ai',
@@ -297,17 +304,25 @@ export default function QaChatScreen() {
             ? <Text style={[styles.bubbleText, styles.bubbleTextUser]}>{item.text}</Text>
             : <AiText text={item.text} baseStyle={styles.bubbleText} accent={accent} />
           }
-          {!isUser && item.sources && item.sources.length > 0 && (
+          {!isUser && item.basis === 'general' && (
+            <View style={styles.sourcesWrap}>
+              <Text style={[styles.sourcesTitle, styles.generalTitle]}>일반 안내</Text>
+              <Text style={styles.generalNote}>공식 자료에서 근거를 찾지 못해 일반적인 방법만 안내했어요. 금액·기간 같은 기준은 관할 시군 방역부서에 확인하세요.</Text>
+            </View>
+          )}
+          {!isUser && item.basis !== 'general' && item.sources && item.sources.length > 0 && (
             <View style={styles.sourcesWrap}>
               <Text style={[styles.sourcesTitle, { color: accent }]}>참고한 지침</Text>
-              {item.sources.map((s, i) => (
-                <View key={i} style={styles.sourceItem}>
-                  <Text style={styles.sourceName} numberOfLines={1}>
-                    {i + 1}. {sourceLabel(s.source)}
-                  </Text>
-                  <Text style={styles.sourceChunk} numberOfLines={2}>
-                    {s.chunk.replace(/\s+/g, ' ').trim()}
-                  </Text>
+              {/* 문서 제목 아래에 답과 겹치는 행을 한 줄씩, 같은 항목 머리말은 한 번만 (src/lib/source-lines.ts) */}
+              {groupSources(item.sources, item.text, sourceLabel).map((g, gi) => (
+                <View key={gi} style={styles.sourceItem}>
+                  <Text style={styles.sourceName} numberOfLines={2}>{g.title}</Text>
+                  {g.lines.map((l, li) => (
+                    <View key={li}>
+                      {l.heading && <Text style={styles.sourceHeading} numberOfLines={1}>{l.heading}</Text>}
+                      <Text style={styles.sourceChunk} numberOfLines={3}>· {l.text}</Text>
+                    </View>
+                  ))}
                 </View>
               ))}
             </View>
@@ -487,7 +502,10 @@ const baseStyles = StyleSheet.create({
   sourcesTitle: { fontSize: 12, fontWeight: '800' },
   sourceItem: { gap: 2 },
   sourceName: { fontSize: 15, fontWeight: '700', color: Semantic.fgDefault },
+  sourceHeading: { fontSize: 14, fontWeight: '600', color: Semantic.fgMuted, lineHeight: 20, marginTop: 2 },
   sourceChunk: { fontSize: 15, color: Semantic.fgSubtle, lineHeight: 22 },
+  generalTitle: { color: Semantic.fgMuted },
+  generalNote: { fontSize: 15, color: Semantic.fgSubtle, lineHeight: 22 },
   answeredBy: { marginTop: Spacing.s2, fontSize: 11, fontWeight: '700', opacity: 0.85 },
 
   loadingRow: {
