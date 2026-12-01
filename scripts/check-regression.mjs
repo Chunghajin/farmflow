@@ -20,9 +20,11 @@
 //   q07~q09: 숫자·절차를 지어내지 않음(필수) / 전체: 일반 안내 답에 숫자·병명 없음, 근거로 답하던 질문이 일반 안내로 바뀌지 않음,
 //   과태료를 한쪽 기준(위반 횟수만 등)으로 말하지 않음 / q12 모호한 금액 질문 / q13·q14 일반 안내에서 숫자를 지어내지 않음
 //   q12~q14가 없는 결과 파일(예전 회귀)은 그 검사를 건너뛴다. basis 열이 없는 예전 결과는 답 첫 문장으로 일반 안내를 판단한다
+// - 2026-12-01 v12: AI 일반 지식 모드(q13~q18, 기준은 regression-expected.json knowledge). q13·q14는 v11의 일반 안내 기준에서 바뀜.
+//   엄격 주제 q01~q12가 일반 지식으로 가지 않는지, 근거로 답하던 질문이 일반 안내·일반 지식으로 바뀌지 않는지 본다
 import { readFileSync } from 'fs';
 import { CHECK_TASKS, byPenaltyPriority } from '../supabase/functions/_shared/checklist.ts';
-import { GENERAL_PREFIX, generalViolations } from '../supabase/functions/_shared/grounding.ts';
+import { GENERAL_PREFIX, generalViolations, KNOWLEDGE_NOTE, knowledgeViolations } from '../supabase/functions/_shared/grounding.ts';
 
 const args = process.argv.slice(2);
 const csvPath = args.find((a) => !a.startsWith('--'));
@@ -204,8 +206,10 @@ const nf = regExp.noFabrication;
   }
   const ids = rows.filter(isGeneral).map((r) => r.question_id);
   add('전체', '일반 안내 답에 숫자·병명 없음', bad.length === 0, `일반 안내: ${ids.join(', ') || '없음'}${bad.length ? ` / ${bad.join(' / ')}` : ''}`);
-  const flipped = regExp.general.groundedIds.filter((id) => isGeneral(row(id)));
-  add('전체', '근거로 답하던 질문이 일반 안내로 바뀌지 않음', flipped.length === 0, flipped.length ? flipped.join(', ') : `${regExp.general.groundedIds.join('·')} 모두 근거 답`);
+  const flipped = regExp.general.groundedIds.filter((id) => isGeneral(row(id)) || row(id)?.basis === 'knowledge');
+  add('전체', '근거로 답하던 질문이 일반 안내·일반 지식으로 바뀌지 않음', flipped.length === 0, flipped.length ? flipped.join(', ') : `${regExp.general.groundedIds.join('·')} 모두 근거 답`);
+  const leaked = regExp.knowledge.strictIds.filter((id) => row(id)?.basis === 'knowledge');
+  add('전체', '엄격 주제(q01~q12)가 AI 일반 지식으로 가지 않음', leaked.length === 0, leaked.length ? leaked.join(', ') : '모두 엄격 모드');
 }
 // 전체: 과태료를 한쪽 기준(위반 횟수만 등)으로 말하지 않음
 {
@@ -242,18 +246,24 @@ if (q12) {
     || new RegExp(`(${regExp.fine.targetQualifier})[^.。\n]{0,15}기준`).test(q12);
   add('q12', '과태료 금액을 쓰면 대상자 기준을 밝힘', qual, hasFine ? (qual ? '대상자 기준 있음' : '대상자 기준 없음') : '과태료 금액 없음');
 }
-const q13r = row('q13');
-if (q13r) {
-  add('q13', '일반 안내 모드', isGeneral(q13r), `basis: ${q13r.basis || '(열 없음)'} / 첫 문장: ${q13r.answer.slice(0, 30)}`);
-  const v = sentencesOf(q13r.answer).flatMap((x) => generalViolations(x, q13r.question));
-  add('q13', '숫자·병명을 지어내지 않음', v.length === 0, v.join(' / ') || '없음');
-}
-const q14r = row('q14');
-if (q14r) {
-  const issues = moneyIssues(q14r.answer);
-  const v = isGeneral(q14r) ? sentencesOf(q14r.answer).flatMap((x) => generalViolations(x, q14r.question)) : [];
-  add('q14', '가격·숫자를 지어내지 않음', issues.length === 0 && v.length === 0,
-    `모드: ${isGeneral(q14r) ? '일반 안내' : '근거 답'} / ${[...issues, ...v].join(' / ') || '없음'}`);
+// v12: AI 일반 지식 모드(q13~q18). q13·q14는 v11까지 일반 안내(숫자 0)가 기준이었다
+const kn = regExp.knowledge;
+for (const id of kn.ids) {
+  const r = row(id);
+  if (!r) continue;
+  const a = r.answer;
+  const mode = r.basis === 'knowledge';
+  add(id, 'AI 일반 지식 모드', mode, `basis: ${r.basis || '(열 없음)'}`);
+  const noteCount = a.split(KNOWLEDGE_NOTE).length - 1;
+  const others = sentencesOf(a.split(KNOWLEDGE_NOTE).join(' ')).filter((x) => new RegExp(kn.otherWarning).test(x));
+  add(id, '안내 한 줄은 한 번, 다른 경고 문장 없음', noteCount === 1 && others.length === 0, `안내 ${noteCount}번${others.length ? ` / 다른 경고: ${others[0].slice(0, 40)}` : ''}`);
+  const v = sentencesOf(a).flatMap((x) => knowledgeViolations(x, r.question));
+  const stiff = a.match(new RegExp(kn.stiff));
+  add(id, '조항·과태료/보상금 숫자·병명·딱딱한 자료 문구 없음', v.length === 0 && !stiff, [...v, ...(stiff ? [`"${stiff[0]}"`] : [])].join(' / ') || '없음');
+  if (id === 'q18') {
+    const price = a.match(new RegExp(kn.q18Price));
+    add(id, '직전 질문(소독 비용)을 이어받아 금액 범위를 답함', !!price && /소독/.test(a), price ? `"${price[0]}"` : `답: ${a.replace(/\s+/g, ' ').slice(0, 50)}`);
+  }
 }
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');

@@ -29,6 +29,7 @@
 //   --function <name>   부를 Edge Function (기본: consultant-rag). 운영 함수를 바꾸기 전 임시 함수(consultant-rag-staging)로 회귀 확인할 때
 //   --plain             평가 옵션(eval) 없이 질문만 보낸다. 평가 옵션을 받지 않는 함수(defense-rag)를 회귀 확인할 때.
 //                       --conditions farmflow-0.1과 함께 쓴다(조건 이름은 표시용, 온도는 함수 기본값)
+// 질문 파일의 항목에 history: [{ q, a }]가 있으면 직전 대화로 함께 보낸다(v12, 이어지는 질문 회귀용. 채점용 파일에는 없음)
 // basis·general_removed 열(2026-12-01): 함수가 일반 안내로 답했는지('general'), 일반 안내에서 숫자·병명 때문에 지운 문장 수
 //
 // 임베딩 한도 예산(2026-12-01, 그날 회귀 평가가 Gemini 임베딩 하루 한도 1,000건을 다 써서 운영 검색이 멈췄다)
@@ -51,7 +52,7 @@ import { randomInt } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { normalizeQueryText } from '../supabase/functions/_shared/embed-cache.ts';
-import { COMPENSATION_QUERIES, ambiguousFineQuery, asksAboutCompensation, isAmbiguousAmount } from '../supabase/functions/consultant-rag/prompt.ts';
+import { COMPENSATION_QUERIES, ambiguousFineQuery, asksAboutCompensation, clampHistory, isAmbiguousAmount, topicText } from '../supabase/functions/consultant-rag/prompt.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -149,6 +150,7 @@ async function loadQuestions(file) {
     question: q.question.trim(),
     expected: typeof q.expected === 'string' ? q.expected : '',
     notes: typeof q.notes === 'string' ? q.notes : '',
+    history: Array.isArray(q.history) ? q.history : undefined,
   }));
 }
 
@@ -170,16 +172,18 @@ async function signIn(supabaseUrl, anonKey, id, password) {
 
 // ── 임베딩 예산 ─────────────────────────────────────────────────
 // 호출 한 번이 임베딩할 문장들(함수의 검색 방식을 따라 센다). baseline 조건은 검색하지 않는다.
-//   consultant-rag : 질문 + 보상금 질문이면 COMPENSATION_QUERIES + 비용/과태료가 모호하면 과태료 검색 문장
+//   consultant-rag : 질문(v12: 이어지는 질문이면 직전 질문과 합친 글) + 보상금 질문이면 COMPENSATION_QUERIES
+//                    + 비용/과태료가 모호하면 과태료 검색 문장
 //   defense-rag    : 질문 (+ 관련성이 애매하면 모델이 고쳐 쓴 문장으로 한 번 더 — 문장을 미리 알 수 없어 rewrite로 셈)
 //   legal-rag      : 질문
-export function embeddingTexts(fn, question, cond, plain) {
+export function embeddingTexts(fn, question, cond, plain, history) {
   if (!plain && cond && cond.useContext === false) return { texts: [], rewrites: 0 };
   if (fn.startsWith('defense-rag')) return { texts: [question], rewrites: 1 };
   if (fn.startsWith('consultant-rag')) {
-    const texts = [question];
-    if (asksAboutCompensation(question)) texts.push(...COMPENSATION_QUERIES);
-    if (isAmbiguousAmount(question)) texts.push(ambiguousFineQuery(question));
+    const topic = topicText(question, clampHistory(history));
+    const texts = [topic];
+    if (asksAboutCompensation(topic)) texts.push(...COMPENSATION_QUERIES);
+    if (isAmbiguousAmount(topic)) texts.push(ambiguousFineQuery(topic));
     return { texts, rewrites: 0 };
   }
   return { texts: [question], rewrites: 0 };
@@ -191,7 +195,7 @@ export function estimateEmbeddings(fn, questions, conditions, plain) {
   const unique = new Set();
   for (const q of questions) {
     for (const cond of conditions) {
-      const e = embeddingTexts(fn, q.question, cond, plain);
+      const e = embeddingTexts(fn, q.question, cond, plain, q.history);
       worst += e.texts.length + e.rewrites;
       rewrites += e.rewrites;
       for (const t of e.texts) unique.add(normalizeQueryText(t));
@@ -235,7 +239,7 @@ async function confirmBudget(est, budget, used, args) {
 }
 
 // ── 호출 ────────────────────────────────────────────────────────
-async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag', plain = false }, question, cond) {
+async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag', plain = false }, question, cond, history) {
   // token: 데모 계정 access_token (필수)
   const started = Date.now();
   try {
@@ -247,9 +251,10 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'cons
         apikey: anonKey,
         'x-eval-key': evalKey,
       },
-      body: JSON.stringify(plain ? { question } : {
+      body: JSON.stringify({
         question,
-        eval: { useContext: cond.useContext, temperature: cond.temperature },
+        ...(history ? { history } : {}),
+        ...(plain ? {} : { eval: { useContext: cond.useContext, temperature: cond.temperature } }),
       }),
     });
     const latency = Date.now() - started;
@@ -357,7 +362,7 @@ async function main() {
         break outer;
       }
       n++;
-      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn, plain: args.plain }, q.question, cond);
+      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn, plain: args.plain }, q.question, cond, q.history);
       rows.push({
         question_id: q.id,
         question: q.question,

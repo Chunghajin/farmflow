@@ -37,7 +37,8 @@ export function normalizeLawText(s: string): string {
 // 이 모드에서는 금액·가격·비율·기간 같은 숫자, 법 조항, 병명을 쓰지 않는다. consultant-rag·defense-rag 공용.
 // 응답의 basis('grounded' | 'general')로 화면이 "참고한 지침" 대신 "일반 안내"로 표시한다.
 export const GENERAL_PREFIX = '공식 자료에 근거가 없어 일반적인 안내예요.';
-export type AnswerBasis = 'grounded' | 'general';
+// 'knowledge'(v12): 엄격 주제가 아닌 질문을 모델의 일반 지식으로 답함 — 화면 라벨 "AI 일반 지식"
+export type AnswerBasis = 'grounded' | 'general' | 'knowledge';
 
 // forced: 코드가 근거 없음을 확정했을 때(검색 결과 0건 등). 아니면 모델이 자료와 질문의 관련성을 보고 고른다
 export function generalModeRules(forced: boolean): string {
@@ -150,4 +151,37 @@ export function dropDiseaseSentences(answer: string, question: string): { text: 
 // 회귀 검사기가 비율을 못 찾았다. 일반 안내 답에서는 숫자 문장이 지워지므로 근거 답에만 쓴다
 export function normalizePercentWords(text: string): string {
   return text.replace(/(\d+(?:\.\d+)?)\s*퍼센트/g, '$1%');
+}
+
+// ── AI 일반 지식 모드 (2026-12-01 v12, consultant-rag) ──────────────
+// 엄격 주제(법령·과태료·보상금·질병·농장 기록·방역 기준)가 아닌 질문을 모델의 일반 지식으로 답한다.
+// 대략적인 범위 숫자는 허용하되 법 조항·과태료/보상금/감액 숫자·병명은 쓰지 않고, 끝에 아래 한 줄만 붙인다(반복 경고 금지)
+export const KNOWLEDGE_NOTE = 'AI 일반 지식이라 실제 가격·상황과 다를 수 있어요.';
+const FINE_MONEY_RE = /(과태료|벌금|과징금|보상금|감액)[^.!?。\n]*\d|\d[^.!?。\n]*(과태료|벌금|과징금|보상금|감액)/;
+// 모델이 스스로 붙인 AI·면책 경고 문장(앱이 한 줄을 붙이므로 지운다)
+const DISCLAIMER_RE = /(AI|인공지능)[^.!?。\n]{0,20}(지식|답변|정보|안내)|실제[^.!?。\n]{0,20}다를\s*수|참고용|정확하지\s*않을\s*수/;
+
+// 일반 지식 답 한 문장의 금지 표현(없으면 빈 배열). 회귀 검사기도 같은 함수를 쓴다
+export function knowledgeViolations(sentence: string, question = ''): string[] {
+  const s = sentence.replace(PHONE_RE, '');
+  const out: string[] = [];
+  const art = /제\s*\d+\s*조/.exec(s);
+  if (art) out.push(`조항 "${art[0]}"`);
+  const fine = FINE_MONEY_RE.exec(s);
+  if (fine) out.push(`과태료·보상금 숫자 "${fine[0].slice(0, 20)}"`);
+  for (const m of s.matchAll(DISEASE_RE)) {
+    if (!question.replace(/\s/g, '').includes(m[0].replace(/\s/g, ''))) { out.push(`병명 "${m[0]}"`); break; }
+  }
+  return out;
+}
+
+// 일반 지식 답 정리: 금지 표현이 든 문장과 모델이 붙인 경고 문장을 지우고, 끝에 KNOWLEDGE_NOTE를 한 번만 붙인다
+export function finalizeKnowledgeAnswer(answer: string, question: string): { text: string; removed: string[] } {
+  const removed: string[] = [];
+  const lines = answer.split('\n').map((line) => splitSentences(line).filter((sent) => {
+    if (knowledgeViolations(sent, question).length || DISCLAIMER_RE.test(sent)) { removed.push(sent.trim()); return false; }
+    return true;
+  }).join(' '));
+  const body = lines.filter((l) => l.trim()).join('\n').trim();
+  return { text: `${body || '관할 시군 방역부서나 가까운 농협·동물약품 판매점에 물어보시면 정확하게 알려 줄 거예요.'}\n${KNOWLEDGE_NOTE}`, removed };
 }

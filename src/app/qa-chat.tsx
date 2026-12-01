@@ -25,12 +25,12 @@ type Message = {
   role: 'user' | 'ai';
   text: string;
   sources?: RagSource[];   // 답변에 참고한 지침 조각 (consultant-rag)
-  basis?: 'general';       // 2026-12-01: 근거 없이 일반 안내로 답함 → "참고한 지침" 대신 "일반 안내" 라벨
+  basis?: 'general' | 'knowledge';   // 'general': 근거 없이 일반 안내 → "일반 안내" 라벨, 'knowledge'(v12): 모델의 일반 지식 → "AI 일반 지식" 라벨
   route?: QaRoute;         // 통합 입구에서 이 답을 만든 기능 (답 아래 작은 표시)
   routeReason?: string;    // 분류 이유 (화면에는 안 보이고 기록에만 남김)
 };
 
-type RagResult = { answer: string; sources: RagSource[]; general: boolean };
+type RagResult = { answer: string; sources: RagSource[]; basis?: 'general' | 'knowledge' };
 
 type Block =
   | { type: 'para'; text: string }
@@ -108,9 +108,20 @@ async function callRag(endpoint: string, body: Record<string, unknown>): Promise
         .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
     : [];
   const answer = json.answer ?? '답변을 가져올 수 없습니다.';
-  // 일반 안내: 서버가 basis로 알려 준다(consultant·defense). 예전 함수 응답이면 답 첫 문장으로 판단
-  const general = json.basis === 'general' || answer.startsWith(GENERAL_PREFIX);
-  return { answer, sources: general ? [] : sources, general };
+  // 일반 안내·AI 일반 지식: 서버가 basis로 알려 준다(consultant·defense). 예전 함수 응답이면 답 첫 문장으로 일반 안내를 판단
+  const basis = json.basis === 'knowledge' ? 'knowledge'
+    : json.basis === 'general' || answer.startsWith(GENERAL_PREFIX) ? 'general' : undefined;
+  return { answer, sources: basis ? [] : sources, basis };
+}
+
+// v12: 직전 대화(최근 2턴, 질문·답)를 consultant-rag에 보낸다. "보통 얼만지"처럼 이어지는 질문을 이해하게 한다.
+// 첫 안내 메시지는 빼고, 사용자 질문 바로 뒤의 AI 답과 짝을 짓는다. 길이는 서버가 다시 자른다(prompt.ts clampHistory)
+function recentHistory(list: Message[]): { q: string; a: string }[] {
+  const turns: { q: string; a: string }[] = [];
+  for (let i = 0; i < list.length - 1; i++) {
+    if (list[i].role === 'user' && list[i + 1].role === 'ai') turns.push({ q: list[i].text.slice(0, 300), a: list[i + 1].text.slice(0, 400) });
+  }
+  return turns.slice(-2);
 }
 
 // 원본 파일명에서 확장자를 떼어 표시용 이름으로
@@ -142,6 +153,9 @@ export default function QaChatScreen() {
   const usesAlerts = !forced || forced.id === 'epidemiology';
 
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
+  // 보내는 시점의 대화를 읽기 위한 사본(handleSend가 오래된 messages를 잡지 않게)
+  const messagesRef = useRef<Message[]>([WELCOME]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
   const [hydrated, setHydrated] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [input, setInput] = useState('');
@@ -232,6 +246,7 @@ export default function QaChatScreen() {
   const handleSend = useCallback(async (text: string) => {
     const q = text.trim();
     if (!q || loading) return;
+    const history = recentHistory(messagesRef.current);   // 이번 질문을 넣기 전의 대화
     setInput('');
     setShowSuggestions(false);
     addMessage('user', q);
@@ -244,13 +259,14 @@ export default function QaChatScreen() {
         const info = ROUTE_INFO[route];
         const body: Record<string, unknown> = { question: q };
         if (route === 'graph') body.nearbyAlerts = await alertsRef.current;
+        if (route === 'consultant' && history.length) body.history = history;
         const r = await callRag(info.fn, body);
         addMessage('ai', r.answer, {
           route,
           routeReason: reason,
           // 근거 문서는 지침·법령을 찾아 답하는 기능만(방역 도우미, 과태료 안내)
           sources: (route === 'consultant' || route === 'defense') && r.sources.length > 0 ? r.sources : undefined,
-          basis: (route === 'consultant' || route === 'defense') && r.general ? 'general' : undefined,
+          basis: route === 'consultant' || route === 'defense' ? r.basis : undefined,
         });
       } else if (forced.id === 'epidemiology') {
         const r = await callRag('graph-rag', { question: q, nearbyAlerts: await alertsRef.current });
@@ -261,11 +277,11 @@ export default function QaChatScreen() {
         addMessage('ai', r.answer);
       } else if (forced.id === 'defense') {
         const r = await callRag('defense-rag', { question: q });
-        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined, basis: r.general ? 'general' : undefined });
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined, basis: r.basis });
       } else {
         // 서버가 JWT로 본인을 확인한다 (userId는 보내지 않음)
-        const r = await callRag('consultant-rag', { question: q });
-        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined, basis: r.general ? 'general' : undefined });
+        const r = await callRag('consultant-rag', history.length ? { question: q, history } : { question: q });
+        addMessage('ai', r.answer, { sources: r.sources.length > 0 ? r.sources : undefined, basis: r.basis });
       }
     } catch (e: any) {
       addMessage('ai',
@@ -310,7 +326,13 @@ export default function QaChatScreen() {
               <Text style={styles.generalNote}>공식 자료에서 근거를 찾지 못해 일반적인 방법만 안내했어요. 금액·기간 같은 기준은 관할 시군 방역부서에 확인하세요.</Text>
             </View>
           )}
-          {!isUser && item.basis !== 'general' && item.sources && item.sources.length > 0 && (
+          {!isUser && item.basis === 'knowledge' && (
+            <View style={styles.sourcesWrap}>
+              {/* 안내 한 줄("AI 일반 지식이라 실제 가격·상황과 다를 수 있어요")은 답 끝에 있으므로 라벨만 둔다(반복 경고 금지) */}
+              <Text style={[styles.sourcesTitle, styles.generalTitle]}>AI 일반 지식</Text>
+            </View>
+          )}
+          {!isUser && !item.basis && item.sources && item.sources.length > 0 && (
             <View style={styles.sourcesWrap}>
               <Text style={[styles.sourcesTitle, { color: accent }]}>참고한 지침</Text>
               {/* 문서 제목 아래에 답과 겹치는 행을 한 줄씩, 같은 항목 머리말은 한 번만 (src/lib/source-lines.ts) */}

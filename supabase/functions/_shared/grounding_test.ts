@@ -8,7 +8,7 @@ Deno.test('100분의 N → N%', () => {
   eq(normalizeLawText('2분의 1 범위에서 줄일 수 있다'), '2분의 1 범위에서 줄일 수 있다');
 });
 
-import { dropDiseaseSentences, finalizeAnswerBasis, normalizePercentWords, GENERAL_PREFIX, generalModeRules, generalViolations, groundingRules } from './grounding.ts';
+import { dropDiseaseSentences, finalizeAnswerBasis, finalizeKnowledgeAnswer, KNOWLEDGE_NOTE, knowledgeViolations, normalizePercentWords, GENERAL_PREFIX, generalModeRules, generalViolations, groundingRules } from './grounding.ts';
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 
 Deno.test('일반 안내: 숫자·숫자 표현·병명 찾기', () => {
@@ -68,4 +68,17 @@ Deno.test('증상 답: 병명만 빼고 신고·수의사·행동 문장은 남�
 Deno.test('퍼센트 표기를 %로', () => {
   ok(normalizePercentWords('발생 농가 감액은 20퍼센트, 다음 날 10 퍼센트, 2.5퍼센트') === '발생 농가 감액은 20%, 다음 날 10%, 2.5%', normalizePercentWords('발생 농가 감액은 20퍼센트, 다음 날 10 퍼센트, 2.5퍼센트'));
   ok(normalizePercentWords('퍼센트로 말하면') === '퍼센트로 말하면', '숫자 없는 퍼센트는 그대로');
+});
+
+Deno.test('AI 일반 지식: 범위 숫자는 남기고 조항·과태료 숫자·병명·경고 문장은 지우고 안내는 한 줄', () => {
+  const q = '소독 비용 보통 얼마야?';
+  const a = '소독약은 보통 1리터에 1만~3만원 정도예요. 소독을 안 하면 과태료가 1회 50만원이에요. 구제역 예방에도 좋아요. 실제 가격과 다를 수 있으니 참고만 하세요.\n① 판매처 견적을 받아 보세요.';
+  const r = finalizeKnowledgeAnswer(a, q);
+  ok(r.text.includes('1만~3만원') && r.text.includes('① 판매처 견적을 받아 보세요.'), r.text);
+  ok(!r.text.includes('과태료가 1회') && !r.text.includes('구제역') && !r.text.includes('참고만 하세요'), r.text);
+  ok(r.text.endsWith(KNOWLEDGE_NOTE) && r.text.split(KNOWLEDGE_NOTE).length === 2, '안내 한 줄');
+  ok(r.removed.length === 3, JSON.stringify(r.removed));
+  ok(knowledgeViolations('법 제17조에 따라 소독해야 해요.').length === 1, '조항');
+  ok(knowledgeViolations('과태료나 보상금 기준은 따로 물어보시면 알려 드릴게요.').length === 0, '숫자 없는 과태료 언급은 허용');
+  ok(knowledgeViolations('보온등은 보통 2만~5만원이에요.').length === 0, '범위 숫자 허용');
 });
