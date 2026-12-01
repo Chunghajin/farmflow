@@ -1,8 +1,8 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
-import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { normalizeLawText } from '../_shared/grounding.ts';
+import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, mentionsSymptom, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
+import { dropDiseaseSentences, finalizeAnswerBasis, normalizeLawText, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, pickDocRows, type DocRow } from '../_shared/doc-merge.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible, savedManualCheckedIds,
@@ -340,6 +340,20 @@ function plan(question: string): { useRecords: boolean; useVector: boolean; useK
   return { useRecords: resolvedUseRecords, useVector: resolvedUseVector, useKahis, region };
 }
 
+// ── v11: 관련성 판정 (자료가 한 종류뿐일 때, prompt.ts needsRelevanceCheck) ─────
+// 자료로 질문의 일부라도 답할 수 있는가. 실패·시간 초과·알 수 없는 답이면 null(근거 답으로 둔다). 한도 초과(429)는 그대로 던진다
+const RELEVANCE_BUDGET_MS = 10_000;
+async function checkRelevance(question: string, tr: Record<string, string>, deadline: number): Promise<boolean | null> {
+  try {
+    const raw = await llmGenerate('text', 'consultant-rag:relevance', { parts: [{ text: buildRelevancePrompt(question, tr) }], maxOutputTokens: 20, temperature: 0, deadline });
+    return parseRelevance(raw);
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;
+    console.error(`[consultant-rag] 관련성 판정 실패, 근거 답으로 진행: ${(e as Error)?.message ?? e}`);
+    return null;
+  }
+}
+
 // ── Reasoner: 도구 결과 종합 → 방역 컨설팅 답변 ──────────────────
 async function callModelText(prompt: string, temperature: number, deadline?: number): Promise<LlmResult> {
   return await llmGenerateDetailed('text', 'consultant-rag', { parts: [{ text: prompt }], maxOutputTokens: 500, temperature, deadline });
@@ -357,7 +371,7 @@ async function generateConsultantAnswer(
   temperature: number = DEFAULT_TEMPERATURE,
   todayLabel: string = '',
   deadline?: number,
-): Promise<LlmResult> {
+): Promise<LlmResult & { basis: AnswerBasis; generalRemoved: number }> {
   const prompt = buildConsultantPrompt(question, toolResults, todayLabel);
   // 프롬프트 길이 로그 (대체 모델 gemma-4-31b-it 분당 16K 토큰 한도 확인용)
   console.log(JSON.stringify({ consultant_prompt: { chars: prompt.length, estTokens: estimateTokens(prompt), version: CONSULTANT_PROMPT_VERSION } }));
@@ -365,8 +379,18 @@ async function generateConsultantAnswer(
   const r = await callModelText(prompt, temperature, deadline);
   const greetingless = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
   // v6: "그 밖에 미완료:" 목록은 감액 비율이 큰 순으로 최대 3개 (모델이 길게 써도 코드에서 자른다)
-  const text = limitOtherIncomplete(greetingless, PRIORITY_TITLES);
-  return { ...r, text: text || '답변을 생성할 수 없습니다.' };
+  let limited = limitOtherIncomplete(greetingless, PRIORITY_TITLES);
+  // v11: 증상 질문 답에서 질문에 없는 병명이 든 문장을 지운다(진단 금지 규칙을 코드로 한 번 더, 신고 전화 문장은 남김)
+  if (mentionsSymptom(question)) {
+    const d = dropDiseaseSentences(limited, question);
+    if (d.removed.length) console.log(JSON.stringify({ consultant_disease_removed: d.removed }));
+    limited = d.text;
+  }
+  // v11: 일반 안내 모드 판정과 정리(접두 문장을 맨 앞에, 숫자·병명 문장 삭제). 자료가 하나도 없으면 코드가 일반 안내로 정한다
+  if (!limited) return { ...r, text: '답변을 생성할 수 없습니다.', basis: 'grounded', generalRemoved: 0 };
+  const fin = finalizeAnswerBasis(limited, { forcedGeneral: isForcedGeneral(toolResults), question });
+  if (fin.removed.length) console.log(JSON.stringify({ consultant_general_removed: fin.removed }));
+  return { ...r, text: fin.text, basis: fin.basis, generalRemoved: fin.removed.length };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -434,7 +458,9 @@ Deno.serve(async (req) => {
     {
       // 항상 실행하므로, 임베딩 한도(하루 1,000건) 등으로 실패해도 답변 전체를 막지 않고 지침 없이 답한다
       const comp = asksAboutCompensation(question);
-      promises.push(toolVectorSearch(question, comp ? COMPENSATION_QUERIES : [], comp ? COMPENSATION_KEYWORDS : [], COMPENSATION_SOURCE_LIKE).then(r => {
+      // v11: "소독 얼마에요?"처럼 비용인지 과태료인지 모르는 질문은 과태료 쪽 근거도 찾는다
+      const extraQueries = [...(comp ? COMPENSATION_QUERIES : []), ...(isAmbiguousAmount(question) ? [ambiguousFineQuery(question)] : [])];
+      promises.push(toolVectorSearch(question, extraQueries, comp ? COMPENSATION_KEYWORDS : [], COMPENSATION_SOURCE_LIKE).then(r => {
         if (r.text) toolResults.vector = r.text;
         sources = r.sources;
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
@@ -454,7 +480,24 @@ Deno.serve(async (req) => {
     ]);
     clearTimeout(toolsTimer);
     if (!toolsDone) console.error(`[consultant-rag] 도구가 ${TOOLS_BUDGET_MS}ms 안에 끝나지 않아 모인 결과로 답함: ${Object.keys(toolResults).join(',')}`);
-    const snapshot = { ...toolResults };
+    let snapshot: Record<string, string> = { ...toolResults };
+
+    // v11: 지침 자료만 있으면 질문에 답할 수 있는 자료인지 따로 판정하고, 아니면 그 자료를 빼고 일반 안내로 답한다.
+    // 농장 기록만 있으면 금액을 물을 때만 일반 안내(prompt.ts farmOnlyGeneral)
+    let relevance: boolean | null | undefined;
+    if (farmOnlyGeneral(snapshot, question)) {
+      relevance = false;
+      console.log(JSON.stringify({ consultant_relevance: { relevance, rule: 'farmOnlyGeneral', tools: Object.keys(snapshot) } }));
+      snapshot = generalContext(snapshot) as Record<string, string>;
+      sources = [];
+    } else if (needsRelevanceCheck(snapshot, question)) {
+      relevance = await checkRelevance(question, snapshot, Math.min(Date.now() + RELEVANCE_BUDGET_MS, startedAt + REQUEST_BUDGET_MS));
+      console.log(JSON.stringify({ consultant_relevance: { relevance, tools: Object.keys(snapshot) } }));
+      if (relevance === false) {
+        snapshot = generalContext(snapshot) as Record<string, string>;
+        sources = [];
+      }
+    }
 
     // Step 3: Reason & generate
     const r = await generateConsultantAnswer(question, snapshot, temperature, kstDateLabel(now.getTime()), startedAt + REQUEST_BUDGET_MS);
@@ -465,7 +508,10 @@ Deno.serve(async (req) => {
       model: r.model,            // 실제로 답한 생성 모델 (평가 CSV의 model 열)
       modelFallback: r.fallback, // 대체 모델로 답했는지
       promptVersion: CONSULTANT_PROMPT_VERSION,   // 평가용 고정 버전 (prompt.ts)
-      sources,            // 답변 생성에 참고한 지침 조각 [{ source, chunk }]
+      basis: r.basis,     // v11: 'grounded'(자료 근거) | 'general'(일반 안내 — 화면은 "참고한 지침" 대신 "일반 안내")
+      generalRemoved: r.generalRemoved,   // 일반 안내에서 숫자·병명 때문에 지운 문장 수(확인용)
+      relevance,          // 관련성 판정 결과(true/false, 실패면 null, 판정 안 함이면 없음 — 확인용)
+      sources: r.basis === 'general' ? [] : sources,   // 답변 생성에 참고한 지침 조각 [{ source, chunk }]. 일반 안내는 자료를 쓰지 않았으므로 비움
       toolsUsed: Object.keys(snapshot),
       ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     });
