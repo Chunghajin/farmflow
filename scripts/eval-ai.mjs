@@ -52,7 +52,7 @@ import { randomInt } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { normalizeQueryText } from '../supabase/functions/_shared/embed-cache.ts';
-import { COMPENSATION_QUERIES, ambiguousFineQuery, asksAboutCompensation, isAmbiguousAmount } from '../supabase/functions/consultant-rag/prompt.ts';
+import { COMPENSATION_QUERIES, ambiguousFineQuery, asksAboutCompensation, clampHistory, isAmbiguousAmount, topicText } from '../supabase/functions/consultant-rag/prompt.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -172,16 +172,18 @@ async function signIn(supabaseUrl, anonKey, id, password) {
 
 // ── 임베딩 예산 ─────────────────────────────────────────────────
 // 호출 한 번이 임베딩할 문장들(함수의 검색 방식을 따라 센다). baseline 조건은 검색하지 않는다.
-//   consultant-rag : 질문 + 보상금 질문이면 COMPENSATION_QUERIES + 비용/과태료가 모호하면 과태료 검색 문장
+//   consultant-rag : 질문(v12: 이어지는 질문이면 직전 질문과 합친 글) + 보상금 질문이면 COMPENSATION_QUERIES
+//                    + 비용/과태료가 모호하면 과태료 검색 문장
 //   defense-rag    : 질문 (+ 관련성이 애매하면 모델이 고쳐 쓴 문장으로 한 번 더 — 문장을 미리 알 수 없어 rewrite로 셈)
 //   legal-rag      : 질문
-export function embeddingTexts(fn, question, cond, plain) {
+export function embeddingTexts(fn, question, cond, plain, history) {
   if (!plain && cond && cond.useContext === false) return { texts: [], rewrites: 0 };
   if (fn.startsWith('defense-rag')) return { texts: [question], rewrites: 1 };
   if (fn.startsWith('consultant-rag')) {
-    const texts = [question];
-    if (asksAboutCompensation(question)) texts.push(...COMPENSATION_QUERIES);
-    if (isAmbiguousAmount(question)) texts.push(ambiguousFineQuery(question));
+    const topic = topicText(question, clampHistory(history));
+    const texts = [topic];
+    if (asksAboutCompensation(topic)) texts.push(...COMPENSATION_QUERIES);
+    if (isAmbiguousAmount(topic)) texts.push(ambiguousFineQuery(topic));
     return { texts, rewrites: 0 };
   }
   return { texts: [question], rewrites: 0 };
@@ -193,7 +195,7 @@ export function estimateEmbeddings(fn, questions, conditions, plain) {
   const unique = new Set();
   for (const q of questions) {
     for (const cond of conditions) {
-      const e = embeddingTexts(fn, q.question, cond, plain);
+      const e = embeddingTexts(fn, q.question, cond, plain, q.history);
       worst += e.texts.length + e.rewrites;
       rewrites += e.rewrites;
       for (const t of e.texts) unique.add(normalizeQueryText(t));

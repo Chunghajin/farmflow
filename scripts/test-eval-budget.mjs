@@ -24,6 +24,8 @@ const comp = embeddingTexts('consultant-rag', '살처분 보상금은 얼마나 
 ok('보상금 질문은 COMPENSATION_QUERIES까지', comp.texts.length >= 2, JSON.stringify(comp));
 ok('defense는 질문 1 + 재검색 1', JSON.stringify(embeddingTexts('defense-rag-staging', '소독 안 하면 과태료 얼마야?', FF[0], true)) === JSON.stringify({ texts: ['소독 안 하면 과태료 얼마야?'], rewrites: 1 }));
 
+const fu = embeddingTexts('consultant-rag', '보통 얼만지', FF[0], false, [{ q: '소독 비용 얼마야?', a: '소독 비용은 …' }]);
+ok('v12 이어지는 질문은 직전 질문과 합친 글로 센다', fu.texts.length >= 1 && fu.texts[0].includes('소독 비용'), JSON.stringify(fu));
 const e1 = estimateEmbeddings('consultant-rag', all, FF, false);
 ok(`회귀 질문 ${all.length}개 × farmflow-0.1 한 번: 최대 ${e1.worst}건, 캐시 적용 ${e1.cached}건 — 예산 300 안`, e1.worst <= 300 && e1.cached <= e1.worst, JSON.stringify(e1));
 const e2 = estimateEmbeddings('consultant-rag', all, BOTH, false);
