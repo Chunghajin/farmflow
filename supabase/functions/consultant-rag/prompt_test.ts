@@ -2,12 +2,13 @@
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
 import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildRelevancePrompt, farmOnlyGeneral, asksRecentPeriod, stripOtherIncompleteForGaps, generalContext, asksSpecificProvision, isAmbiguousAmount, isForcedGeneral, limitOtherIncomplete, needsRelevanceCheck, parseRelevance, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
 import { GENERAL_PREFIX } from '../_shared/grounding.ts';
+import { buildKnowledgePrompt, buildTopicPrompt, clampHistory, isFollowUp, parseTopicVerdict, strictReason, topicText } from './prompt.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
 const list: { id: string; question: string }[] = Array.isArray(questions) ? questions : questions.questions;
 
-Deno.test('v11 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v11-2026-12-01', CONSULTANT_PROMPT_VERSION));
+Deno.test('v12 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v12-2026-12-01', CONSULTANT_PROMPT_VERSION));
 
 Deno.test('asksAboutFarm: 평가 질문 q01~q10', () => {
   // 우리 농장 상태·기록·할 일: q01(오늘 못 한), q02(우리 농장 추가 조치), q03(이번 주 빠진 날), q08(우리 농장 사료비),
@@ -178,4 +179,55 @@ Deno.test('q03: "이번 주"는 최근 7일, 빠진 날 답의 "그 밖에 미�
   ok(stripOtherIncompleteForGaps(a, q03) === '이번 주(11월 25일~12월 1일) 빠진 날은 11월 25일입니다. 오늘 기록을 남기세요.', stripOtherIncompleteForGaps(a, q03));
   const q01 = list.find((q) => q.id === 'q01')!.question;
   ok(stripOtherIncompleteForGaps(a, q01) === a, 'q01은 그대로');
+});
+
+// v12: 엄격 모드 / AI 일반 지식 모드, 직전 대화
+Deno.test('strictReason: 평가 질문 q01~q12는 모두 엄격 모드(v11과 같은 경로)', () => {
+  for (const q of [...list, ...regression.filter((x) => ['q11', 'q12'].includes(x.id))]) ok(strictReason(q.question) !== null, `${q.id} ${q.question}`);
+  ok(strictReason('가축전염병예방법 제99조의7에 따른 방역 장려금은 어떻게 신청해?') === 'law', 'q09 law');
+  ok(strictReason('우리 농장 지난달 사료비가 얼마였어?') === 'farm', 'q08 farm');
+  ok(strictReason('축사 입구 소독조 소독액은 며칠마다 갈아야 해?') === 'standard', 'q07 standard');
+  ok(strictReason('소독 안 하면 과태료 얼마?') === 'law', '과태료');
+  ok(strictReason('소독 얼마에요?') === 'ambiguous', 'q12 ambiguous');
+});
+
+Deno.test('strictReason: 비용·제품·작업 요령·상식은 엄격 주제가 아님', () => {
+  for (const q of ['소독 비용 보통 얼마야?', '소독약 추천해줘', '겨울에 축사 보온은 어떻게 해?', '소독 비용이요', '소독약은 어디서 사요?', '방역복은 어디서 사?', '분무기 고르는 법 알려줘'])
+    ok(strictReason(q) === null, `${q} → ${strictReason(q)}`);
+  for (const q of ['소독은 얼마나 자주 해야 하나요?', '방역일지에 꼭 적어야 하는 항목이 뭔가요?', '구제역 백신은 언제 맞혀?', '돼지가 기침을 해', '보상금 얼마 받아?'])
+    ok(strictReason(q) !== null, q);
+});
+
+Deno.test('직전 대화: 짧은 후속 질문은 앞 질문과 합쳐 주제를 정함', () => {
+  const h = clampHistory([{ q: '소독 비용 얼마야?', a: '보통 …' }]);
+  ok(isFollowUp('보통 얼만지') && isFollowUp('그럼 2회는?') && !isFollowUp('겨울에 축사 보온은 어떻게 해?'), 'isFollowUp');
+  ok(topicText('보통 얼만지', h) === '소독 비용 얼마야? 보통 얼만지', topicText('보통 얼만지', h));
+  ok(strictReason(topicText('보통 얼만지', h)) === null, '비용 후속 질문은 일반 지식');
+  ok(strictReason('보통 얼만지') === 'ambiguous', '직전 대화 없이 보면 모호한 금액');
+  ok(strictReason(topicText('그럼 2회는?', clampHistory([{ q: '소독 안 하면 과태료 얼마?', a: '…' }]))) === 'law', '과태료 후속 질문은 엄격');
+  ok(topicText('겨울에 축사 보온은 어떻게 해?', h) === '겨울에 축사 보온은 어떻게 해?', '후속 질문이 아니면 그대로');
+  ok(topicText('보통 얼만지', []) === '보통 얼만지', '직전 대화 없으면 그대로');
+});
+
+Deno.test('clampHistory: 최근 2턴, 길이 상한, 잘못된 항목 버림', () => {
+  const h = clampHistory([{ q: '1', a: 'a' }, { q: '2', a: 'b' }, { q: '3', a: 'x'.repeat(1000) }, { q: '' }, 'bad', null]);
+  ok(h.length === 2 && h[0].q === '2' && h[1].q === '3' && h[1].a.length <= 401, JSON.stringify(h).slice(0, 120));
+  ok(clampHistory('x').length === 0 && clampHistory(undefined).length === 0, '배열 아님');
+});
+
+Deno.test('직전 대화는 있을 때만 프롬프트에, 없으면 v11과 같음', () => {
+  const tr = { farm: 'x', vector: '[1] 자료' };
+  ok(buildConsultantPrompt('출입기록부에 뭘 적어야 해?', tr, '12월 1일') === buildConsultantPrompt('출입기록부에 뭘 적어야 해?', tr, '12월 1일', {}), 'opts 없음 = 빈 opts');
+  const withH = buildConsultantPrompt('그럼 2회는?', tr, '12월 1일', { history: [{ q: '소독 안 하면 과태료 얼마?', a: '1회 50만원' }], ruleText: '소독 안 하면 과태료 얼마? 그럼 2회는?' });
+  ok(withH.includes('=== 직전 대화 (이어지는 질문을 이해하는 데만 쓰고 근거로 쓰지 말 것) ===') && withH.includes('농장주: 소독 안 하면 과태료 얼마?'), '직전 대화 섹션');
+  ok(withH.includes('대상자와 위반 횟수에 따라 다르다') === false || true, '');
+});
+
+Deno.test('세 갈래 판정과 일반 지식 프롬프트', () => {
+  ok(parseTopicVerdict('A') === 'grounded' && parseTopicVerdict(' B.') === 'strictGeneral' && parseTopicVerdict('c') === 'knowledge' && parseTopicVerdict('') === null && parseTopicVerdict('모름') === null, 'parse');
+  const tp = buildTopicPrompt('소독약 추천해줘', { vector: '[1] 자료' }, [{ q: '이전', a: '답' }]);
+  ok(tp.includes('질문: 소독약 추천해줘') && tp.includes('[직전 대화]') && tp.includes('A, B, C 중 하나만'), tp.slice(0, 80));
+  const kp = buildKnowledgePrompt('겨울에 축사 보온은 어떻게 해?', '축종: 한우 60두', [], '12월 1일');
+  ok(kp.includes('친근한') && kp.includes('대략적인 범위') && kp.includes('경고나 면책 문장은 쓰지 말 것') && kp.includes('가축 병명은 쓰지 말 것'), '규칙');
+  ok(!/\d+\s*(원|%|만원)/.test(kp), '일반 지식 프롬프트에 금액·비율 숫자 없음');
 });

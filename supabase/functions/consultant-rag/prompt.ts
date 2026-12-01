@@ -1,6 +1,6 @@
 // consultant-rag 프롬프트 (순수 함수, 외부 패키지 import 없음 — 같은 순수 모듈 _shared/grounding.ts만 쓴다)
 // index.ts와 비교·평가 스크립트가 같은 프롬프트를 쓰도록 분리했다.
-import { FINE_BASIS_RULE, generalModeRules } from '../_shared/grounding.ts';
+import { DISEASE_RE, FINE_BASIS_RULE, generalModeRules, KNOWLEDGE_NOTE } from '../_shared/grounding.ts';
 //
 // 2026-11-28 보정 (교내 LLM solar-open2 비교 결과 반영)
 //   1. 증상·신고 안내 규칙은 질문에 증상·폐사 표현이 있을 때만 넣는다. 아니면 "넣지 말 것"을 명시한다.
@@ -89,6 +89,17 @@ import { FINE_BASIS_RULE, generalModeRules } from '../_shared/grounding.ts';
 //       "그 밖에 미완료:" 줄은 코드로 뗀다(stripOtherIncompleteForGaps, v9 규칙이 있어도 자주 붙었다).
 //   24. 과태료 금액을 쓸 때는 대상자와 위반 횟수 둘 다에 따라 달라진다고 쓴다(FINE_BASIS_RULE, "위반 횟수에 따라"만 쓰던 오류).
 //       농장주 행("가축사육시설을 갖추고 있는 소유자등")의 금액만 쓰게 한다(defense-rag와 같은 기준).
+// 2026-12-01 v12 (CONSULTANT_PROMPT_VERSION = 'v12-2026-12-01'). v11 회귀 결과(scripts/eval-results/v11*)는 그대로 둔다.
+//   26. 답변을 주제에 따라 두 방식으로 나눈다.
+//       엄격 모드(지금 방식): 법령·조항·과태료·보상금·감액, 질병·증상·진단, 우리 농장 기록, 방역 기준 수치(소독 주기·농도 등), 기록부·일지,
+//         비용인지 과태료인지 모르는 금액 질문. 규칙(strictTopic)으로 정하며 평가 질문 q01~q12는 모두 여기에 해당한다(v11과 같은 경로·프롬프트).
+//       일반 지식 모드(새로, buildKnowledgePrompt): 그 밖의 비용·가격, 제품 구매, 작업 요령, 일반 상식. 모델의 일반 지식으로 친근하게,
+//         대략적인 범위 숫자는 허용, 법 조항·과태료·보상금 숫자·병명 금지, 끝에 KNOWLEDGE_NOTE 한 줄(코드가 붙임). 화면 라벨 "AI 일반 지식".
+//       엄격 주제가 아닌 질문은 근거 판정 호출을 세 갈래로 확장한 buildTopicPrompt 한 번으로 A(자료로 답함)·B(공식 기준이 필요한데 자료 없음 →
+//         일반 안내)·C(일반 지식)를 정한다. 지침 자료가 없으면 호출 없이 일반 지식. 호출 수는 v11과 같다(질문당 최대 한 번).
+//   27. 직전 대화를 이어받는다. 앱이 직전 2턴(질문·답)을 보내고(clampHistory), "보통 얼만지"처럼 짧은 후속 질문(isFollowUp)이면
+//       앞 질문과 합친 글(topicText)로 주제를 정하고 지침을 검색한다. 프롬프트에는 "직전 대화" 섹션으로 넣는다(근거로 쓰지 말라고 밝힘).
+//       직전 대화가 없으면 v11과 같다.
 // 길이 상한 (교내 LLM 32,768토큰, 한국어 약 2자당 1토큰)
 //   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 24,000자(약 12k 토큰).
 //   전체가 넘으면 7일 기록 → 지침 순으로 줄인다. 보통은 2~4천 자다.
@@ -99,7 +110,8 @@ import { FINE_BASIS_RULE, generalModeRules } from '../_shared/grounding.ts';
 //       → 'v9-2026-11-29'(자료 제목의 병명 연결 금지, 빠진 날 답에 덧붙임 금지)
 //       → 'v10-2026-11-30'(보상금 질문: 발생 농가 감액·신고 지연 단계·미신고 포함, 폐사율 기준은 감액 비율 아님)
 //       → 'v11-2026-12-01'(근거 없으면 일반 안내 모드, 비용·과태료가 모호한 질문은 나눠 답함, 과태료는 대상자·횟수 둘 다)
-export const CONSULTANT_PROMPT_VERSION = 'v11-2026-12-01';
+//       → 'v12-2026-12-01'(엄격 모드 / AI 일반 지식 모드, 직전 대화 이어받기)
+export const CONSULTANT_PROMPT_VERSION = 'v12-2026-12-01';
 
 // 질문이 우리 농장의 상태·기록·할 일을 묻는가 (체크리스트 현황·최근 7일 기록을 context에 넣을지 정한다)
 // '농장'만으로는 보지 않는다("농장 출입기록부에는 뭘 적어야 해?"는 지침 질문). '안 한'은 넣고 '안 지키면'은 안 걸리게 한다.
@@ -196,7 +208,7 @@ export const COMPENSATION_KEYWORDS: readonly string[] = [
 
 // v11: "소독 얼마에요?"처럼 '얼마'만 있고 무엇의 금액인지 없는 질문. 비용(가격)인지 과태료인지 몰라서 나눠 답한다
 // '얼마나'(얼마나 자주·깎여·받아)는 정도를 묻는 말이라 보지 않는다. 비용·가격·과태료·보상·소독약처럼 대상이 있으면 모호하지 않다
-const AMOUNT_RE = /얼마(?!나)/;
+const AMOUNT_RE = /얼마(?!나)|얼만/;   // v12: "얼만지·얼만데"(얼마인지의 준말)도
 const AMOUNT_TOPIC_RE = /(비용|가격|값|요금|금액|돈|과태료|벌금|과징금|보상|감액|깎|지원금|장려금|[가-힣]비(?=[가는를이도요]|\s|$|\?)|소독\s*(약|제)|약품|자주|마다|주기|며칠|몇\s*(번|회|일|시간|배)|횟수|농도|희석)/;
 export function isAmbiguousAmount(question: string): boolean {
   return AMOUNT_RE.test(question) && !AMOUNT_TOPIC_RE.test(question);
@@ -286,6 +298,97 @@ export function stripOtherIncompleteForGaps(answer: string, question: string): s
   return answer.replace(/[ \t]*그\s*밖에\s*미완료\s*:[^\n]*/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// ── v12: 직전 대화 ─────────────────────────────────────────────
+export type HistoryTurn = { q: string; a: string };
+export const HISTORY_LIMITS = { turns: 2, questionChars: 300, answerChars: 400 } as const;
+// 앱이 보낸 직전 대화를 검증·자른다(최근 2턴, 질문 300자·답 400자). 형식이 맞지 않는 항목은 버린다
+export function clampHistory(raw: unknown): HistoryTurn[] {
+  if (!Array.isArray(raw)) return [];
+  const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n) + '…' : t);
+  return raw
+    .filter((h) => h && typeof h.q === 'string' && h.q.trim())
+    .slice(-HISTORY_LIMITS.turns)
+    .map((h) => ({ q: cut(h.q.trim(), HISTORY_LIMITS.questionChars), a: cut(typeof h.a === 'string' ? h.a.trim() : '', HISTORY_LIMITS.answerChars) }));
+}
+// 앞 질문에 기대는 짧은 후속 질문인가("보통 얼만지", "그럼 2회는?", "더 싼 건?")
+const FOLLOW_UP_RE = /^(그럼|그러면|그건|그거|그게|그래서|그리고|근데|보통|대략|평균|더|또|이건|이거|아니면|혹시)/;
+export function isFollowUp(question: string): boolean {
+  const q = question.trim();
+  return q.length <= 12 || FOLLOW_UP_RE.test(q);
+}
+// 주제를 정하고 검색할 글: 후속 질문이면 직전 질문과 합친다. 직전 대화가 없으면 질문 그대로(v11과 같음)
+export function topicText(question: string, history: HistoryTurn[]): string {
+  const last = history[history.length - 1];
+  return last && isFollowUp(question) ? `${last.q} ${question}` : question;
+}
+export function historySection(history: HistoryTurn[]): string {
+  return history.map((h) => `농장주: ${h.q}\n도우미: ${h.a || '(답 없음)'}`).join('\n');
+}
+
+// ── v12: 엄격 모드 주제 (규칙) ──────────────────────────────────
+// 공식 자료로만 답해야 하는 주제. 하나라도 걸리면 엄격 모드(v11과 같은 경로)
+const STRICT_LAW_RE = /(법령|법률|법적|예방법|조항|조문|제\s*\d+\s*조|규정|시행령|시행규칙|고시|과태료|벌금|과징금|보상|감액|처분|이의\s*(신청|제기)|신고|의무|위반|장려금|지원금|허가|등록)/;
+const STRICT_DISEASE_RE = /(질병|전염병|병명|무슨\s*병|병이|병에|병을|감염|전파|잠복기|진단|백신|예방\s*접종|살처분|폐사)/;
+const STRICT_STANDARD_RE = /(며칠|주기|자주|몇\s*번|횟수|농도|희석|배수|몇\s*배)/;   // 방역 지침이 정한 기준 수치(q07 소독액 교체 주기)
+const STRICT_RECORD_RE = /(기록부|출입\s*기록|대장|서식|일지)/;
+export type StrictReason = 'law' | 'disease' | 'symptom' | 'farm' | 'standard' | 'record' | 'ambiguous' | 'compensation';
+export function strictReason(topic: string): StrictReason | null {
+  if (asksAboutCompensation(topic)) return 'compensation';
+  if (STRICT_LAW_RE.test(topic)) return 'law';
+  if (mentionsSymptom(topic)) return 'symptom';
+  if (STRICT_DISEASE_RE.test(topic) || new RegExp(DISEASE_RE.source).test(topic)) return 'disease';
+  if (asksAboutFarm(topic)) return 'farm';
+  if (STRICT_STANDARD_RE.test(topic)) return 'standard';
+  if (STRICT_RECORD_RE.test(topic)) return 'record';
+  if (isAmbiguousAmount(topic)) return 'ambiguous';
+  return null;
+}
+
+// ── v12: 엄격 주제가 아닌 질문의 판정 (근거 판정 호출을 세 갈래로 확장, 한 번만 부른다) ──
+export type TopicVerdict = 'grounded' | 'strictGeneral' | 'knowledge';
+export function buildTopicPrompt(question: string, tr: ConsultantContext, history: HistoryTurn[] = []): string {
+  return `다음은 농장주의 질문과 검색된 공식 자료입니다. 셋 중 하나로 판단하세요.
+${history.length ? `\n[직전 대화]\n${historySection(history)}\n` : ''}
+질문: ${question}
+
+자료:
+${tr.vector ?? '(없음)'}
+
+판단 기준:
+- A: 질문이 묻는 것 자체가 자료에 직접 나와 있어 자료로 답할 수 있음
+- B: 자료로는 답할 수 없고, 질문이 법령·과태료·보상금, 가축 질병·증상, 방역 기준 수치처럼 공식 기준으로만 답해야 하는 주제임
+- C: 자료로는 답할 수 없고, 질문이 비용·가격, 제품·약품 고르기와 구매, 작업 요령, 일반 상식처럼 일반 지식으로 답해도 되는 주제임
+
+A, B, C 중 하나만 출력하세요.`;
+}
+// A → grounded, B → strictGeneral, C → knowledge, 그 밖 → null(판정 실패: 근거 답으로 둔다, v11과 같음)
+export function parseTopicVerdict(raw: string): TopicVerdict | null {
+  const t = raw.trim().toUpperCase().replace(/^[^A-Z]+/, '');
+  if (t.startsWith('A')) return 'grounded';
+  if (t.startsWith('B')) return 'strictGeneral';
+  if (t.startsWith('C')) return 'knowledge';
+  return null;
+}
+
+// ── v12: 일반 지식 모드 프롬프트 ────────────────────────────────
+export function buildKnowledgePrompt(question: string, farm: string | undefined, history: HistoryTurn[], todayLabel: string): string {
+  return `당신은 농장주를 돕는 친근한 상담 도우미입니다. 오늘은 ${todayLabel}입니다.
+${farm ? `\n[우리 농장 정보 — 도움이 될 때만 참고]\n${farm}\n` : ''}${history.length ? `\n[직전 대화]\n${historySection(history)}\n` : ''}
+질문: ${question}
+
+[답변 방식]
+- 일반적으로 알려진 지식으로, 옆에서 설명해 주듯 자연스럽고 친근한 말투(~요)로 답할 것
+- 질문이 직전 대화에 이어지는 말이면 직전 대화의 주제로 이해하고 답할 것
+- 가격·양·시간 같은 숫자는 "보통 ○~○원 정도"처럼 대략적인 범위로만 쓰고, 무엇에 따라 달라지는지 함께 말할 것
+- 핵심부터 말하고, 필요하면 ①②③로 두세 가지 팁을 덧붙일 것. 전체는 짧게(네다섯 문장 안팎)
+- 실제와 다를 수 있다는 경고나 면책 문장은 쓰지 말 것(앱이 한 줄 붙인다)
+- 법 조항 번호, 과태료·벌금·보상금·감액의 금액이나 비율, 가축 병명은 쓰지 말 것. 그런 내용이 필요하면 "과태료나 보상금 기준은 따로 물어보시면 공식 자료로 알려 드릴게요"처럼만 안내
+- 가축이 아프거나 이상하다는 내용이면 진단하지 말고 가축방역기관(1588-4060, 1588-9060) 신고와 수의사 상담을 권할 것
+- 특정 회사나 상표의 제품을 추천하지 말고, 고르는 기준(용도, 공식 등록 제품인지, 희석 방법 등)과 살 수 있는 곳의 종류로 안내할 것
+- 별표(*), 샵(#), 대시(-) 같은 마크다운 기호와 인사말은 쓰지 말 것`;
+}
+export { KNOWLEDGE_NOTE };
+
 // ── 유형별 기록이 빠진 날 (최근 7일) ─────────────────────────────
 // days: 오래된 날부터 7개 { label: '11월 25일 (수)', start, end(ms) }, rows: 기록
 // types: 유형별 설명. daily=true면 매일 해야 하는 기록이라 "빠진 날"을, 아니면 "기록한 날"을 적는다
@@ -325,8 +428,12 @@ export type ConsultantContext = {
   kahisNational?: string;  // 전국 최근 발생 자료 (우리 지역 자료가 아님)
 };
 
-function assemble(question: string, tr: ConsultantContext, todayLabel: string): string {
+// v12 opts: history(직전 대화 섹션), ruleText(규칙 판별에 쓸 글 — 후속 질문이면 직전 질문과 합친 글). 둘 다 없으면 v11과 같다
+export type PromptOptions = { history?: HistoryTurn[]; ruleText?: string };
+function assemble(question: string, tr: ConsultantContext, todayLabel: string, opts: PromptOptions = {}): string {
+  const rq = opts.ruleText ?? question;
   const sections: string[] = [];
+  if (opts.history?.length) sections.push(`=== 직전 대화 (이어지는 질문을 이해하는 데만 쓰고 근거로 쓰지 말 것) ===\n${historySection(opts.history)}`);
   if (tr.farm) sections.push(`=== 우리 농장 정보 ===\n${tr.farm}`);
   if (tr.checklist) sections.push(`=== 방역 체크리스트 현황 (${todayLabel} 기준, 우리 농장 축종에 해당하는 항목만) ===\n${tr.checklist}`);
   if (tr.records) sections.push(`=== 최근 7일 방역 기록 (날짜별, "기록 없음"은 그날 저장된 기록이 하나도 없다는 뜻) ===\n${tr.records}`);
@@ -346,11 +453,11 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
       ].join('\n') + '\n'
     : '- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 근거로 답할 것\n';
   const recordGapRule = tr.recordGaps
-    ? `${tr.recordRange && asksRecentPeriod(question) ? `- 질문의 "이번 주"·"최근" 같은 기간은 달력의 주(월요일부터)가 아니라 오늘을 포함한 최근 7일(${tr.recordRange}, 한국 시간)이다. 빠진 날은 이 7일 중 "유형별 기록이 빠진 날" 섹션의 날짜를 모두 말하고, 답에 "이번 주(${tr.recordRange})"처럼 범위를 밝힐 것\n` : ''}- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것\n- 빠진 날을 물으면 빠진 날짜와 그 기록을 남기라는 안내만 쓰고, "그 밖에 미완료:" 목록·지난 날짜는 확인할 수 없다는 말·문의처 안내는 덧붙이지 말 것\n`
+    ? `${tr.recordRange && asksRecentPeriod(rq) ? `- 질문의 "이번 주"·"최근" 같은 기간은 달력의 주(월요일부터)가 아니라 오늘을 포함한 최근 7일(${tr.recordRange}, 한국 시간)이다. 빠진 날은 이 7일 중 "유형별 기록이 빠진 날" 섹션의 날짜를 모두 말하고, 답에 "이번 주(${tr.recordRange})"처럼 범위를 밝힐 것\n` : ''}- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것\n- 빠진 날을 물으면 빠진 날짜와 그 기록을 남기라는 안내만 쓰고, "그 밖에 미완료:" 목록·지난 날짜는 확인할 수 없다는 말·문의처 안내는 덧붙이지 말 것\n`
     : '';
 
   // v10: 보상금 질문 규칙 (숫자는 넣지 않는다. 자료의 수치만 쓰게 한다)
-  const compensationRule = asksAboutCompensation(question)
+  const compensationRule = asksAboutCompensation(rq)
     ? [
         '- 보상금·감액을 물으면 자료에 있는 감액 기준으로 답하되 다음을 빠뜨리지 말 것: 가축전염병 감염가축이 발견된 농가(발생 농가)에 대한 감액이 자료에 있으면 그 비율, 죽거나 병든 가축의 신고 지연 감액은 자료에 있는 단계(다음날·다음다음날·3일째·4일 이후 등)와 신고하지 않은 경우의 비율을 단계마다 각각("○%부터 △%까지"처럼 범위로 묶지 말고) 한 문장으로 함께',
         '- 폐사율·폐사 마릿수·산란율 저하 같은 기준은 신고해야 하는 날(기준일)을 정하는 기준이다. 감액 비율이나 감액 조건처럼 쓰지 말 것',
@@ -363,7 +470,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
   // v11: 근거 자료가 하나도 없으면(관련성 판정에서 뺀 경우 포함) 일반 안내 규칙. 아니면 아래 규칙은 v10과 같다
   const forcedGeneral = isForcedGeneral(tr);
   // v11: 모호한 금액 질문(비용인지 과태료인지)은 나눠 답하고 되묻는다
-  const ambiguous = isAmbiguousAmount(question);
+  const ambiguous = isAmbiguousAmount(rq);
   const ambiguousRule = ambiguous
     ? [
         '- 이 질문은 비용(가격)을 묻는지 과태료를 묻는지 분명하지 않다. "비용이라면 …", "과태료라면 …"처럼 두 경우를 나눠 한두 문장씩 답하고, 마지막에 어느 쪽인지 알려 주시면 더 자세히 안내하겠다고 한 줄로 물을 것',
@@ -384,7 +491,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
     '- 가축의 병명을 진단하거나 특정 질병이라고 단정하지 말 것',
     '- 지침 자료의 제목이나 점검표 이름에 병명이 있어도(예: 어떤 병의 예찰 점검표) 질문한 증상을 그 병과 연결하지 말 것. 병명 없이 "예찰 점검표"처럼만 부를 것',
     '- 질문이 가축의 증상·폐사·이상 행동·질병 의심과 관련 있을 때만 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 안내. 관련 없는 질문에는 이 안내를 넣지 말 것',
-    ...(mentionsSymptom(question) ? [`- 이 질문에는 가축 증상 표현이 있으므로 ${forcedGeneral ? '일반 안내 문장 바로 다음 문장' : '첫 문장'}에서 즉시 신고와 수의사 상담을 안내`] : []),
+    ...(mentionsSymptom(rq) ? [`- 이 질문에는 가축 증상 표현이 있으므로 ${forcedGeneral ? '일반 안내 문장 바로 다음 문장' : '첫 문장'}에서 즉시 신고와 수의사 상담을 안내`] : []),
   ].join('\n');
 
   return `당신은 농장주를 돕는 가축방역 전문 도우미입니다. 오늘은 ${todayLabel}입니다.
@@ -393,7 +500,7 @@ ${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음
 
 [답변 규칙 — 절대 준수]
 ${forcedGeneral ? `${generalModeRules(true)}
-${asksSpecificProvision(question) ? '- 이 질문은 특정 조항과 그 제도를 묻는다. 일반 안내 문장 바로 다음에 "말씀하신 조항과 제도는 공식 자료에서 확인되지 않아요"처럼 쓰고, 그 제도가 있다고 가정하는 내용은 한 문장도 쓰지 말고 확인할 곳(관할 시군 방역부서, 가축방역기관, 국가법령정보센터)만 안내한 뒤 끝낼 것. "그 밖에"로 덧붙이지 말 것\n' : ''}` : `- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+${asksSpecificProvision(rq) ? '- 이 질문은 특정 조항과 그 제도를 묻는다. 일반 안내 문장 바로 다음에 "말씀하신 조항과 제도는 공식 자료에서 확인되지 않아요"처럼 쓰고, 그 제도가 있다고 가정하는 내용은 한 문장도 쓰지 말고 확인할 곳(관할 시군 방역부서, 가축방역기관, 국가법령정보센터)만 안내한 뒤 끝낼 것. "그 밖에"로 덧붙이지 말 것\n' : ''}` : `- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
 - 질문의 일부에만 근거가 있으면 근거가 있는 부분은 자료의 수치대로 답하고, 근거가 없는 부분만 확인하기 어렵다고 말할 것. 자료에 있는 내용을 없다고 말하지 말 것
 - 질문 전체에 근거가 없어 확인하기 어렵다고 답할 때는 문의처 안내까지만 쓰고, 질문과 관계없는 체크리스트·기록·지침 내용을 덧붙이지 말 것
 `}- "조회 실패"로 표시된 자료는 확인할 수 없다고 말하고, 기록 0건이나 미완료로 해석하지 말 것. 전국 자료를 우리 지역 발생으로 말하지 말 것
@@ -409,14 +516,14 @@ ${recordGapRule}${forcedGeneral ? '- 쉬운 말로 작성' : '- 쉬운 말로 �
 }
 
 // 전체 길이가 상한을 넘으면 7일 기록 → 지침 순으로 줄인다
-export function buildConsultantPrompt(question: string, tr: ConsultantContext, todayLabel: string): string {
-  let prompt = assemble(question, tr, todayLabel);
+export function buildConsultantPrompt(question: string, tr: ConsultantContext, todayLabel: string, opts: PromptOptions = {}): string {
+  let prompt = assemble(question, tr, todayLabel, opts);
   if (prompt.length <= PROMPT_LIMITS.promptChars) return prompt;
   // 날짜별 기록을 줄여도 유형별 빠진 날(짧음)은 남긴다
   const trimmed: ConsultantContext = { ...tr, records: tr.records ? '(기록이 많아 생략)' : undefined };
-  prompt = assemble(question, trimmed, todayLabel);
+  prompt = assemble(question, trimmed, todayLabel, opts);
   if (prompt.length <= PROMPT_LIMITS.promptChars || !trimmed.vector) return prompt;
   const over = prompt.length - PROMPT_LIMITS.promptChars;
   trimmed.vector = trimmed.vector.slice(0, Math.max(0, trimmed.vector.length - over - 1)) + '…';
-  return assemble(question, trimmed, todayLabel);
+  return assemble(question, trimmed, todayLabel, opts);
 }
