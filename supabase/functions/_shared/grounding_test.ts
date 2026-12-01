@@ -8,7 +8,7 @@ Deno.test('100분의 N → N%', () => {
   eq(normalizeLawText('2분의 1 범위에서 줄일 수 있다'), '2분의 1 범위에서 줄일 수 있다');
 });
 
-import { dropDiseaseSentences, finalizeAnswerBasis, GENERAL_PREFIX, generalModeRules, generalViolations, groundingRules } from './grounding.ts';
+import { dropDiseaseSentences, finalizeAnswerBasis, normalizePercentWords, GENERAL_PREFIX, generalModeRules, generalViolations, groundingRules } from './grounding.ts';
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 
 Deno.test('일반 안내: 숫자·숫자 표현·병명 찾기', () => {
@@ -50,14 +50,22 @@ Deno.test('일반 안내 규칙에는 숫자가 없음, groundingRules generalMo
   ok(groundingRules('자료').includes('확인하기 어렵습니다"라고'), '기본은 예전 그대로');
 });
 
-Deno.test('증상 답: 질문에 없는 병명 문장 삭제, 신고 문장은 남김', () => {
+Deno.test('증상 답: 병명만 빼고 신고·수의사·행동 문장은 남김, 병과 연결하는 문장만 지움', () => {
   const q = '돼지 몇 마리가 열이 나고 사료를 잘 안 먹어. 무슨 병이야?';
-  const a = '즉시 가축방역기관 1588-4060 또는 1588-9060에 신고하고 수의사와 상담하십시오. 예찰 점검표에는 체온 상승 항목이 있으며, 이 증상들은 구제역 예찰 점검표에서 확인하는 항목입니다. ① 체온을 재세요.';
+  const a = '즉시 가축방역기관 1588-4060 또는 1588-9060에 신고하고 수의사와 상담하십시오. 이 증상들은 구제역의 초기 증상과 비슷합니다. ② 구제역 예찰 점검표 6.2 돼지 항목을 점검하십시오.';
   const r = dropDiseaseSentences(a, q);
-  ok(!r.text.includes('구제역') && r.text.includes('1588-4060') && r.text.includes('① 체온을 재세요.'), r.text);
-  ok(r.removed.length === 1, JSON.stringify(r.removed));
-  const keep = dropDiseaseSentences('구제역이 의심되면 1588-4060에 신고하세요.', q);
-  ok(keep.text.includes('1588-4060') && keep.removed.length === 0, '신고 전화 문장은 남김');
+  ok(!/구제역/.test(r.text) && r.text.includes('1588-4060') && r.text.includes('수의사'), r.text);
+  ok(r.text.includes('② 예찰 점검표 6.2 돼지 항목을 점검하십시오.'), `자료 이름 앞 병명만 뗌: ${r.text}`);
+  ok(r.removed.length === 1 && r.removed[0].includes('초기 증상'), JSON.stringify(r.removed));
+  const report = dropDiseaseSentences('구제역이나 아프리카돼지열병이 의심되면 즉시 1588-4060에 신고하세요.', q);
+  ok(report.text === '가축 질병이 의심되면 즉시 1588-4060에 신고하세요.' && report.removed.length === 0, report.text);
+  const vet = dropDiseaseSentences('인플루엔자가 걱정되면 수의사와 상담하세요.', q);
+  ok(vet.text === '가축 질병이 걱정되면 수의사와 상담하세요.', vet.text);
   const asked = dropDiseaseSentences('구제역 백신은 수의사와 상의하세요.', '구제역 증상이 뭐야?');
-  ok(asked.removed.length === 0, '질문에 나온 병명은 남김');
+  ok(asked.removed.length === 0 && asked.text.includes('구제역'), '질문에 나온 병명은 남김');
+});
+
+Deno.test('퍼센트 표기를 %로', () => {
+  ok(normalizePercentWords('발생 농가 감액은 20퍼센트, 다음 날 10 퍼센트, 2.5퍼센트') === '발생 농가 감액은 20%, 다음 날 10%, 2.5%', normalizePercentWords('발생 농가 감액은 20퍼센트, 다음 날 10 퍼센트, 2.5퍼센트'));
+  ok(normalizePercentWords('퍼센트로 말하면') === '퍼센트로 말하면', '숫자 없는 퍼센트는 그대로');
 });

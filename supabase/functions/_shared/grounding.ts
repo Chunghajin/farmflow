@@ -48,7 +48,7 @@ export function generalModeRules(forced: boolean): string {
     when,
     '- 일반 안내 규칙: 일반적인 방법, 고려할 점, 확인할 곳(관할 시군 방역부서, 가축방역기관, 제품 설명서·판매처 등)만 쉬운 말로 두세 문장 또는 ①②③로 안내',
     '- 일반 안내에서는 금액·가격·비율·기간·횟수·일수 같은 숫자를 숫자로도 말로도(예: 일주일, 이틀, 두 번) 절대 쓰지 말 것. 법 조항과 병명도 쓰지 말 것',
-    '- 질문이 우리 농장의 특정 값(금액·수량 등)이나 특정 조항·제도를 묻는데 자료에 없으면, 일반 안내 문장 바로 다음에 그 값이나 조항·제도는 공식 자료에서 확인되지 않는다고 분명히 쓰고, 그 값을 추정하거나 그 제도가 있다고 가정한 신청 서류·자격 요건·신청 방법 같은 절차를 쓰지 말 것. 이때는 확인할 곳만 안내할 것',
+    '- 질문이 우리 농장의 특정 값(금액·수량 등)이나 특정 조항·제도를 묻는데 자료에 없으면, 일반 안내 문장 바로 다음에 그 값이나 조항·제도는 공식 자료에서 확인되지 않는다고 분명히 쓰고, 그 값을 추정하거나 그 제도가 있다고 가정한 절차(준비물·대상·방법)를 쓰지 말 것. 이때는 확인할 곳만 안내하고 끝낼 것',
   ].join('\n');
 }
 
@@ -107,16 +107,47 @@ export function finalizeAnswerBasis(answer: string, opts: { forcedGeneral: boole
   return { text: `${GENERAL_PREFIX}\n${cleaned || fallback}`, basis: 'general', removed };
 }
 
-// 증상 질문 답에서 질문에 없는 병명이 든 문장을 지운다 (2026-12-01, consultant-rag)
+// 증상 질문 답에서 질문에 없는 병명을 지운다 (2026-12-01, consultant-rag)
 // 진단 금지·"점검표 이름의 병명을 증상과 연결하지 말 것" 규칙(v9)이 있어도 "이 증상들은 구제역 예찰 점검표에서 확인하는 항목입니다"처럼
-// 가끔 병명을 붙였다(같은 프롬프트로 v10 15번 중 1번, v11 임시 함수 15번 중 3번). 신고 전화가 든 문장은 지우지 않는다(신고 안내가 먼저)
-export function dropDiseaseSentences(answer: string, question: string): { text: string; removed: string[] } {
+// 가끔 병명을 붙였다(같은 프롬프트로 v10 15번 중 1번, v11 임시 함수 15번 중 3번).
+//  1) 자료 이름 앞의 병명("구제역 예찰 점검표", "구제역 긴급행동지침")은 병명만 뗀다 → "예찰 점검표"
+//  2) 그래도 병명이 남은 문장 중 신고·수의사 안내 문장(신고, 수의사, 1588)은 병명을 "가축 질병"으로 바꾸고 문장은 남긴다(신고 안내가 먼저)
+//  3) 그 밖에 병명이 남은 문장(증상을 병과 연결하는 문장)은 지운다
+// 처음에는 신고 전화가 든 문장은 병명째 남기고 나머지는 문장을 통째로 지웠다(행동 안내 "② 구제역 예찰 점검표 … 점검하십시오"까지 지움)
+const DOC_AFTER_DISEASE = String.raw`\s*(예찰|점검표|긴급\s*행동\s*지침|행동\s*지침|SOP|방역\s*실시\s*요령|표준)`;
+function fixParticles(t: string): string {
+  return t
+    .replace(/가축 질병([\s·,]*(및|또는|이나|나|과|와|그리고)?[\s·,]*가축 질병)+/g, '가축 질병')
+    .replace(/가축 질병가(?=[\s.,)]|$)/g, '가축 질병이').replace(/가축 질병를/g, '가축 질병을')
+    .replace(/가축 질병는/g, '가축 질병은').replace(/가축 질병와/g, '가축 질병과').replace(/가축 질병로(?!서)/g, '가축 질병으로');
+}
+export function dropDiseaseSentences(answer: string, question: string): { text: string; removed: string[]; edited: string[] } {
   const q = question.replace(/\s/g, '');
+  const foreign = (name: string) => !q.includes(name.replace(/\s/g, ''));
   const removed: string[] = [];
-  const lines = answer.split('\n').map((line) => splitSentences(line).filter((sent) => {
-    const hit = [...sent.matchAll(DISEASE_RE)].some((m) => !q.includes(m[0].replace(/\s/g, '')));
-    if (hit && !/1588\s*-\s*(4060|9060)/.test(sent)) { removed.push(sent.trim()); return false; }
-    return true;
-  }).join(' '));
-  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed };
+  const edited: string[] = [];
+  const lines = answer.split('\n').map((line) => splitSentences(line).map((sent) => {
+    // 1) 자료 이름 앞 병명만 떼기
+    let out = sent.replace(new RegExp(`(${DISEASE_RE.source})(?=${DOC_AFTER_DISEASE})\\s*`, 'g'), (m, name) => (foreign(name) ? '' : m));
+    const left = [...out.matchAll(DISEASE_RE)].some((m) => foreign(m[0]));
+    if (left) {
+      if (/신고|수의사|1588\s*-\s*(4060|9060)/.test(out)) {
+        // 2) 신고·수의사 안내 문장: 병명만 바꾸고 남긴다
+        out = fixParticles(out.replace(DISEASE_RE, (name) => (foreign(name) ? '가축 질병' : name)));
+      } else {
+        // 3) 증상을 병과 연결하는 문장: 지운다
+        removed.push(sent.trim());
+        return '';
+      }
+    }
+    if (out !== sent) edited.push(`${sent.trim()} → ${out.trim()}`);
+    return out;
+  }).filter((x) => x.trim()).join(' '));
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed, edited };
+}
+
+// 답의 "20퍼센트" 표기를 "20%"로 (2026-12-01). 모델이 가끔 퍼센트로 써서(v10·v11 모두 q05·q11 답의 약 5~10%) 화면 표기가 섞이고
+// 회귀 검사기가 비율을 못 찾았다. 일반 안내 답에서는 숫자 문장이 지워지므로 근거 답에만 쓴다
+export function normalizePercentWords(text: string): string {
+  return text.replace(/(\d+(?:\.\d+)?)\s*퍼센트/g, '$1%');
 }
