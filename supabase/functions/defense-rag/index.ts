@@ -1,16 +1,15 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { isRateLimitError, rateLimitResponse, SEARCH_UNAVAILABLE_MESSAGE } from '../_shared/gemini.ts';
+import { embedQuery, newEmbedStats, type EmbedStats } from '../_shared/embed.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { FINE_BASIS_RULE, finalizeAnswerBasis, generalModeRules, groundingRules, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, type DocRow } from '../_shared/doc-merge.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // 요청 전체 시간 예산 (Codex 검수 #7, 2026-11-29 — consultant-rag와 같은 60초)
 //   생성 모델은 요청 시작 후 60초 안에서만 부른다(_shared/llm.ts deadline: 남은 시간이 5초 미만이면 다음 공급자를 안 부름).
 //   임베딩 호출은 10초 제한. 법령해석 API는 원래 5초 제한.
 const REQUEST_BUDGET_MS = 60_000;
-const EMBED_TIMEOUT_MS = 10_000;
 // defense-rag는 관련성 판정·질문 재작성(보조 단계)까지 LLM을 최대 4번 부른다.
 // 보조 단계는 시작 후 30초까지만 하고, 넘으면 그때까지 찾은 자료로 바로 답한다(최종 답변 시간 확보)
 const AUX_BUDGET_MS = 30_000;
@@ -48,29 +47,12 @@ async function fetchLawInterpretation(question: string): Promise<string | null> 
   }
 }
 
-// ── 임베딩 ─────────────────────────────────────────────────────────
-async function embedQuery(text: string): Promise<number[]> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        content: { parts: [{ text }] },
-        outputDimensionality: 768,
-      }),
-      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
-    }
-  );
-  await assertGeminiOk(res, '임베딩');
-  const json = await res.json();
-  return json.embedding.values;
-}
+// ── 임베딩: _shared/embed.ts(질문 임베딩 캐시, migration 016) ──────────
 
 // ── 1단계 (Retrieve): 법령 문서 검색 ──────────────────────────────
-async function retrieveDocs(query: string): Promise<DocRow[]> {
+async function retrieveDocs(query: string, stats?: EmbedStats): Promise<DocRow[]> {
   const supabase = adminClient();
-  const embedding = await embedQuery(query);
+  const embedding = await embedQuery(query, stats);
   const { data, error } = await supabase.rpc('search_legal_docs', {
     query_embedding: embedding,
     match_count: 5,
@@ -89,10 +71,10 @@ function formatDocs(rows: DocRow[]): string {
   return rows.map((row, i) => `[${i + 1}] (출처: ${row.source})\n${normalizeLawText(row.chunk)}`).join('\n\n');
 }
 
-// 검색 실패(임베딩 시간 초과·오류)는 자료 없음으로. 한도 초과(429)는 그대로 던져 429로 돌려준다
-async function retrieveDocsSafe(query: string): Promise<DocRow[]> {
+// 검색 실패(임베딩 시간 초과·오류)는 자료 없음으로. 한도 초과(429)는 그대로 던진다(핸들러가 "근거 검색이 어려워요"로 답함)
+async function retrieveDocsSafe(query: string, stats?: EmbedStats): Promise<DocRow[]> {
   try {
-    return await retrieveDocs(query);
+    return await retrieveDocs(query, stats);
   } catch (e) {
     if (isRateLimitError(e)) throw e;
     console.error(`[defense-rag] 검색 실패, 자료 없이 진행: ${(e as Error)?.message ?? e}`);
@@ -212,6 +194,7 @@ Deno.serve(async (req) => {
   const deadline = startedAt + REQUEST_BUDGET_MS;
   const auxDeadline = startedAt + AUX_BUDGET_MS;
   const auxLeft = () => Date.now() < auxDeadline;
+  const embedStats = newEmbedStats();   // 이 요청에서 쓴 임베딩 수(API·캐시). 응답 embedUsage
   try {
     const { question } = await req.json();
     if (!question) throw new Error('질문이 없습니다.');
@@ -220,7 +203,18 @@ Deno.serve(async (req) => {
     const lawInterpTask = fetchLawInterpretation(question);
 
     // Step 1: Retrieve (임베딩·검색이 실패하면 자료 없이 답한다. 한도 초과는 중단)
-    let rows = await retrieveDocsSafe(question);
+    // 임베딩 한도 초과(429)면 근거 없이 과태료를 답하지 않고 잠시 후 다시 물어보게 한다(2026-12-01 한도 소진 때
+    // "지금 요청이 많아요" 오류만 보였다). 정상 응답(200)이라 화면은 이 문장을 AI 답처럼 보여 준다
+    let rows: DocRow[];
+    try {
+      rows = await retrieveDocsSafe(question, embedStats);
+    } catch (e) {
+      if (!isRateLimitError(e)) throw e;
+      console.error('[defense-rag] 임베딩 한도 초과, 근거 검색 불가 안내로 답함');
+      return new Response(JSON.stringify({
+        answer: SEARCH_UNAVAILABLE_MESSAGE, searchUnavailable: true, sources: [], embedUsage: embedStats,
+      }), { headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' } });
+    }
     let context = formatDocs(rows);
     let grade: 'correct' | 'ambiguous' | 'incorrect' = 'incorrect';
     let retried = false;
@@ -234,7 +228,8 @@ Deno.serve(async (req) => {
       // 바꾸면 처음 찾은 근거(예: 별표 3 과태료 행)가 빠져 "확인하기 어렵다"로 답했다(2026-11-29 운영 11번 중 1번)
       if (grade === 'ambiguous' && auxLeft()) {
         const rewritten = await rewriteQuery(question, auxDeadline);
-        const retry = auxLeft() ? await retrieveDocsSafe(rewritten) : [];
+        // 재검색에서 한도를 넘으면 처음 찾은 자료로 답한다
+        const retry = auxLeft() ? await retrieveDocsSafe(rewritten, embedStats).catch((e) => { if (isRateLimitError(e)) return [] as DocRow[]; throw e; }) : [];
         if (retry.length) {
           rows = mergeDocRows(rows, retry);
           context = formatDocs(rows);
@@ -259,6 +254,7 @@ Deno.serve(async (req) => {
       basis: r.basis, generalRemoved: r.generalRemoved,   // 2026-12-01: 'general'이면 화면은 "일반 안내"로 표시
       // 답에 참고한 법령 조각(consultant-rag와 같은 형식). 화면은 "참고한 지침"으로 보여 준다(QA G, 2026-11-30). 일반 안내는 비움
       sources: r.basis === 'general' ? [] : rows.map(d => ({ source: d.source, chunk: d.chunk })),
+      embedUsage: embedStats,   // 임베딩 API 호출 수와 캐시 적중 수(회귀 평가가 회차마다 센다)
     }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });

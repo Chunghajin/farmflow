@@ -1,15 +1,14 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { embedQuery } from '../_shared/embed.ts';
 import { llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { groundingRules, normalizeLawText } from '../_shared/grounding.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // 요청 전체 시간 예산 (Codex 검수 #7, 2026-11-29 — consultant-rag와 같은 60초)
 //   생성 모델은 요청 시작 후 60초 안에서만 부른다(_shared/llm.ts deadline: 남은 시간이 5초 미만이면 다음 공급자를 안 부름).
 //   임베딩 호출은 10초 제한. 법령해석 API는 원래 5초 제한.
 const REQUEST_BUDGET_MS = 60_000;
-const EMBED_TIMEOUT_MS = 10_000;
 
 // 요청 body.category로 프롬프트를 고른다. 없거나 모르는 값이면 legal(기존 동작)
 //   legal      : 법령·보상금 안내 (기존 프롬프트 그대로)
@@ -59,24 +58,7 @@ async function fetchLawInterpretation(question: string): Promise<string | null> 
   }
 }
 
-// ── 1단계: 질문 임베딩 ───────────────────────────────────────────
-async function embedQuery(text: string): Promise<number[]> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        content: { parts: [{ text }] },
-        outputDimensionality: 768,
-      }),
-      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
-    }
-  );
-  await assertGeminiOk(res, '임베딩');
-  const json = await res.json();
-  return json.embedding.values;
-}
+// ── 1단계: 질문 임베딩 — _shared/embed.ts(질문 임베딩 캐시, migration 016) ──
 
 // ── 2단계: 유사 법령 chunk 검색 ─────────────────────────────────
 async function searchDocs(question: string): Promise<string> {
