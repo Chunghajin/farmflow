@@ -1,7 +1,7 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { embedQuery, newEmbedStats, type EmbedStats } from '../_shared/embed.ts';
-import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildKnowledgePrompt, buildTopicPrompt, clampHistory, parseTopicVerdict, strictReason, topicText, type HistoryTurn, type PromptOptions, type TopicVerdict, mentionsSymptom, stripOtherIncompleteForGaps, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildKnowledgePrompt, buildTopicPrompt, clampHistory, parseTopicVerdict, knowledgeRule, strictReason, topicText, type HistoryTurn, type PromptOptions, type TopicVerdict, mentionsSymptom, stripOtherIncompleteForGaps, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { dropDiseaseSentences, finalizeAnswerBasis, finalizeKnowledgeAnswer, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, pickDocRows, type DocRow } from '../_shared/doc-merge.ts';
@@ -513,16 +513,20 @@ Deno.serve(async (req) => {
     // 농장 기록만 있으면 금액을 물을 때만 일반 안내(prompt.ts farmOnlyGeneral)
     let relevance: boolean | null | undefined;
     // v12: 엄격 주제(규칙)이거나 발생 자료가 있으면 v11과 같은 경로. 아니면 세 갈래 판정 한 번(지침 자료가 없으면 호출 없이 일반 지식)
+    // 비용·가격, 제품 고르기·구매는 판정 없이 일반 지식(prompt.ts knowledgeRule)
     const strict = strictReason(topic);
+    const kRule = strict ? null : knowledgeRule(topic);
     let topicVerdict: TopicVerdict | null | undefined;
     let knowledge = false;
     if (!strict && !snapshot.kahisLocal && !snapshot.kahisNational) {
-      if (snapshot.vector) {
+      if (kRule) {
+        topicVerdict = 'knowledge';
+      } else if (snapshot.vector) {
         topicVerdict = await checkTopic(question, snapshot, history, Math.min(Date.now() + RELEVANCE_BUDGET_MS, startedAt + REQUEST_BUDGET_MS));
       } else {
         topicVerdict = 'knowledge';
       }
-      console.log(JSON.stringify({ consultant_topic: { topicVerdict, tools: Object.keys(snapshot), followUp: topic !== question } }));
+      console.log(JSON.stringify({ consultant_topic: { topicVerdict, knowledgeRule: kRule, tools: Object.keys(snapshot), followUp: topic !== question } }));
       if (topicVerdict === 'strictGeneral') {
         snapshot = generalContext(snapshot) as Record<string, string>;
         sources = [];
@@ -562,6 +566,7 @@ Deno.serve(async (req) => {
       relevance,          // 관련성 판정 결과(true/false, 실패면 null, 판정 안 함이면 없음 — 확인용)
       strictReason: strict,   // v12: 엄격 모드로 정한 규칙(law·disease·farm 등), 엄격 주제가 아니면 null
       topicVerdict,       // v12: 세 갈래 판정(grounded·strictGeneral·knowledge, 실패면 null, 판정 안 함이면 없음)
+      knowledgeRule: kRule,   // v12: 판정 없이 일반 지식으로 보낸 규칙(cost·purchase), 아니면 null
       ...(knowledge ? { knowledgeRemoved: r.knowledgeRemoved ?? 0, knowledgeTemperature: KNOWLEDGE_TEMPERATURE } : {}),
       followUp: topic !== question,   // v12: 직전 질문과 합쳐 주제를 정했는지
       sources: r.basis === 'grounded' ? sources : [],   // 답변 생성에 참고한 지침 조각 [{ source, chunk }]. 일반 안내는 자료를 쓰지 않았으므로 비움

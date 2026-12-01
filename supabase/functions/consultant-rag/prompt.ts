@@ -344,6 +344,21 @@ export function strictReason(topic: string): StrictReason | null {
   return null;
 }
 
+// ── v12: 일반 지식 주제 (규칙) ───────────────────────────────────
+// 엄격 주제가 아니면서 비용·가격이나 제품 고르기·구매를 묻는 질문은 판정 호출 없이 일반 지식으로 보낸다.
+// 판정 모델에 맡겼더니 검색된 지침에 과태료 조각이 섞이면 "소독 비용이요"·"소독 비용 보통 얼마야?"를
+// 공식 기준이 필요한 주제(B)로 보내 일반 안내가 됐다(임시 함수 5회 중 5회, 2026-12-01).
+// strictReason이 먼저이므로 "소독 얼마에요?"(모호한 금액)·보상금·과태료·우리 농장 비용(q08)은 여기 오지 않는다
+const KNOWLEDGE_COST_RE = /(비용|가격|값|시세|견적|얼마|얼만)/;
+const KNOWLEDGE_PURCHASE_RE = /(추천|어디서\s*(사|구|파)|구매|구입|파는\s*곳|판매처|제품|브랜드)/;
+export type KnowledgeRule = 'cost' | 'purchase';
+export function knowledgeRule(topic: string): KnowledgeRule | null {
+  if (strictReason(topic)) return null;
+  if (KNOWLEDGE_COST_RE.test(topic)) return 'cost';
+  if (KNOWLEDGE_PURCHASE_RE.test(topic)) return 'purchase';
+  return null;
+}
+
 // ── v12: 엄격 주제가 아닌 질문의 판정 (근거 판정 호출을 세 갈래로 확장, 한 번만 부른다) ──
 export type TopicVerdict = 'grounded' | 'strictGeneral' | 'knowledge';
 export function buildTopicPrompt(question: string, tr: ConsultantContext, history: HistoryTurn[] = []): string {
@@ -384,7 +399,8 @@ ${farm ? `\n[우리 농장 정보 — 도움이 될 때만 참고]\n${farm}\n` :
 - 실제와 다를 수 있다는 경고나 면책 문장은 쓰지 말 것(앱이 한 줄 붙인다)
 - 법 조항 번호, 과태료·벌금·보상금·감액의 금액이나 비율, 가축 병명은 쓰지 말 것. 그런 내용이 필요하면 "과태료나 보상금 기준은 따로 물어보시면 공식 자료로 알려 드릴게요"처럼만 안내
 - 가축이 아프거나 이상하다는 내용이면 진단하지 말고 가축방역기관(1588-4060, 1588-9060) 신고와 수의사 상담을 권할 것
-- 특정 회사나 상표의 제품을 추천하지 말고, 고르는 기준(용도, 공식 등록 제품인지, 희석 방법 등)과 살 수 있는 곳의 종류로 안내할 것
+- 제품을 고르거나 사는 곳을 묻는 질문이면 특정 회사나 상표는 추천하지 말고, 고르는 기준(용도, 공식 등록 제품인지 등)과 살 수 있는 곳의 종류로 안내할 것
+- 질문이 묻지 않은 다른 주제(구매처, 소독약 희석 등)의 팁은 덧붙이지 말고, 팁은 질문 주제 안에서만 줄 것
 - 별표(*), 샵(#), 대시(-) 같은 마크다운 기호와 인사말은 쓰지 말 것`;
 }
 export { KNOWLEDGE_NOTE };

@@ -2,7 +2,7 @@
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
 import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildRelevancePrompt, farmOnlyGeneral, asksRecentPeriod, stripOtherIncompleteForGaps, generalContext, asksSpecificProvision, isAmbiguousAmount, isForcedGeneral, limitOtherIncomplete, needsRelevanceCheck, parseRelevance, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
 import { GENERAL_PREFIX } from '../_shared/grounding.ts';
-import { buildKnowledgePrompt, buildTopicPrompt, clampHistory, isFollowUp, parseTopicVerdict, strictReason, topicText } from './prompt.ts';
+import { buildKnowledgePrompt, buildTopicPrompt, clampHistory, isFollowUp, knowledgeRule, parseTopicVerdict, strictReason, topicText } from './prompt.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
@@ -189,6 +189,18 @@ Deno.test('strictReason: 평가 질문 q01~q12는 모두 엄격 모드(v11과 �
   ok(strictReason('축사 입구 소독조 소독액은 며칠마다 갈아야 해?') === 'standard', 'q07 standard');
   ok(strictReason('소독 안 하면 과태료 얼마?') === 'law', '과태료');
   ok(strictReason('소독 얼마에요?') === 'ambiguous', 'q12 ambiguous');
+});
+
+Deno.test('knowledgeRule: 비용·가격은 cost, 제품 고르기·구매는 purchase, 엄격 주제·작업 요령은 null', () => {
+  ok(knowledgeRule('소독 비용이요') === 'cost', 'q13');
+  ok(knowledgeRule('소독 비용 보통 얼마야?') === 'cost', 'q15');
+  ok(knowledgeRule('소독 비용 얼마야? 보통 얼만지') === 'cost', 'q18 topic');
+  ok(knowledgeRule('소독약 추천해줘') === 'purchase', 'q16');
+  ok(knowledgeRule('소독약은 어디서 사요?') === 'purchase', 'q14');
+  ok(knowledgeRule('겨울에 축사 보온은 어떻게 해?') === null, 'q17은 판정으로');
+  for (const q of [...list, ...regression.filter((x) => ['q11', 'q12'].includes(x.id))]) ok(knowledgeRule(q.question) === null, `${q.id} ${q.question}`);
+  for (const q of ['소독 안 하면 과태료 얼마?', '소독 얼마에요?', '우리 농장 지난달 사료비가 얼마였어?', '보상금 얼마 받아?', '백신 가격 알려줘'])
+    ok(knowledgeRule(q) === null, q);
 });
 
 Deno.test('strictReason: 비용·제품·작업 요령·상식은 엄격 주제가 아님', () => {
