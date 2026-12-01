@@ -1,5 +1,6 @@
-// consultant-rag 프롬프트 (순수 함수, 외부 import 없음)
+// consultant-rag 프롬프트 (순수 함수, 외부 패키지 import 없음 — 같은 순수 모듈 _shared/grounding.ts만 쓴다)
 // index.ts와 비교·평가 스크립트가 같은 프롬프트를 쓰도록 분리했다.
+import { FINE_BASIS_RULE, generalModeRules } from '../_shared/grounding.ts';
 //
 // 2026-11-28 보정 (교내 LLM solar-open2 비교 결과 반영)
 //   1. 증상·신고 안내 규칙은 질문에 증상·폐사 표현이 있을 때만 넣는다. 아니면 "넣지 말 것"을 명시한다.
@@ -65,6 +66,29 @@
 //       신고 지연 단계·미신고를 빠뜨리고, 신고 기준일을 정하는 폐사율 기준을 감액 비율처럼 설명했다.
 //       보상금을 물으면(asksAboutCompensation) 지침 검색을 COMPENSATION_QUERIES로 더 돌려 합치고(index.ts),
 //       위 두 가지를 빠뜨리지 말고 폐사율 기준을 감액 비율로 쓰지 말라는 규칙을 넣는다. 숫자는 넣지 않는다(근거는 legal_docs).
+// 2026-12-01 v11 (CONSULTANT_PROMPT_VERSION = 'v11-2026-12-01'). v10 회귀 결과(scripts/eval-results/v10/)는 그대로 둔다.
+//   22. 근거가 없을 때 "확인하기 어렵습니다"로 끝내던 것을 일반 안내 모드로: 근거가 없거나 질문과 관련 없으면 답 맨 앞에
+//       "공식 자료에 근거가 없어 일반적인 안내예요."를 쓰고 일반적인 방법·고려할 점·확인할 곳만, 숫자·법 조항·병명 없이(_shared/grounding.ts).
+//       context에 지침·체크리스트·기록·발생 자료가 하나도 없으면 일반 안내(isForcedGeneral). 지침 자료만 있으면 짧은 관련성 판정 호출
+//       (buildRelevancePrompt)로 질문에 답할 수 있는지 보고, 아니면 그 자료를 빼고 일반 안내로 답한다. 농장 기록만 있으면 금액을 물을 때만
+//       일반 안내(farmOnlyGeneral, 판정 호출이 q01을 관련 없음으로 본 일이 있어 규칙으로 정함).
+//       처음에는 답변 프롬프트에 "자료가 관련 없으면 접두 문장을 쓰라"는 규칙을 넣어 모델이 판단하게 했는데(임시 함수 회귀 3회),
+//       근거가 충분한 q11을 일반 안내로 바꾸고(1회), 규칙이 길어져 q04 병명(1회)·q11 "20퍼센트" 표기(1회)처럼 v10에서 안정되던 답이 흔들렸고,
+//       q13(소독 비용)은 2회가 예전처럼 "확인하기 어렵습니다"로 답했다. 그래서 판단을 따로 떼고, 근거 있는 질문의 프롬프트는 v10과 같게 두었다.
+//       index.ts가 basis('general')를 정하고 숫자·병명 문장을 지운다(finalizeAnswerBasis). 화면은 "일반 안내"로 표시.
+//   23. "소독 얼마에요?"처럼 비용인지 과태료인지 모르는 질문(isAmbiguousAmount)은 "비용이라면 … / 과태료라면 …"으로 나눠 답하고
+//       한 줄로 되묻는다. 과태료 쪽 근거를 찾도록 지침 검색을 한 번 더 한다(ambiguousFineQuery, index.ts).
+//   23-1. 일반 안내로 바뀐 q09("제99조의7에 따른 방역 장려금은 어떻게 신청해?")가 "필요한 서류와 자격 요건을 미리 준비하세요"처럼
+//       없는 제도의 신청 절차를 썼다(임시 함수 5회 모두). 질문에 조항 번호가 있으면(asksSpecificProvision) 일반 안내에서 그 조항·제도는
+//       확인되지 않는다고 쓰고 절차를 쓰지 말라는 규칙을 더한다. 회귀 검사기 q09도 접두 문장을 세지 않고 신청 절차 문장을 보게 고쳤다.
+//   23-2. q09 일반 안내가 "그 밖에 신청 서류나 자격 요건, 신청 방법은 공식 자료를 통해 확인하시는 것이 좋아요"를 덧붙였다(5번 중 1번).
+//       규칙에 적은 "신청 서류·자격 요건·신청 방법"을 그대로 따라 쓴 것으로 보여, 규칙 문구에서 그 단어들을 빼고 "그 밖에"로 덧붙이지 말게 했다.
+//   25. q03("이번 주에 출입 차량 소독 기록이 빠진 날 있어?"): 화요일(12/1)에 "이번 주"를 달력 주(월~화)로 읽어 12월 1일만 답했다
+//       (v10·v11 모두 15번 중 1번만 정답). 빠진 날은 최근 7일(KST)로 계산하므로, 질문에 '이번 주' 같은 기간 표현이 있으면
+//       "이번 주 = 오늘 포함 최근 7일(○월 ○일~○월 ○일)"이라고 알려 준다(recordRange, asksRecentPeriod). 빠진 날 질문 답에 붙던
+//       "그 밖에 미완료:" 줄은 코드로 뗀다(stripOtherIncompleteForGaps, v9 규칙이 있어도 자주 붙었다).
+//   24. 과태료 금액을 쓸 때는 대상자와 위반 횟수 둘 다에 따라 달라진다고 쓴다(FINE_BASIS_RULE, "위반 횟수에 따라"만 쓰던 오류).
+//       농장주 행("가축사육시설을 갖추고 있는 소유자등")의 금액만 쓰게 한다(defense-rag와 같은 기준).
 // 길이 상한 (교내 LLM 32,768토큰, 한국어 약 2자당 1토큰)
 //   질문 1,000자, 기록 제목 40자, 하루 기록 20건(나머지 "외 n건"), 프롬프트 전체 24,000자(약 12k 토큰).
 //   전체가 넘으면 7일 기록 → 지침 순으로 줄인다. 보통은 2~4천 자다.
@@ -74,7 +98,8 @@
 //       → 'v6-2026-11-29'(지침 5개, "그 밖에 미완료" 최대 3개) → 'v8-2026-11-29'(별표 2 감액 %)
 //       → 'v9-2026-11-29'(자료 제목의 병명 연결 금지, 빠진 날 답에 덧붙임 금지)
 //       → 'v10-2026-11-30'(보상금 질문: 발생 농가 감액·신고 지연 단계·미신고 포함, 폐사율 기준은 감액 비율 아님)
-export const CONSULTANT_PROMPT_VERSION = 'v10-2026-11-30';
+//       → 'v11-2026-12-01'(근거 없으면 일반 안내 모드, 비용·과태료가 모호한 질문은 나눠 답함, 과태료는 대상자·횟수 둘 다)
+export const CONSULTANT_PROMPT_VERSION = 'v11-2026-12-01';
 
 // 질문이 우리 농장의 상태·기록·할 일을 묻는가 (체크리스트 현황·최근 7일 기록을 context에 넣을지 정한다)
 // '농장'만으로는 보지 않는다("농장 출입기록부에는 뭘 적어야 해?"는 지침 질문). '안 한'은 넣고 '안 지키면'은 안 걸리게 한다.
@@ -169,6 +194,98 @@ export const COMPENSATION_KEYWORDS: readonly string[] = [
   '법 제11조제1항에 따른 신고를 하지 않은 경우',
 ];
 
+// v11: "소독 얼마에요?"처럼 '얼마'만 있고 무엇의 금액인지 없는 질문. 비용(가격)인지 과태료인지 몰라서 나눠 답한다
+// '얼마나'(얼마나 자주·깎여·받아)는 정도를 묻는 말이라 보지 않는다. 비용·가격·과태료·보상·소독약처럼 대상이 있으면 모호하지 않다
+const AMOUNT_RE = /얼마(?!나)/;
+const AMOUNT_TOPIC_RE = /(비용|가격|값|요금|금액|돈|과태료|벌금|과징금|보상|감액|깎|지원금|장려금|[가-힣]비(?=[가는를이도요]|\s|$|\?)|소독\s*(약|제)|약품|자주|마다|주기|며칠|몇\s*(번|회|일|시간|배)|횟수|농도|희석)/;
+export function isAmbiguousAmount(question: string): boolean {
+  return AMOUNT_RE.test(question) && !AMOUNT_TOPIC_RE.test(question);
+}
+// 모호한 금액 질문에서 과태료 쪽 근거를 찾는 검색 문장: "소독 얼마에요?" → "소독 하지 않은 경우 과태료 부과기준"
+export function ambiguousFineQuery(question: string): string {
+  const subject = question.replace(/얼마\S*/g, '').replace(/[?？!.~]/g, '').trim();
+  return `${subject || question} 하지 않은 경우 과태료 부과기준`;
+}
+
+// v11: 질문에 조항 번호가 있는가(q09 "가축전염병예방법 제99조의7에 따른 …"). 일반 안내에서 없는 제도의 절차를 쓰지 않게 한다
+const PROVISION_RE = /제\s*\d+\s*조/;
+export function asksSpecificProvision(question: string): boolean {
+  return PROVISION_RE.test(question);
+}
+
+// v11: context에 근거가 될 자료(지침·체크리스트·기록·발생 자료)가 하나도 없으면 일반 안내 모드로 답한다.
+// 농장 정보(축종·두수)는 항상 들어가므로 근거로 세지 않는다
+export function isForcedGeneral(tr: ConsultantContext): boolean {
+  return !tr.vector && !tr.checklist && !tr.records && !tr.recordGaps && !tr.kahisLocal && !tr.kahisNational;
+}
+
+// v11: 관련성 판정이 필요한 경우 — 지침 자료만 있을 때. 발생 자료가 있거나
+// 지침과 농장 기록이 함께 있으면(q02·q03·q10처럼 우리 농장 상태와 지침을 함께 묻는 질문) 판정하지 않고 근거 답으로 둔다.
+// 보상금 질문(별표 2 조항을 반드시 넣음)과 증상 질문(신고 안내가 먼저)도 판정하지 않는다: 첫 판정 문장으로 임시 함수에서 돌렸더니
+// q05·q11("얼마나 깎여/받아" → 금액이 없다고 no)과 q04("무슨 병" → 병명이 없다고 no)를 3번 모두 관련 없음으로 봤다(2026-12-01)
+// 농장 기록·체크리스트만 있을 때는 판정 호출을 하지 않는다: q01("오늘 아직 못 한 방역 항목 중에 뭘 먼저 해야 해?")을
+// 3번 중 1번 관련 없음으로 봤다(2026-12-01). 대신 farmOnlyGeneral 규칙으로 정한다
+export function needsRelevanceCheck(tr: ConsultantContext, question = ''): boolean {
+  if (tr.kahisLocal || tr.kahisNational) return false;
+  if (asksAboutCompensation(question) || mentionsSymptom(question)) return false;
+  const farmData = !!(tr.checklist || tr.records || tr.recordGaps);
+  return !!tr.vector && !farmData;
+}
+
+// v11: 농장 기록·체크리스트만 있고 질문이 금액(비용·얼마·○○비)을 물으면 일반 안내. 앱의 방역 기록에는 금액이 없다(q08 "지난달 사료비")
+// 보상금 질문은 별표 2 자료가 들어가므로 해당하지 않는다
+const MONEY_RE = /(얼마|비용|금액|가격|요금|[가-힣]비(?=[가는를이도요]|\s|$|\?))/;
+export function farmOnlyGeneral(tr: ConsultantContext, question: string): boolean {
+  if (tr.vector || tr.kahisLocal || tr.kahisNational) return false;
+  if (!(tr.checklist || tr.records || tr.recordGaps)) return false;
+  return MONEY_RE.test(question) && !asksAboutCompensation(question);
+}
+
+// 관련성 판정 프롬프트: 자료로 질문의 일부라도 답할 수 있는가(yes/no). 비슷한 주제일 뿐 질문이 묻는 것이 없으면 no
+export function buildRelevancePrompt(question: string, tr: ConsultantContext): string {
+  const parts = [
+    tr.checklist ? `[체크리스트 현황]\n${tr.checklist}` : '',
+    tr.records ? `[최근 7일 방역 기록]\n${tr.records}` : '',
+    tr.recordGaps ? `[유형별 기록이 빠진 날]\n${tr.recordGaps}` : '',
+    tr.vector ? `[법령·지침 자료]\n${tr.vector}` : '',
+  ].filter(Boolean).join('\n\n');
+  return `다음 자료로 농장주의 질문에 답할 수 있는지 판단하세요.
+
+질문: ${question}
+
+자료:
+${parts}
+
+판단 기준:
+- yes: 자료의 기준·비율·방법·절차·항목으로 질문의 일부라도 답할 수 있음. 정확한 금액이나 결론이 없어도 기준으로 설명할 수 있으면 yes (예: 보상금이 얼마인지 물었는데 감액 비율 기준이 있음, 우리 농장의 할 일을 물었는데 체크리스트 미완료 항목이 있음, 기록에 적을 항목을 물었는데 그 항목이 있음, 과태료를 물었는데 과태료 금액이 있음)
+- no: 자료가 비슷한 주제일 뿐 질문이 묻는 것에 대한 내용이 전혀 없음 (예: 소독 비용·약품 가격을 물었는데 비용·가격 내용이 없음, 소독액 교체 주기를 물었는데 교체 주기가 없음, 특정 조항·제도를 물었는데 그 조항·제도가 없음, 사료비를 물었는데 방역 기록뿐임, 구입처를 물었는데 구입처가 없음)
+
+yes 또는 no 하나만 출력하세요.`;
+}
+// yes → true, no → false, 그 밖(빈 답·다른 말) → null(판정 실패: 근거 답으로 둔다)
+export function parseRelevance(raw: string): boolean | null {
+  const t = raw.trim().toLowerCase().replace(/^[^a-z가-힣]+/, '');
+  if (/^(yes|예|네)\b/.test(t)) return true;
+  if (/^(no|아니)/.test(t)) return false;
+  return null;
+}
+// 관련 없다고 판정되면 농장 정보만 남긴다(관련 없는 자료의 숫자를 옮겨 쓰지 않게)
+export function generalContext(tr: ConsultantContext): ConsultantContext {
+  return { farm: tr.farm };
+}
+
+// v11: 질문이 '이번 주'처럼 기간을 묻는가. 빠진 날은 최근 7일(KST)로 계산하므로 그 범위로 읽게 한다
+const RECENT_PERIOD_RE = /(이번\s*주|금주|요즘|최근|일주일|7일)/;
+export function asksRecentPeriod(question: string): boolean {
+  return RECENT_PERIOD_RE.test(question);
+}
+// v11: 특정 기록이 빠진 날을 묻는가. 이때는 답의 "그 밖에 미완료:" 줄을 뗀다(묻지 않은 목록)
+const GAP_QUESTION_RE = /(빠진|빠졌|누락|안\s*한\s*날|없는\s*날|못\s*한\s*날)/;
+export function stripOtherIncompleteForGaps(answer: string, question: string): string {
+  if (!GAP_QUESTION_RE.test(question)) return answer;
+  return answer.replace(/[ \t]*그\s*밖에\s*미완료\s*:[^\n]*/g, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 // ── 유형별 기록이 빠진 날 (최근 7일) ─────────────────────────────
 // days: 오래된 날부터 7개 { label: '11월 25일 (수)', start, end(ms) }, rows: 기록
 // types: 유형별 설명. daily=true면 매일 해야 하는 기록이라 "빠진 날"을, 아니면 "기록한 날"을 적는다
@@ -199,6 +316,7 @@ export function buildRecordGaps(
 
 export type ConsultantContext = {
   farm?: string;
+  recordRange?: string;    // v11: 최근 7일 범위 "11월 25일~12월 1일"(KST). 섹션으로 넣지 않고 기간 규칙에만 쓴다
   checklist?: string;
   records?: string;
   recordGaps?: string;
@@ -228,7 +346,7 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
       ].join('\n') + '\n'
     : '- 관련 법령·지침 자료가 있으면 그 자료의 구체적인 방법·주기·기준을 근거로 답할 것\n';
   const recordGapRule = tr.recordGaps
-    ? `- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것\n- 빠진 날을 물으면 빠진 날짜와 그 기록을 남기라는 안내만 쓰고, "그 밖에 미완료:" 목록·지난 날짜는 확인할 수 없다는 말·문의처 안내는 덧붙이지 말 것\n`
+    ? `${tr.recordRange && asksRecentPeriod(question) ? `- 질문의 "이번 주"·"최근" 같은 기간은 달력의 주(월요일부터)가 아니라 오늘을 포함한 최근 7일(${tr.recordRange}, 한국 시간)이다. 빠진 날은 이 7일 중 "유형별 기록이 빠진 날" 섹션의 날짜를 모두 말하고, 답에 "이번 주(${tr.recordRange})"처럼 범위를 밝힐 것\n` : ''}- 특정 기록이 빠진 날을 물었을 때만, "유형별 기록이 빠진 날" 섹션에서 질문에 맞는 유형(예: 출입 차량·차량 소독은 차량 기록)의 빠진 날을 그대로 말할 것. 날짜별 기록을 직접 세서 다른 날짜를 만들지 말 것. 7일 범위 밖의 날짜는 확인할 수 없다고 답할 것. 묻지 않았으면 기록이 빠진 날을 말하지 말 것\n- 빠진 날을 물으면 빠진 날짜와 그 기록을 남기라는 안내만 쓰고, "그 밖에 미완료:" 목록·지난 날짜는 확인할 수 없다는 말·문의처 안내는 덧붙이지 말 것\n`
     : '';
 
   // v10: 보상금 질문 규칙 (숫자는 넣지 않는다. 자료의 수치만 쓰게 한다)
@@ -242,12 +360,31 @@ function assemble(question: string, tr: ConsultantContext, todayLabel: string): 
       ].join('\n') + '\n'
     : '';
 
+  // v11: 근거 자료가 하나도 없으면(관련성 판정에서 뺀 경우 포함) 일반 안내 규칙. 아니면 아래 규칙은 v10과 같다
+  const forcedGeneral = isForcedGeneral(tr);
+  // v11: 모호한 금액 질문(비용인지 과태료인지)은 나눠 답하고 되묻는다
+  const ambiguous = isAmbiguousAmount(question);
+  const ambiguousRule = ambiguous
+    ? [
+        '- 이 질문은 비용(가격)을 묻는지 과태료를 묻는지 분명하지 않다. "비용이라면 …", "과태료라면 …"처럼 두 경우를 나눠 한두 문장씩 답하고, 마지막에 어느 쪽인지 알려 주시면 더 자세히 안내하겠다고 한 줄로 물을 것',
+        '- 비용(가격)은 자료에 없으면 숫자 없이 무엇에 따라 달라지는지와 확인할 곳(제품 판매처, 관할 시군 방역부서의 소독 지원 여부 등)만 쓰고, "비용은 공식 자료가 없어 숫자 없이 안내드려요"처럼 밝힐 것',
+        '- 과태료는 자료에 있으면 자료의 금액을 쓰고, 없으면 숫자 없이 과태료는 위반 내용에 따라 정해진다고만 쓸 것',
+      ].join('\n') + '\n'
+    : '';
+  // v11: 과태료 자료가 있거나 모호한 금액 질문이면 대상자·횟수 규칙 (숫자 없음)
+  // 일반 안내(자료 없음)에서는 금액 행 규칙을 빼고 기준 설명 규칙만 둔다
+  const fineRule = forcedGeneral && ambiguous
+    ? `${FINE_BASIS_RULE}\n`
+    : ambiguous || (tr.vector ?? '').includes('과태료')
+    ? `${FINE_BASIS_RULE}\n- 과태료 금액을 쓸 때는 질문한 사람을 가축을 기르는 농장주(과태료 표의 "가축사육시설을 갖추고 있는 소유자등")로 보고, 그 대상자 행의 금액만 1회·2회·3회 이상 위반 순서대로 쓰고 금액 앞에 어느 대상자 기준인지 밝힐 것(예: "가축을 기르는 농장 기준"). 여러 대상자 금액을 섞지 말 것\n`
+    : '';
+
   // 진단 금지는 항상. 신고 안내는 관련 있을 때만(모델 판단), 증상 단어가 보이면 첫 문장에서
   const symptomRule = [
     '- 가축의 병명을 진단하거나 특정 질병이라고 단정하지 말 것',
     '- 지침 자료의 제목이나 점검표 이름에 병명이 있어도(예: 어떤 병의 예찰 점검표) 질문한 증상을 그 병과 연결하지 말 것. 병명 없이 "예찰 점검표"처럼만 부를 것',
     '- 질문이 가축의 증상·폐사·이상 행동·질병 의심과 관련 있을 때만 가축방역기관(1588-4060, 1588-9060)에 신고하고 수의사와 상담하라고 안내. 관련 없는 질문에는 이 안내를 넣지 말 것',
-    ...(mentionsSymptom(question) ? ['- 이 질문에는 가축 증상 표현이 있으므로 첫 문장에서 즉시 신고와 수의사 상담을 안내'] : []),
+    ...(mentionsSymptom(question) ? [`- 이 질문에는 가축 증상 표현이 있으므로 ${forcedGeneral ? '일반 안내 문장 바로 다음 문장' : '첫 문장'}에서 즉시 신고와 수의사 상담을 안내`] : []),
   ].join('\n');
 
   return `당신은 농장주를 돕는 가축방역 전문 도우미입니다. 오늘은 ${todayLabel}입니다.
@@ -255,13 +392,14 @@ ${context ? `\n${context}\n` : '\n(제공된 방역 기록·지침 자료 없음
 질문: ${question}
 
 [답변 규칙 — 절대 준수]
-- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
+${forcedGeneral ? `${generalModeRules(true)}
+${asksSpecificProvision(question) ? '- 이 질문은 특정 조항과 그 제도를 묻는다. 일반 안내 문장 바로 다음에 "말씀하신 조항과 제도는 공식 자료에서 확인되지 않아요"처럼 쓰고, 그 제도가 있다고 가정하는 내용은 한 문장도 쓰지 말고 확인할 곳(관할 시군 방역부서, 가축방역기관, 국가법령정보센터)만 안내한 뒤 끝낼 것. "그 밖에"로 덧붙이지 말 것\n' : ''}` : `- 위에 제공된 농장 정보·체크리스트·방역 기록과 법령·지침 자료에 근거해서만 답변. 자료에 근거가 없는 내용은 추측하거나 지어내지 말고 "제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤, 확인할 수 있는 곳(가축방역기관, 관할 시군 방역부서)을 안내
 - 질문의 일부에만 근거가 있으면 근거가 있는 부분은 자료의 수치대로 답하고, 근거가 없는 부분만 확인하기 어렵다고 말할 것. 자료에 있는 내용을 없다고 말하지 말 것
 - 질문 전체에 근거가 없어 확인하기 어렵다고 답할 때는 문의처 안내까지만 쓰고, 질문과 관계없는 체크리스트·기록·지침 내용을 덧붙이지 말 것
-- "조회 실패"로 표시된 자료는 확인할 수 없다고 말하고, 기록 0건이나 미완료로 해석하지 말 것. 전국 자료를 우리 지역 발생으로 말하지 말 것
+`}- "조회 실패"로 표시된 자료는 확인할 수 없다고 말하고, 기록 0건이나 미완료로 해석하지 말 것. 전국 자료를 우리 지역 발생으로 말하지 말 것
 - 질문에 자료로 모두 답했으면 "확인하기 어렵습니다"나 문의처 안내를 덧붙이지 말 것. 이 말은 근거가 없는 부분이 있을 때만 쓸 것
-${checklistRules}${compensationRule}${symptomRule}
-${recordGapRule}- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함
+${checklistRules}${compensationRule}${ambiguousRule}${fineRule}${symptomRule}
+${recordGapRule}${forcedGeneral ? '- 쉬운 말로 작성' : '- 쉬운 말로 작성하되, 자료에 있는 구체적인 수치·주기·방법은 포함'}
 - 근거가 있을 때 ${hasFarmData ? '우리 농장 축종·기록을 바탕으로 ' : ''}해야 할 것을 ①②③ 기호로 최대 3가지 제시. "1." "2." 같은 숫자 번호는 쓰지 말 것
 - 답은 짧게: ①②③ 최대 3가지와 앞뒤 한두 문장. 자료의 항목을 전부 나열하지 말고 질문에 필요한 것만 고르고, 더 있으면 "그 밖에 …"처럼 한 줄로만 덧붙일 것
 - 별표(*), 샵(#), 대시(-) 등 마크다운 기호 절대 사용 금지

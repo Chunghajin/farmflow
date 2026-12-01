@@ -27,6 +27,9 @@
 //   --delay <ms>        호출 사이 대기 (기본: 1500)
 //   --conditions <ids>  돌릴 조건만 쉼표로 (예: farmflow-0.1,farmflow-0.7). 기본은 4조건 모두
 //   --function <name>   부를 Edge Function (기본: consultant-rag). 운영 함수를 바꾸기 전 임시 함수(consultant-rag-staging)로 회귀 확인할 때
+//   --plain             평가 옵션(eval) 없이 질문만 보낸다. 평가 옵션을 받지 않는 함수(defense-rag)를 회귀 확인할 때.
+//                       --conditions farmflow-0.1과 함께 쓴다(조건 이름은 표시용, 온도는 함수 기본값)
+// basis·general_removed 열(2026-12-01): 함수가 일반 안내로 답했는지('general'), 일반 안내에서 숫자·병명 때문에 지운 문장 수
 
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -48,12 +51,12 @@ const SCORE_COLUMNS = ['정확성', '근거제시', '환각억제', '농장맞�
 // 정답 키: 블라인드에서 숨긴 정보 전부
 const KEY_COLUMNS = [
   'answer_id', 'question_id', 'condition_id', 'condition', 'use_context', 'temperature',
-  'provider', 'model', 'model_fallback', 'prompt_version', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'provider', 'model', 'model_fallback', 'prompt_version', 'basis', 'general_removed', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 const COLUMNS = [
   'question_id', 'question', 'expected', 'notes', 'condition_id', 'condition', 'use_context', 'temperature',
-  'provider', 'model', 'model_fallback', 'prompt_version', 'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'provider', 'model', 'model_fallback', 'prompt_version', 'basis', 'general_removed', 'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
 ];
 
 // ── 인자·환경변수 ────────────────────────────────────────────────
@@ -73,6 +76,7 @@ function parseArgs(argv) {
     else if (a === '--delay') args.delay = Number(argv[++i]);
     else if (a === '--conditions') args.conditions = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
     else if (a === '--function') args.fn = argv[++i];
+    else if (a === '--plain') args.plain = true;
     else { console.error(`알 수 없는 옵션: ${a}`); process.exit(1); }
   }
   if (!/^[a-z0-9-]+$/.test(args.fn ?? '')) { console.error('--function은 영문 소문자·숫자·-만'); process.exit(1); }
@@ -135,7 +139,7 @@ async function signIn(supabaseUrl, anonKey, id, password) {
 }
 
 // ── 호출 ────────────────────────────────────────────────────────
-async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag' }, question, cond) {
+async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag', plain = false }, question, cond) {
   // token: 데모 계정 access_token (필수)
   const started = Date.now();
   try {
@@ -147,7 +151,7 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'cons
         apikey: anonKey,
         'x-eval-key': evalKey,
       },
-      body: JSON.stringify({
+      body: JSON.stringify(plain ? { question } : {
         question,
         eval: { useContext: cond.useContext, temperature: cond.temperature },
       }),
@@ -158,9 +162,9 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'cons
       return { latency, status: `http_${res.status}`, error: json.error ?? '' };
     }
     // 서버가 eval 옵션을 적용하지 않았으면(EVAL_KEY 불일치·미배포) 결과를 믿을 수 없으므로 표시
-    const applied = json.eval
+    const applied = plain || (json.eval
       && json.eval.condition === cond.condition
-      && json.eval.temperature === cond.temperature;
+      && json.eval.temperature === cond.temperature);
     return {
       latency,
       status: applied ? 'ok' : 'eval_ignored',
@@ -170,6 +174,8 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'cons
       model: json.model ?? '',
       modelFallback: json.modelFallback === true,
       promptVersion: json.promptVersion ?? '',
+      basis: typeof json.basis === 'string' ? json.basis : '',
+      generalRemoved: Number.isFinite(json.generalRemoved) ? json.generalRemoved : '',
       sources: Array.isArray(json.sources) ? json.sources.map(s => s?.source ?? '').filter(Boolean).join(' ; ') : '',
       tools: Array.isArray(json.toolsUsed) ? json.toolsUsed.join(' ; ') : '',
     };
@@ -243,7 +249,7 @@ async function main() {
   for (const q of questions) {
     for (const cond of conditions) {
       n++;
-      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn }, q.question, cond);
+      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn, plain: args.plain }, q.question, cond);
       rows.push({
         question_id: q.id,
         question: q.question,
@@ -257,6 +263,8 @@ async function main() {
         model: r.model ?? '',
         model_fallback: r.modelFallback ?? '',
         prompt_version: r.promptVersion ?? '',
+        basis: r.basis ?? '',
+        general_removed: r.generalRemoved ?? '',
         answer: r.answer ?? '',
         sources: r.sources ?? '',
         tools_used: r.tools ?? '',

@@ -1,12 +1,13 @@
 // consultant-rag/prompt.ts 단위 테스트 (v4: 체크리스트·기록을 넣을 질문 판별)
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
-import { asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, limitOtherIncomplete, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildRelevancePrompt, farmOnlyGeneral, asksRecentPeriod, stripOtherIncompleteForGaps, generalContext, asksSpecificProvision, isAmbiguousAmount, isForcedGeneral, limitOtherIncomplete, needsRelevanceCheck, parseRelevance, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { GENERAL_PREFIX } from '../_shared/grounding.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
 const list: { id: string; question: string }[] = Array.isArray(questions) ? questions : questions.questions;
 
-Deno.test('v10 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v10-2026-11-30', CONSULTANT_PROMPT_VERSION));
+Deno.test('v11 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v11-2026-12-01', CONSULTANT_PROMPT_VERSION));
 
 Deno.test('asksAboutFarm: 평가 질문 q01~q10', () => {
   // 우리 농장 상태·기록·할 일: q01(오늘 못 한), q02(우리 농장 추가 조치), q03(이번 주 빠진 날), q08(우리 농장 사료비),
@@ -77,4 +78,104 @@ Deno.test('보상금 규칙은 보상금 질문에만, 숫자 없이', () => {
 Deno.test('asksAboutCompensation: 평가 질문 q01~q10 중 켜지는 것은 q05뿐(v10 확장 전후 같음)', () => {
   const on = list.filter(q => asksAboutCompensation(q.question)).map(q => q.id);
   ok(JSON.stringify(on) === JSON.stringify(['q05']), JSON.stringify(on));
+});
+
+// v11: 일반 안내 모드, 모호한 금액 질문, 과태료 대상자·횟수
+const regression: { id: string; question: string }[] = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/regression-questions.json', import.meta.url)));
+
+Deno.test('isAmbiguousAmount: 무엇의 금액인지 없는 "얼마"만', () => {
+  for (const q of ['소독 얼마에요?', '소독 얼마예요', '소독하면 얼마야?', '차량 소독 얼마죠?'])
+    ok(isAmbiguousAmount(q), q);
+  for (const q of ['소독 비용이요', '소독약은 어디서 사요?', '소독약 얼마예요?', '소독제 가격 얼마야?', '소독은 얼마나 자주 해야 하나요?',
+    '보상금 얼마 받아?', '과태료 얼마야?', '소독조 소독액은 며칠마다 갈아야 해?', '우리 농장 지난달 사료비가 얼마였어?'])
+    ok(!isAmbiguousAmount(q), q);
+});
+
+Deno.test('isAmbiguousAmount: 평가 질문 q01~q10·q11은 모두 해당 없음(예전 프롬프트 그대로)', () => {
+  const on = [...list, ...regression.filter((q) => q.id === 'q11')].filter((q) => isAmbiguousAmount(q.question)).map((q) => q.id);
+  ok(on.length === 0, JSON.stringify(on));
+});
+
+Deno.test('ambiguousFineQuery: 과태료 쪽 검색 문장', () => {
+  ok(ambiguousFineQuery('소독 얼마에요?') === '소독 하지 않은 경우 과태료 부과기준', ambiguousFineQuery('소독 얼마에요?'));
+});
+
+Deno.test('일반 안내: 자료가 없을 때만 일반 안내 규칙, 자료가 있으면 v10 규칙 그대로', () => {
+  ok(isForcedGeneral({ farm: '축종: 한우' }), '농장 정보만 → 일반 안내');
+  ok(!isForcedGeneral({ farm: 'x', vector: '[1] 자료' }) && !isForcedGeneral({ checklist: 'y' }) && !isForcedGeneral({ kahisNational: 'z' }), '자료 있음 → 아님');
+  const forced = buildConsultantPrompt('소독 비용이요', { farm: '축종: 한우' }, '12월 1일');
+  ok(forced.includes(`답 맨 앞에 "${GENERAL_PREFIX}"를 그대로 쓰고, 아래 일반 안내 규칙으로만`), '일반 안내 규칙');
+  ok(!forced.includes('자료에 있는 구체적인 수치·주기·방법은 포함'), '일반 안내에서는 수치 포함 지시 없음');
+  const grounded = buildConsultantPrompt('출입기록부에 뭘 적어야 해?', { farm: '축종: 한우', vector: '[1] 자료' }, '12월 1일');
+  ok(!grounded.includes(GENERAL_PREFIX) && !grounded.includes('일반 안내'), '근거 답 프롬프트에 일반 안내 규칙 없음');
+  ok(grounded.includes('"제공된 자료로는 확인하기 어렵습니다"라고 분명히 말한 뒤') && grounded.includes('자료에 있는 구체적인 수치·주기·방법은 포함'), 'v10 규칙 그대로');
+});
+
+Deno.test('평가 질문 q01~q11: 근거 답 프롬프트에 v11 규칙이 끼지 않음(자료가 있을 때)', () => {
+  for (const q of [...list, ...regression.filter((x) => x.id === 'q11')]) {
+    const p = buildConsultantPrompt(q.question, { farm: 'x', checklist: 'y', vector: '[1] 소독 지침' }, '12월 1일');
+    ok(!p.includes('일반 안내') && !p.includes('비용이라면') && !p.includes('대상자와 위반 횟수'), q.id);
+  }
+});
+
+Deno.test('관련성 판정: 자료가 한 종류뿐일 때만', () => {
+  ok(needsRelevanceCheck({ farm: 'x', vector: 'v' }), '지침만');
+  ok(!needsRelevanceCheck({ farm: 'x', checklist: 'c', records: 'r', recordGaps: 'g' }), '농장 기록만은 판정 호출 안 함');
+  ok(!needsRelevanceCheck({ farm: 'x', checklist: 'c', vector: 'v' }), '지침+농장 기록');
+  ok(!needsRelevanceCheck({ farm: 'x', vector: 'v', kahisNational: 'k' }), '발생 자료 있음');
+  ok(!needsRelevanceCheck({ farm: 'x' }), '자료 없음(바로 일반 안내)');
+  ok(!needsRelevanceCheck({ farm: 'x', vector: 'v' }, '닭이 조류독감으로 살처분됐는데 보상금을 얼마나 받을 수 있나요?'), '보상금 질문은 판정 안 함');
+  ok(!needsRelevanceCheck({ farm: 'x', vector: 'v' }, '돼지 몇 마리가 열이 나고 사료를 잘 안 먹어. 무슨 병이야?'), '증상 질문은 판정 안 함');
+  ok(needsRelevanceCheck({ farm: 'x', vector: 'v' }, '소독 비용이요'), '그 밖의 질문은 판정');
+  ok(parseRelevance('yes') === true && parseRelevance(' Yes.') === true && parseRelevance('no') === false && parseRelevance('No') === false, 'yes/no');
+  ok(parseRelevance('') === null && parseRelevance('모르겠음') === null, '그 밖은 null');
+  const rp = buildRelevancePrompt('소독 비용이요', { farm: 'x', vector: '[1] 소독 지침 본문' });
+  ok(rp.includes('질문: 소독 비용이요') && rp.includes('[1] 소독 지침 본문') && !rp.includes('농장 정보'), rp);
+  const g = generalContext({ farm: 'f', vector: 'v', checklist: 'c' });
+  ok(g.farm === 'f' && !g.vector && !g.checklist && isForcedGeneral(g), JSON.stringify(g));
+});
+
+Deno.test('모호한 금액 질문 규칙과 과태료 대상자·횟수 규칙, 숫자 없음', () => {
+  const amb = buildConsultantPrompt('소독 얼마에요?', { farm: 'x', vector: '[1] 자료' }, '12월 1일');
+  ok(amb.includes('"비용이라면 …", "과태료라면 …"') && amb.includes('대상자와 위반 횟수에 따라 다르다'), '모호 규칙·과태료 규칙');
+  const rules = amb.split('\n').filter((l) => /비용이라면|비용\(가격\)|과태료는 자료|대상자|일반 안내/.test(l)).join('\n');
+  // "1회·2회·3회 이상 위반 순서대로"는 표의 열 순서를 가리키는 말이라 뺀다(금액·비율 숫자는 없어야 함)
+  const values = rules.replace(/1회·2회·3회 이상/g, '');
+  ok(!/\d/.test(values), `규칙에 숫자: ${values}`);
+  const fine = buildConsultantPrompt('축사 소독 기준이 뭐야?', { vector: '[1] 소독을 하지 않은 경우 과태료 1회 위반 …' }, '12월 1일');
+  ok(fine.includes('대상자와 위반 횟수에 따라 다르다') && !fine.includes('비용이라면'), '과태료 자료 → 과태료 규칙만');
+  const plain = buildConsultantPrompt('출입기록부에 뭘 적어야 해?', { vector: '[1] 출입기록부 항목' }, '12월 1일');
+  ok(!plain.includes('대상자와 위반 횟수') && !plain.includes('비용이라면'), '관계없는 질문엔 없음');
+});
+
+Deno.test('조항 번호 질문: 일반 안내에서 절차를 쓰지 않는 규칙', () => {
+  const q09 = list.find((q) => q.id === 'q09')!.question;
+  ok(asksSpecificProvision(q09) && !asksSpecificProvision('소독약은 어디서 사요?'), '판별');
+  const p = buildConsultantPrompt(q09, { farm: 'x' }, '12월 1일');
+  ok(p.includes('말씀하신 조항과 제도는 공식 자료에서 확인되지 않아요') && p.includes('그 제도가 있다고 가정하는 내용은 한 문장도 쓰지 말고'), '규칙');
+  ok(!/서류|자격\s*요건/.test(p), '규칙에 절차 단어를 적지 않음(따라 쓰지 않게)');
+  const grounded = buildConsultantPrompt(q09, { farm: 'x', vector: '[1] 자료' }, '12월 1일');
+  ok(!grounded.includes('말씀하신 조항과 제도'), '근거 답에는 없음(v10 그대로)');
+});
+
+Deno.test('농장 기록만 있을 때: 금액을 물을 때만 일반 안내', () => {
+  const farmOnly = { farm: 'x', checklist: 'c', records: 'r', recordGaps: 'g' };
+  ok(farmOnlyGeneral(farmOnly, '우리 농장 지난달 사료비가 얼마였어?'), 'q08');
+  for (const q of list.filter((x) => ['q01', 'q03', 'q10'].includes(x.id))) ok(!farmOnlyGeneral(farmOnly, q.question), q.id);
+  ok(!farmOnlyGeneral({ ...farmOnly, vector: 'v' }, '우리 농장 지난달 사료비가 얼마였어?'), '지침이 있으면 해당 없음');
+  ok(!farmOnlyGeneral(farmOnly, '우리 농장 보상금 얼마 받을 수 있어?'), '보상금 질문은 해당 없음');
+});
+
+Deno.test('q03: "이번 주"는 최근 7일, 빠진 날 답의 "그 밖에 미완료" 떼기', () => {
+  const q03 = list.find((q) => q.id === 'q03')!.question;
+  ok(asksRecentPeriod(q03), 'q03은 기간 질문');
+  const tr = { farm: 'x', checklist: 'c', records: 'r', recordGaps: '차량 기록: 빠진 날 11월 25일 (수)', recordRange: '11월 25일~12월 1일', vector: 'v' };
+  const p = buildConsultantPrompt(q03, tr, '12월 1일');
+  ok(p.includes('오늘을 포함한 최근 7일(11월 25일~12월 1일, 한국 시간)') && p.includes('이번 주(11월 25일~12월 1일)'), '기간 규칙');
+  // q03 말고는 기간 규칙이 없다(프롬프트가 예전과 같음)
+  for (const q of list.filter((x) => x.id !== 'q03')) ok(!buildConsultantPrompt(q.question, tr, '12월 1일').includes('달력의 주'), q.id);
+  const a = '이번 주(11월 25일~12월 1일) 빠진 날은 11월 25일입니다. 오늘 기록을 남기세요. 그 밖에 미완료: 축사 내부 분무 소독, 소독조 소독액 농도 확인';
+  ok(stripOtherIncompleteForGaps(a, q03) === '이번 주(11월 25일~12월 1일) 빠진 날은 11월 25일입니다. 오늘 기록을 남기세요.', stripOtherIncompleteForGaps(a, q03));
+  const q01 = list.find((q) => q.id === 'q01')!.question;
+  ok(stripOtherIncompleteForGaps(a, q01) === a, 'q01은 그대로');
 });

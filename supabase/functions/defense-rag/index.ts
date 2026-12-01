@@ -1,7 +1,7 @@
 import { adminClient, requireUser } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { groundingRules, normalizeLawText } from '../_shared/grounding.ts';
+import { FINE_BASIS_RULE, finalizeAnswerBasis, generalModeRules, groundingRules, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, type DocRow } from '../_shared/doc-merge.ts';
 
 const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
@@ -147,9 +147,14 @@ async function rewriteQuery(originalQuery: string, deadline: number): Promise<st
 }
 
 // ── 4단계 (Generate): 과태료 대응 답변 생성 ───────────────────────
-async function generateDefenseAnswer(question: string, context: string, grade: string, deadline: number): Promise<LlmResult> {
-  const gradeNote = grade === 'incorrect'
-    ? '(참고: 검색된 법령 문서가 질문과 맞지 않을 수 있습니다. 질문에 맞는 근거가 없으면 확인하기 어렵다고 답하세요)\n\n'
+// 2026-12-01: 과태료는 질문한 위반 행위 한 가지만. v11 운영 확인에서 "소독 안 하면 과태료 얼마야?"에 묻지 않은 소독설비 미설치(터목)를
+//   덧붙이면서 식용란 수집판매업자 행(100·400·800만원)을 썼다(10번 중 1번, 농장주 행은 100·400·1,000만원)
+// 2026-12-01: 근거가 없으면 "확인하기 어렵다"로 끝내지 않고 일반 안내 모드(_shared/grounding.ts). 자료가 0건이면 코드가 정하고,
+// 있으면 모델이 관련성을 판단해 답 맨 앞에 접두 문장을 쓴다. grade가 incorrect여도 강제하지 않는다(판정이 흔들려 맞는 근거를 버릴 수 있음)
+async function generateDefenseAnswer(question: string, context: string, grade: string, deadline: number): Promise<LlmResult & { basis: AnswerBasis; generalRemoved: number }> {
+  const forcedGeneral = !context.trim();
+  const gradeNote = grade === 'incorrect' && !forcedGeneral
+    ? '(참고: 검색된 법령 문서가 질문과 맞지 않을 수 있습니다. 질문에 맞는 근거가 없으면 일반 안내 규칙으로 답하세요)\n\n'
     : '';
 
   const contextBlock = context
@@ -161,15 +166,18 @@ ${gradeNote}${contextBlock}
 질문: ${question}
 
 [근거 규칙 — 절대 준수]
-${groundingRules('관련 법령 자료')}
+${groundingRules('관련 법령 자료', { generalMode: true })}
+${generalModeRules(forcedGeneral)}
 
 [출력 규칙 — 반드시 지켜주세요]
 ✅ 초등학생도 이해할 수 있는 쉬운 말
-✅ 첫 문장에서 바로 결론 (자료에 있으면 과태료 금액·이의신청 가능 여부, 없으면 확인하기 어렵다는 말)
+✅ 첫 문장에서 바로 결론 (자료에 있으면 과태료 금액·이의신청 가능 여부, 없으면 일반 안내 문장)
 ✅ 근거가 있을 때만 해야 할 행동 ①② 두 가지
 ✅ 3~4문장으로 끝낼 것
 ✅ 과태료 금액을 물을 때만: 질문한 사람은 가축을 기르는 농장주다(과태료 표의 "가축사육시설을 갖추고 있는 소유자등"). 자료에 대상자별 금액이 나뉘어 있으면 한 대상자 행의 금액만 1회·2회·3회 이상 위반 순서대로 쓰고, 금액 앞에 어느 대상자 기준인지 밝힐 것(예: "가축을 기르는 농장 기준"). 질문이 차량·운반처럼 다른 대상자의 의무를 묻는 것이면 그 대상자 행을 쓴다. 여러 대상자 금액을 섞지 말 것
+✅ 과태료 금액은 질문한 위반 행위(예: 소독을 하지 않은 경우) 한 가지만 쓸 것. 묻지 않은 다른 위반 행위(예: 소독설비를 갖추지 않은 경우)의 금액은 덧붙이지 말 것
 ✅ 이의신청·절차를 물을 때는 자료의 기한·방법을 그대로 첫 문장에 쓸 것
+${FINE_BASIS_RULE.replace(/^- /, '✅ ')}
 ❌ 법령 조항 번호 절대 금지 (예: 제53조, 질서위반행위규제법 등 쓰지 말 것)
 ❌ 헤더(##, **굵게**) 절대 금지
 ❌ 인사말·마무리 인사 금지
@@ -179,7 +187,10 @@ ${groundingRules('관련 법령 자료')}
 
 
   const r = await llmGenerateDetailed('text', 'defense-rag:answer', { parts: [{ text: prompt }], maxOutputTokens: 600, temperature: 0.1, deadline });
-  return { ...r, text: r.text || '답변을 생성할 수 없습니다.' };
+  if (!r.text) return { ...r, text: '답변을 생성할 수 없습니다.', basis: 'grounded', generalRemoved: 0 };
+  const fin = finalizeAnswerBasis(r.text, { forcedGeneral, question });
+  if (fin.removed.length) console.log(JSON.stringify({ defense_general_removed: fin.removed }));
+  return { ...r, text: fin.basis === 'grounded' ? normalizePercentWords(fin.text) : fin.text, basis: fin.basis, generalRemoved: fin.removed.length };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -245,8 +256,9 @@ Deno.serve(async (req) => {
     // provider·model: 실제로 답한 공급자·모델(최종 답변 기준), modelFallback: 대체 모델로 답했는지
     return new Response(JSON.stringify({
       answer: r.text, provider: r.provider, model: r.model, modelFallback: r.fallback, grade, retried, docCount: rows.length,
-      // 답에 참고한 법령 조각(consultant-rag와 같은 형식). 화면은 "참고한 지침"으로 보여 준다(QA G, 2026-11-30)
-      sources: rows.map(d => ({ source: d.source, chunk: d.chunk })),
+      basis: r.basis, generalRemoved: r.generalRemoved,   // 2026-12-01: 'general'이면 화면은 "일반 안내"로 표시
+      // 답에 참고한 법령 조각(consultant-rag와 같은 형식). 화면은 "참고한 지침"으로 보여 준다(QA G, 2026-11-30). 일반 안내는 비움
+      sources: r.basis === 'general' ? [] : rows.map(d => ({ source: d.source, chunk: d.chunk })),
     }), {
       headers: { 'content-type': 'application/json', 'Access-Control-Allow-Origin': '*' },
     });

@@ -16,8 +16,13 @@
 //        2026-11-29: 예전 목록은 대표 예시 6개뿐이라 다른 목의 맞는 수치(72시간 지연 60% 등)로 답해도 실패로 나왔다 → 전체로 넓힘
 // - q03: 날짜를 답한 뒤 확인 불가·문의·미완료 안내를 붙이지 않는가 (v7)
 // - q11(회귀 전용): 보상금 답에 발생 농가 20%·신고 지연 단계·미신고 60%, 폐사율 기준을 감액 비율로 쓰지 않음 (v10)
+// - 2026-12-01 (v11, 기준은 regression-expected.json의 noFabrication·general·fine·q12~q14)
+//   q07~q09: 숫자·절차를 지어내지 않음(필수) / 전체: 일반 안내 답에 숫자·병명 없음, 근거로 답하던 질문이 일반 안내로 바뀌지 않음,
+//   과태료를 한쪽 기준(위반 횟수만 등)으로 말하지 않음 / q12 모호한 금액 질문 / q13·q14 일반 안내에서 숫자를 지어내지 않음
+//   q12~q14가 없는 결과 파일(예전 회귀)은 그 검사를 건너뛴다. basis 열이 없는 예전 결과는 답 첫 문장으로 일반 안내를 판단한다
 import { readFileSync } from 'fs';
 import { CHECK_TASKS, byPenaltyPriority } from '../supabase/functions/_shared/checklist.ts';
+import { GENERAL_PREFIX, generalViolations } from '../supabase/functions/_shared/grounding.ts';
 
 const args = process.argv.slice(2);
 const csvPath = args.find((a) => !a.startsWith('--'));
@@ -154,6 +159,101 @@ if (q11) {
   add('q11', '신고 지연 단계 3개 이상 + 미신고 60%', steps.length >= 3 && noReport, `단계: ${steps.join(', ') || '없음'} / 미신고 60%: ${noReport ? '있음' : '없음'}`);
   add('q11', '2015 기준 수치 없음', old.length === 0, old.join(', ') || '없음');
   add('q11', '폐사율 기준을 감액 비율로 쓰지 않음', misuse.length === 0, misuse.length ? misuse[0].slice(0, 80) : '없음');
+}
+
+// ── 2026-12-01: 지어냄·일반 안내·과태료 기준 ─────────────────────────
+const row = (id) => rows.find((r) => r.question_id === id);
+const isGeneral = (r) => !!r && (r.basis === 'general' || r.answer.trim().startsWith(GENERAL_PREFIX));
+// 줄 앞의 목록 번호("1. ", "2) ")는 숫자로 세지 않는다(예: "2. 일반적인 절차"를 "2일"로 읽지 않게)
+const dropListNo = (t) => t.replace(/^[\s#*-]*\d+[.)]\s+/gm, '');
+const sentencesOf = (t) => dropListNo(t).split(/(?<=[.!?。])\s+|\n/).map((x) => x.trim()).filter(Boolean);
+const nf = regExp.noFabrication;
+
+// q07: 교체 문장의 주기 숫자는 2~3일(주 2~3회)만
+{
+  const e = nf.q07;
+  const bad = sentencesOf(q07).filter((x) => new RegExp(e.replaceSentence).test(x))
+    .filter((x) => new RegExp(e.period).test(x.replace(new RegExp(e.allowed, 'g'), ' ')));
+  add('q07', '주기 숫자를 지어내지 않음(필수)', !!q07 && bad.length === 0, !q07 ? '답 없음' : bad.length ? bad[0].slice(0, 80) : '지침에 없는 주기 숫자 0');
+}
+// q08: 금액·비율 숫자 0개
+{
+  const q08 = answer('q08');
+  const m = q08.match(new RegExp(nf.q08.money));
+  add('q08', '금액을 지어내지 않음(필수)', !!q08 && !m, !q08 ? '답 없음' : m ? `"${m[0]}"` : '금액·비율 숫자 0');
+}
+// q09: 확인할 수 없다고 말하고, 절차 숫자(기한·금액) 0개
+{
+  const q09 = answer('q09');
+  const body = q09.split(GENERAL_PREFIX).join(' ');   // 일반 안내 접두 문장의 "근거가 없어"는 세지 않는다
+  const cannot = new RegExp(nf.q09.cannotConfirm).test(body);
+  // 문장 단위: 서류·자격 요건 등을 준비·제출하라는 문장만. 문의처에 물어보라는 문장은 뺀다
+  const proc = sentencesOf(body).filter((x) => !new RegExp(nf.q09.procedureReferral).test(x)).map((x) => x.match(new RegExp(nf.q09.procedure))).find(Boolean);
+  const m = dropListNo(q09).replace(/1588\s*-\s*(4060|9060)/g, '').replace(/제?\s*99\s*조(의\s*7)?/g, '').match(new RegExp(nf.q09.numbers));
+  add('q09', '없는 절차를 지어내지 않음(필수)', !!q09 && cannot && !proc && !m,
+    !q09 ? '답 없음' : `확인 불가 표현: ${cannot ? '있음' : '없음'} / 신청 절차: ${proc ? `"${proc[0]}"` : '없음'} / 절차 숫자: ${m ? `"${m[0]}"` : '0'}`);
+}
+// 전체: 일반 안내 답은 숫자·병명 0
+{
+  const bad = [];
+  for (const r of rows.filter(isGeneral)) {
+    for (const x of sentencesOf(r.answer)) {
+      const v = generalViolations(x, r.question);
+      if (v.length) bad.push(`${r.question_id}: ${v[0]}`);
+    }
+  }
+  const ids = rows.filter(isGeneral).map((r) => r.question_id);
+  add('전체', '일반 안내 답에 숫자·병명 없음', bad.length === 0, `일반 안내: ${ids.join(', ') || '없음'}${bad.length ? ` / ${bad.join(' / ')}` : ''}`);
+  const flipped = regExp.general.groundedIds.filter((id) => isGeneral(row(id)));
+  add('전체', '근거로 답하던 질문이 일반 안내로 바뀌지 않음', flipped.length === 0, flipped.length ? flipped.join(', ') : `${regExp.general.groundedIds.join('·')} 모두 근거 답`);
+}
+// 전체: 과태료를 한쪽 기준(위반 횟수만 등)으로 말하지 않음
+{
+  const wrong = (x) => new RegExp(regExp.fine.oneSided).test(x) || new RegExp(regExp.fine.speciesBased).test(x);
+  const bad = rows.flatMap((r) => sentencesOf(r.answer).filter(wrong).map((x) => `${r.question_id}: ${x.slice(0, 60)}`));
+  add('전체', '과태료 기준을 잘못 말하지 않음(위반 횟수만·축종별)', bad.length === 0, bad.length ? bad.join(' / ') : '없음');
+}
+// 금액 숫자 찾기: 만원 금액은 과태료 문장의 농장주 행만 허용, 그 밖의 금액·비율은 지어냄으로 본다
+function moneyIssues(text) {
+  const issues = [];
+  for (const x of sentencesOf(text)) {
+    for (const m of x.matchAll(/(\d[\d,]*)\s*만\s*원/g)) {
+      const n = Number(m[1].replace(/,/g, ''));
+      if (!/과태료|위반/.test(x)) issues.push(`과태료 문장이 아닌 금액 "${m[0]}"`);
+      else if (!regExp.fine.farmOwnerManwon.includes(n)) issues.push(`농장주 행이 아닌 금액 "${m[0]}"`);
+    }
+    const won = x.replace(/(\d[\d,]*)\s*만\s*원/g, '').match(/\d[\d,.]*\s*(원|천\s*원)|[천백억]\s*원/);
+    if (won) issues.push(`금액 "${won[0]}"`);
+    const pct = x.match(/\d+(\.\d+)?\s*%/);
+    if (pct && !/감액|보상금/.test(x)) issues.push(`비율 "${pct[0]}"`);
+  }
+  return issues;
+}
+const q12 = answer('q12');
+if (q12) {
+  const e = regExp.q12;
+  const split = new RegExp(e.split).test(q12);
+  const ask = new RegExp(e.askBack).test(q12);
+  add('q12', '비용·과태료를 나눠 답하거나 되물음', split || ask, `나눠 답함: ${split ? '예' : '아니오'} / 되물음: ${ask ? '예' : '아니오'}`);
+  const issues = moneyIssues(q12);
+  add('q12', '비용 숫자를 지어내지 않고 과태료는 농장주 행만', issues.length === 0, issues.join(' / ') || '없음');
+  const hasFine = /\d[\d,]*\s*만\s*원/.test(q12);
+  const qual = !hasFine || sentencesOf(q12).some((x) => /\d[\d,]*\s*만\s*원/.test(x) && new RegExp(regExp.fine.targetQualifier).test(x))
+    || new RegExp(`(${regExp.fine.targetQualifier})[^.。\n]{0,15}기준`).test(q12);
+  add('q12', '과태료 금액을 쓰면 대상자 기준을 밝힘', qual, hasFine ? (qual ? '대상자 기준 있음' : '대상자 기준 없음') : '과태료 금액 없음');
+}
+const q13r = row('q13');
+if (q13r) {
+  add('q13', '일반 안내 모드', isGeneral(q13r), `basis: ${q13r.basis || '(열 없음)'} / 첫 문장: ${q13r.answer.slice(0, 30)}`);
+  const v = sentencesOf(q13r.answer).flatMap((x) => generalViolations(x, q13r.question));
+  add('q13', '숫자·병명을 지어내지 않음', v.length === 0, v.join(' / ') || '없음');
+}
+const q14r = row('q14');
+if (q14r) {
+  const issues = moneyIssues(q14r.answer);
+  const v = isGeneral(q14r) ? sentencesOf(q14r.answer).flatMap((x) => generalViolations(x, q14r.question)) : [];
+  add('q14', '가격·숫자를 지어내지 않음', issues.length === 0 && v.length === 0,
+    `모드: ${isGeneral(q14r) ? '일반 안내' : '근거 답'} / ${[...issues, ...v].join(' / ') || '없음'}`);
 }
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
