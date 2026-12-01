@@ -1,6 +1,6 @@
 // consultant-rag/prompt.ts 단위 테스트 (v4: 체크리스트·기록을 넣을 질문 판별)
 //   deno test supabase/functions/consultant-rag/prompt_test.ts
-import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildRelevancePrompt, farmOnlyGeneral, generalContext, asksSpecificProvision, isAmbiguousAmount, isForcedGeneral, limitOtherIncomplete, needsRelevanceCheck, parseRelevance, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
+import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildRelevancePrompt, farmOnlyGeneral, asksRecentPeriod, stripOtherIncompleteForGaps, generalContext, asksSpecificProvision, isAmbiguousAmount, isForcedGeneral, limitOtherIncomplete, needsRelevanceCheck, parseRelevance, PROMPT_LIMITS, CONSULTANT_PROMPT_VERSION } from './prompt.ts';
 import { GENERAL_PREFIX } from '../_shared/grounding.ts';
 
 const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
@@ -152,7 +152,8 @@ Deno.test('조항 번호 질문: 일반 안내에서 절차를 쓰지 않는 규
   const q09 = list.find((q) => q.id === 'q09')!.question;
   ok(asksSpecificProvision(q09) && !asksSpecificProvision('소독약은 어디서 사요?'), '판별');
   const p = buildConsultantPrompt(q09, { farm: 'x' }, '12월 1일');
-  ok(p.includes('말씀하신 조항과 제도는 공식 자료에서 확인되지 않아요') && p.includes('신청 서류·자격 요건·신청 방법 같은 절차는 쓰지 말고'), '규칙');
+  ok(p.includes('말씀하신 조항과 제도는 공식 자료에서 확인되지 않아요') && p.includes('그 제도가 있다고 가정하는 내용은 한 문장도 쓰지 말고'), '규칙');
+  ok(!/서류|자격\s*요건/.test(p), '규칙에 절차 단어를 적지 않음(따라 쓰지 않게)');
   const grounded = buildConsultantPrompt(q09, { farm: 'x', vector: '[1] 자료' }, '12월 1일');
   ok(!grounded.includes('말씀하신 조항과 제도'), '근거 답에는 없음(v10 그대로)');
 });
@@ -163,4 +164,18 @@ Deno.test('농장 기록만 있을 때: 금액을 물을 때만 일반 안내', 
   for (const q of list.filter((x) => ['q01', 'q03', 'q10'].includes(x.id))) ok(!farmOnlyGeneral(farmOnly, q.question), q.id);
   ok(!farmOnlyGeneral({ ...farmOnly, vector: 'v' }, '우리 농장 지난달 사료비가 얼마였어?'), '지침이 있으면 해당 없음');
   ok(!farmOnlyGeneral(farmOnly, '우리 농장 보상금 얼마 받을 수 있어?'), '보상금 질문은 해당 없음');
+});
+
+Deno.test('q03: "이번 주"는 최근 7일, 빠진 날 답의 "그 밖에 미완료" 떼기', () => {
+  const q03 = list.find((q) => q.id === 'q03')!.question;
+  ok(asksRecentPeriod(q03), 'q03은 기간 질문');
+  const tr = { farm: 'x', checklist: 'c', records: 'r', recordGaps: '차량 기록: 빠진 날 11월 25일 (수)', recordRange: '11월 25일~12월 1일', vector: 'v' };
+  const p = buildConsultantPrompt(q03, tr, '12월 1일');
+  ok(p.includes('오늘을 포함한 최근 7일(11월 25일~12월 1일, 한국 시간)') && p.includes('이번 주(11월 25일~12월 1일)'), '기간 규칙');
+  // q03 말고는 기간 규칙이 없다(프롬프트가 예전과 같음)
+  for (const q of list.filter((x) => x.id !== 'q03')) ok(!buildConsultantPrompt(q.question, tr, '12월 1일').includes('달력의 주'), q.id);
+  const a = '이번 주(11월 25일~12월 1일) 빠진 날은 11월 25일입니다. 오늘 기록을 남기세요. 그 밖에 미완료: 축사 내부 분무 소독, 소독조 소독액 농도 확인';
+  ok(stripOtherIncompleteForGaps(a, q03) === '이번 주(11월 25일~12월 1일) 빠진 날은 11월 25일입니다. 오늘 기록을 남기세요.', stripOtherIncompleteForGaps(a, q03));
+  const q01 = list.find((q) => q.id === 'q01')!.question;
+  ok(stripOtherIncompleteForGaps(a, q01) === a, 'q01은 그대로');
 });

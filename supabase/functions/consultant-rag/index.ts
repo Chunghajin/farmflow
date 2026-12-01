@@ -1,8 +1,8 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
-import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, mentionsSymptom, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, mentionsSymptom, stripOtherIncompleteForGaps, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
-import { dropDiseaseSentences, finalizeAnswerBasis, normalizeLawText, type AnswerBasis } from '../_shared/grounding.ts';
+import { dropDiseaseSentences, finalizeAnswerBasis, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, pickDocRows, type DocRow } from '../_shared/doc-merge.ts';
 import {
   AUTO_CHECK_MAP, CHECK_TASKS, CATEGORY_LABELS, byPenaltyPriority, computeAutoCheckedIds, hasVehicleNoneToday, isTaskVisible, savedManualCheckedIds,
@@ -174,6 +174,13 @@ function toolRecordGaps(rows: RecordRow[], now: Date): string {
     return { label: `${kstDateLabel(start)}${i === 0 ? ' 오늘' : ''}`, start, end: start + DAY_MS };
   });
   return buildRecordGaps(days, rows, RECORD_TYPES);
+}
+
+// v11: 최근 7일 범위 "11월 25일~12월 1일"(KST, 요일 없이). '이번 주' 질문에서 기간 규칙에 쓴다
+function recentRangeLabel(now: Date): string {
+  const p = periodStarts(now, KST_OFFSET_MIN);
+  const md = (ms: number) => new Date(ms).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' });
+  return `${md(p.day - 6 * DAY_MS)}~${md(p.day)}`;
 }
 
 // ── Tool 1-2: 농장 정보 — 축종·두수 (축사명·주소는 넣지 않음) ─────────
@@ -379,18 +386,20 @@ async function generateConsultantAnswer(
   const r = await callModelText(prompt, temperature, deadline);
   const greetingless = r.text.replace(/^(아이고[,!\s]*|사장님[,!\s]*|안녕하세요[,!\s]*)+/g, '').trim();
   // v6: "그 밖에 미완료:" 목록은 감액 비율이 큰 순으로 최대 3개 (모델이 길게 써도 코드에서 자른다)
-  let limited = limitOtherIncomplete(greetingless, PRIORITY_TITLES);
-  // v11: 증상 질문 답에서 질문에 없는 병명이 든 문장을 지운다(진단 금지 규칙을 코드로 한 번 더, 신고 전화 문장은 남김)
+  // v11: 빠진 날 질문에는 "그 밖에 미완료:" 줄을 붙이지 않는다(묻지 않은 목록)
+  let limited = stripOtherIncompleteForGaps(limitOtherIncomplete(greetingless, PRIORITY_TITLES), question);
+  // v11: 증상 질문 답에서 질문에 없는 병명을 지운다(진단 금지 규칙을 코드로 한 번 더). 자료 이름 앞 병명·신고 문장의 병명은 병명만,
+  // 증상을 병과 연결하는 문장은 통째로(_shared/grounding.ts dropDiseaseSentences)
   if (mentionsSymptom(question)) {
     const d = dropDiseaseSentences(limited, question);
-    if (d.removed.length) console.log(JSON.stringify({ consultant_disease_removed: d.removed }));
+    if (d.removed.length || d.edited.length) console.log(JSON.stringify({ consultant_disease_removed: d.removed, consultant_disease_edited: d.edited }));
     limited = d.text;
   }
   // v11: 일반 안내 모드 판정과 정리(접두 문장을 맨 앞에, 숫자·병명 문장 삭제). 자료가 하나도 없으면 코드가 일반 안내로 정한다
   if (!limited) return { ...r, text: '답변을 생성할 수 없습니다.', basis: 'grounded', generalRemoved: 0 };
   const fin = finalizeAnswerBasis(limited, { forcedGeneral: isForcedGeneral(toolResults), question });
   if (fin.removed.length) console.log(JSON.stringify({ consultant_general_removed: fin.removed }));
-  return { ...r, text: fin.text, basis: fin.basis, generalRemoved: fin.removed.length };
+  return { ...r, text: fin.basis === 'grounded' ? normalizePercentWords(fin.text) : fin.text, basis: fin.basis, generalRemoved: fin.removed.length };
 }
 
 // ── Edge Function 핸들러 ─────────────────────────────────────────
@@ -450,6 +459,7 @@ Deno.serve(async (req) => {
       if (useRecords) {
         toolResults.records = toolRecentRecords(rows, now);
         toolResults.recordGaps = toolRecordGaps(rows, now);
+        toolResults.recordRange = recentRangeLabel(now);
       }
     })();
 
