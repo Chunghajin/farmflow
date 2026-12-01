@@ -5,6 +5,9 @@
 
 export const RATE_LIMIT_MESSAGE = '지금 요청이 많아요. 잠시 후 다시 시도해 주세요.';
 
+// 임베딩 한도 초과로 근거(법령·지침) 검색을 못 할 때 오류 대신 답으로 보여 주는 문장 (defense-rag, 2026-12-01)
+export const SEARCH_UNAVAILABLE_MESSAGE = '지금은 근거 검색이 어려워요. 잠시 후 다시 물어봐 주세요.';
+
 export class GeminiRateLimitError extends Error {
   constructor(public retryAfterSec: number | null = null) {
     super(RATE_LIMIT_MESSAGE);

@@ -1,5 +1,6 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
-import { assertGeminiOk, isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
+import { embedQuery, newEmbedStats, type EmbedStats } from '../_shared/embed.ts';
 import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, mentionsSymptom, stripOtherIncompleteForGaps, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { dropDiseaseSentences, finalizeAnswerBasis, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
@@ -9,7 +10,6 @@ import {
   periodStarts, resolveFarmKinds, KST_OFFSET_MIN, type Freq,
 } from '../_shared/checklist.ts';
 
-const GEMINI_KEY = Deno.env.get('GEMINI_KEY')!;   // 임베딩용
 
 // 날짜·기간은 한국 시간 기준 (Edge Function 런타임은 UTC → _shared의 KST_OFFSET_MIN 사용)
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -70,7 +70,6 @@ const DEFAULT_TEMPERATURE = 0.1;
 // 생성 모델은 요청 시작 후 60초 안에서만 부른다(_shared/llm.ts의 deadline). 예전 최악은 도구 + 20+20+45초였다.
 const REQUEST_BUDGET_MS = 60_000;
 const TOOLS_BUDGET_MS = 20_000;
-const EMBED_TIMEOUT_MS = 10_000;
 
 function timingSafeEqual(a: string, b: string): boolean {
   const ea = new TextEncoder().encode(a);
@@ -94,24 +93,7 @@ function parseEvalOptions(req: Request, raw: unknown): EvalOptions | null {
   return { condition: useContext ? 'farmflow' : 'baseline', useContext, temperature: t };
 }
 
-// ── 임베딩 ─────────────────────────────────────────────────────────
-async function embedQuery(text: string): Promise<number[]> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${GEMINI_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        content: { parts: [{ text }] },
-        outputDimensionality: 768,
-      }),
-      signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
-    }
-  );
-  await assertGeminiOk(res, '임베딩');
-  const json = await res.json();
-  return json.embedding.values;
-}
+// ── 임베딩: _shared/embed.ts(질문 임베딩 캐시, migration 016) ──────────
 
 // ── 사용자 기록 로드 ────────────────────────────────────────────
 // userId는 반드시 requireUser로 검증된 값만 넘길 것 (service role이라 RLS 미적용)
@@ -268,8 +250,8 @@ const VECTOR_MATCH_COUNT = 5;
 // v10: 보상금 질문은 COMPENSATION_QUERIES로 더 검색해 합친다(중복 제거, 유사도 순 — _shared/doc-merge.ts). 합친 뒤 최대 개수
 const VECTOR_MATCH_LIMIT_EXPANDED = 11;   // 질문 5 + 검색 문장 1 + 키워드 5. 조각 하나 약 500자라 프롬프트 상한(16,000자) 안
 
-async function searchRows(query: string): Promise<DocRow[]> {
-  const embedding = await embedQuery(query);
+async function searchRows(query: string, stats?: EmbedStats): Promise<DocRow[]> {
+  const embedding = await embedQuery(query, stats);
   const { data, error } = await adminClient().rpc('search_legal_docs', {
     query_embedding: embedding,
     match_count: VECTOR_MATCH_COUNT,
@@ -297,6 +279,7 @@ async function keywordRows(sourceLike: string, phrase: string, similarity: numbe
 // 질문 검색이 실패하면 오류를 그대로 던진다
 async function toolVectorSearch(
   query: string, extraQueries: readonly string[] = [], keywords: readonly string[] = [], keywordSourceLike = '%',
+  stats?: EmbedStats,
 ): Promise<{ text: string; sources: Source[] }> {
   const soft = <T,>(p: Promise<T[]>, what: string) => p.catch(e => {
     if (isRateLimitError(e)) throw e;
@@ -304,8 +287,8 @@ async function toolVectorSearch(
     return [] as T[];
   });
   const [main, ...extra] = await Promise.all([
-    searchRows(query),
-    ...extraQueries.map(q => soft(searchRows(q), '추가 검색')),
+    searchRows(query, stats),
+    ...extraQueries.map(q => soft(searchRows(q, stats), '추가 검색')),
     ...keywords.map(k => soft(keywordRows(keywordSourceLike, k, minSimilarity()), '조문 문구 검색')),
   ]);
   const data = extra.length ? mergeDocRows(main, ...extra) : main;
@@ -416,6 +399,7 @@ Deno.serve(async (req) => {
   });
 
   const startedAt = Date.now();
+  const embedStats = newEmbedStats();   // 이 요청에서 쓴 임베딩 수(API·캐시). 응답 embedUsage
   try {
     const body = await req.json();
     const question = clampQuestion(body?.question);   // 1,000자 상한 (prompt.ts)
@@ -470,7 +454,7 @@ Deno.serve(async (req) => {
       const comp = asksAboutCompensation(question);
       // v11: "소독 얼마에요?"처럼 비용인지 과태료인지 모르는 질문은 과태료 쪽 근거도 찾는다
       const extraQueries = [...(comp ? COMPENSATION_QUERIES : []), ...(isAmbiguousAmount(question) ? [ambiguousFineQuery(question)] : [])];
-      promises.push(toolVectorSearch(question, extraQueries, comp ? COMPENSATION_KEYWORDS : [], COMPENSATION_SOURCE_LIKE).then(r => {
+      promises.push(toolVectorSearch(question, extraQueries, comp ? COMPENSATION_KEYWORDS : [], COMPENSATION_SOURCE_LIKE, embedStats).then(r => {
         if (r.text) toolResults.vector = r.text;
         sources = r.sources;
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
@@ -523,6 +507,7 @@ Deno.serve(async (req) => {
       relevance,          // 관련성 판정 결과(true/false, 실패면 null, 판정 안 함이면 없음 — 확인용)
       sources: r.basis === 'general' ? [] : sources,   // 답변 생성에 참고한 지침 조각 [{ source, chunk }]. 일반 안내는 자료를 쓰지 않았으므로 비움
       toolsUsed: Object.keys(snapshot),
+      embedUsage: embedStats,   // 임베딩 API 호출 수와 캐시 적중 수(회귀 평가가 회차마다 센다)
       ...(evalOpts ? { eval: evalOpts } : {}),   // 평가 모드일 때만: 실제 적용된 조건
     });
   } catch (e: any) {

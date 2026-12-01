@@ -12,6 +12,7 @@
     "test:router": "node --no-warnings scripts/test-qa-router.mjs",
     "test:calc": "node --no-warnings scripts/test-compensation.mjs",
     "test:sources": "node --no-warnings scripts/test-source-lines.mjs",
+    "test:budget": "node --no-warnings scripts/test-eval-budget.mjs",
     "test:llm": "deno test --allow-env supabase/functions/_shared/llm_test.ts",
     "test:edge": "deno test --allow-env --allow-read supabase/functions/"
   },

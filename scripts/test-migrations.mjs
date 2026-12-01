@@ -1,4 +1,4 @@
-// migration 000~015와 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
+// migration 000~016과 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
 //
 //   node scripts/test-migrations.mjs
 //
@@ -359,6 +359,39 @@ await expectOk('legal_docs(013): service_role은 그대로 읽음',
 await expectOk('legal_docs: HNSW 인덱스 생성됨',
   () => db.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'legal_docs_embedding_idx'`),
   (r) => (/hnsw/.test(r.rows[0]?.indexdef ?? '') ? null : '인덱스 없음'));
+
+// ── 7-1. 질문 임베딩 캐시(016) ───────────────────────────────────
+await expectOk('embed cache(016): 없는 키는 NULL, 사용량도 그대로',
+  () => as('service_role', null, async (tx) => ({
+    e: (await tx.query(`SELECT get_cached_query_embedding('k1') AS e`)).rows[0].e,
+    n: (await tx.query(`SELECT count(*)::int AS n FROM embedding_usage_daily`)).rows[0].n,
+  })),
+  (r) => (r.e === null && r.n === 0 ? null : JSON.stringify(r)));
+await expectOk('embed cache(016): 넣으면 api_calls 1, 같은 키를 두 번 꺼내면 cache_hits 2, 같은 벡터',
+  () => as('service_role', null, async (tx) => {
+    await tx.query(`SELECT put_query_embedding('k1', $1::text::extensions.vector)`, [unit(3)]);
+    await tx.query(`SELECT get_cached_query_embedding('k1')`);
+    const e = (await tx.query(`SELECT get_cached_query_embedding('k1')::text AS e`)).rows[0].e;
+    const u = (await tx.query(`SELECT api_calls, cache_hits FROM embedding_usage_daily`)).rows;
+    const hits = (await tx.query(`SELECT hits FROM query_embedding_cache WHERE key = 'k1'`)).rows[0].hits;
+    return { same: JSON.stringify(JSON.parse(e)) === JSON.stringify(JSON.parse(unit(3))), u, hits };
+  }),
+  (r) => (r.same && r.u.length === 1 && r.u[0].api_calls === 1 && r.u[0].cache_hits === 2 && r.hits === 2 ? null : JSON.stringify(r)));
+await expectOk('embed cache(016): 같은 키를 다시 넣어도 오류 없음(동시 요청)',
+  () => as('service_role', null, (tx) => tx.query(`SELECT put_query_embedding('k1', $1::text::extensions.vector)`, [unit(4)])),
+  () => null);
+await expectError('embed cache(016): 로그인 사용자는 캐시 함수 실행 권한 없음',
+  () => as('authenticated', A, (tx) => tx.query(`SELECT get_cached_query_embedding('k1')`)),
+  /permission denied/);
+await expectError('embed cache(016): anon은 넣기 함수 실행 권한 없음',
+  () => as('anon', null, (tx) => tx.query(`SELECT put_query_embedding('k2', $1::text::extensions.vector)`, [unit(0)])),
+  /permission denied/);
+await expectError('embed cache(016): 로그인 사용자는 캐시 테이블 권한 없음',
+  () => as('authenticated', A, (tx) => tx.query(`SELECT key FROM query_embedding_cache`)),
+  /permission denied/);
+await expectError('embed cache(016): 로그인 사용자는 사용량 테이블 권한 없음',
+  () => as('authenticated', A, (tx) => tx.query(`SELECT * FROM embedding_usage_daily`)),
+  /permission denied/);
 
 // ── 8. 그래프(001·002·012) ───────────────────────────────────────
 await expectOk('get_subgraph: 001 시드만 있으면 0행 (2025-05 날짜라 14일 창 밖)',
