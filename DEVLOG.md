@@ -2853,3 +2853,19 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 #### 운영 배포와 확인
 - `consultant-rag` v37, `defense-rag` v30. 운영 전체 1회(`v11e-prod`): 실패는 q07 교체 주기와 q11 범위 묶기 1회. q03 4회 모두 정답·덧붙임 없음. defense d1 3/3·d2 3/3.
 - 임시 함수 `consultant-rag-staging`·`consultant-rag-v10`·`defense-rag-staging`과 로컬 임시 폴더를 지웠다. DB 변경 없음.
+
+### 임베딩 한도 재발 방지 (`hajin/embed-cache`)
+- 같은 날 15:10 KST 무렵 회귀 평가 호출(848건)이 Gemini 임베딩 무료 한도(하루 1,000건)를 다 써서, 한도가 풀린 17:00까지 운영 방역 도우미는 지침 없이 답하고 과태료 안내는 "지금 요청이 많아요" 오류를 냈다. 다시 생기지 않게 세 가지를 넣고 운영에 배포했다.
+- 질문 임베딩 캐시(migration 016, `_shared/embed.ts`·`embed-cache.ts`)
+  - 공백·문장부호를 정리한 같은 질문(`normalizeQueryText`)이면 DB에 저장해 둔 임베딩을 다시 쓴다. 키는 sha256("gemini-embedding-001|768|정리한 질문")이고 질문 글은 저장하지 않는다. 30일 동안 안 쓴 행은 새 행을 넣을 때 지운다.
+  - 그날(태평양 시간 기준일, 17:00 KST에 바뀜) API 호출·캐시 적중 수를 `embedding_usage_daily`에 센다. 두 테이블과 함수(`get_cached_query_embedding`, `put_query_embedding`)는 service_role만 쓴다(RLS + anon·authenticated 권한 회수, PGlite 테스트 7개 추가해 73/73).
+  - 함수마다 복사돼 있던 `embedQuery`를 이 모듈로 모았다(consultant·defense·legal). 캐시 조회·저장이 실패하면 API로 받아 계속하고, API 오류(429 포함)는 예전처럼 던진다. 응답에 `embedUsage { api, cached }`를 넣는다.
+- 회귀 스크립트 예산 확인(`scripts/eval-ai.mjs`, 테스트 `npm run test:budget`)
+  - 실행 전에 호출마다 임베딩할 문장(질문, 보상금 검색 문장, 모호한 금액의 과태료 검색 문장, defense 재검색)을 세어 "캐시 없을 때 최대 / 캐시 적용 시 최대"를 보여 준다. prompt.ts의 판정 함수를 그대로 가져다 쓴다.
+  - Supabase CLI로 그날 사용량을 읽어 함께 보여 준다. 이번 실행이 하루 한도의 30%(300건)를 넘거나, 그날 사용량과 합쳐 운영 몫 30%를 남기지 못하면 멈추고 묻는다(터미널이 아니면 `--budget-ok` 없이는 실행하지 않음).
+  - 실행 중에는 응답의 `embedUsage`를 더해 CSV `embed_api`·`embed_cached` 열에 남기고, 실제 API 호출이 예산을 넘으면 그때까지 결과만 저장하고 멈춘다. 끝에 이번 실행과 그날 누적 사용량을 보여 준다.
+  - 회귀 질문 14개 한 번은 최대 17건이다. 한 번 실행은 30%에 한참 못 미치므로 이 확인은 여러 번 나눠 돌릴 때 그날 사용량으로 막는 것이 주 역할이다.
+- defense-rag: 첫 검색에서 임베딩 한도를 넘으면 429 오류 대신 정상 응답으로 "지금은 근거 검색이 어려워요. 잠시 후 다시 물어봐 주세요."라고 답한다(`searchUnavailable: true`, 근거 없이 과태료를 답하지 않음). 재검색에서 넘으면 처음 찾은 자료로 답한다. 실제 한도 초과 상황은 재현하지 못해 타입 검사로만 확인했다.
+- 배포: migration 016 적용(권한 확인: 두 테이블 RLS 켜짐, anon·authenticated 접근·실행 불가, service_role 가능), `consultant-rag`·`defense-rag`·`legal-rag` 배포(프롬프트는 v11 그대로).
+  - 운영 확인: 같은 질문 두 번 → 첫 번째 임베딩 API 1·캐시 0, 두 번째 API 0·캐시 1(consultant·defense 모두). `embedding_usage_daily`에 반영됨.
+- 단위 테스트: `test:edge` 70, `test:db` 73/73, `test:budget` 8/8, `test:router` 50/50, `tsc` 0, `deno check` 3개 함수 통과.
