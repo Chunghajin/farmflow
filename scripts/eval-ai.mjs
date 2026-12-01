@@ -30,11 +30,28 @@
 //   --plain             평가 옵션(eval) 없이 질문만 보낸다. 평가 옵션을 받지 않는 함수(defense-rag)를 회귀 확인할 때.
 //                       --conditions farmflow-0.1과 함께 쓴다(조건 이름은 표시용, 온도는 함수 기본값)
 // basis·general_removed 열(2026-12-01): 함수가 일반 안내로 답했는지('general'), 일반 안내에서 숫자·병명 때문에 지운 문장 수
+//
+// 임베딩 한도 예산(2026-12-01, 그날 회귀 평가가 Gemini 임베딩 하루 한도 1,000건을 다 써서 운영 검색이 멈췄다)
+//   실행 전에 이번 실행의 임베딩 수를 계산해 보여 준다(estimateEmbeddings). 캐시가 없다고 본 최대값이
+//   하루 한도의 30%를 넘으면 멈추고 물어본다(터미널이 아니면 --budget-ok 없이는 실행하지 않음).
+//   실행 중에는 응답의 embedUsage(API 호출·캐시 적중)를 더해 embed_api·embed_cached 열에 남기고,
+//   실제 API 호출이 예산을 넘으면 그때까지의 결과만 저장하고 멈춘다.
+//   --daily-limit <n>   임베딩 하루 한도 (기본 1000, gemini-embedding-001 무료 등급)
+//   --budget-ratio <r>  한 번 실행에 쓸 수 있는 비율 (기본 0.3)
+//   --budget-ok         예산을 넘어도 묻지 않고 실행
+//   --no-usage-check    그날 사용량 조회를 건너뜀
+//   운영 사용자도 같은 한도를 쓰므로 여러 번 나눠 돌려도 쌓인다. 그래서 실행 전후에 그날 사용량
+//   (embedding_usage_daily, migration 016)을 Supabase CLI로 읽어 보여 주고(로그인·link된 컴퓨터에서만),
+//   그날 사용량 + 이번 최대가 하루 한도에서 운영 몫(같은 30%)을 뺀 값을 넘어도 멈추고 물어본다.
 
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
+import { createInterface } from 'node:readline/promises';
+import { spawnSync } from 'node:child_process';
+import { normalizeQueryText } from '../supabase/functions/_shared/embed-cache.ts';
+import { COMPENSATION_QUERIES, ambiguousFineQuery, asksAboutCompensation, isAmbiguousAmount } from '../supabase/functions/consultant-rag/prompt.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,11 +69,13 @@ const SCORE_COLUMNS = ['정확성', '근거제시', '환각억제', '농장맞�
 const KEY_COLUMNS = [
   'answer_id', 'question_id', 'condition_id', 'condition', 'use_context', 'temperature',
   'provider', 'model', 'model_fallback', 'prompt_version', 'basis', 'general_removed', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'embed_api', 'embed_cached',
 ];
 
 const COLUMNS = [
   'question_id', 'question', 'expected', 'notes', 'condition_id', 'condition', 'use_context', 'temperature',
   'provider', 'model', 'model_fallback', 'prompt_version', 'basis', 'general_removed', 'answer', 'sources', 'tools_used', 'latency_ms', 'status', 'error',
+  'embed_api', 'embed_cached',
 ];
 
 // ── 인자·환경변수 ────────────────────────────────────────────────
@@ -67,6 +86,10 @@ function parseArgs(argv) {
     delay: 1500,
     conditions: null,
     fn: 'consultant-rag',
+    dailyLimit: 1000,
+    budgetRatio: 0.3,
+    budgetOk: false,
+    usageCheck: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -77,9 +100,16 @@ function parseArgs(argv) {
     else if (a === '--conditions') args.conditions = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
     else if (a === '--function') args.fn = argv[++i];
     else if (a === '--plain') args.plain = true;
+    else if (a === '--daily-limit') args.dailyLimit = Number(argv[++i]);
+    else if (a === '--budget-ratio') args.budgetRatio = Number(argv[++i]);
+    else if (a === '--budget-ok') args.budgetOk = true;
+    else if (a === '--no-usage-check') args.usageCheck = false;
     else { console.error(`알 수 없는 옵션: ${a}`); process.exit(1); }
   }
   if (!/^[a-z0-9-]+$/.test(args.fn ?? '')) { console.error('--function은 영문 소문자·숫자·-만'); process.exit(1); }
+  if (!(args.dailyLimit > 0) || !(args.budgetRatio > 0 && args.budgetRatio <= 1)) {
+    console.error('--daily-limit은 양수, --budget-ratio는 0보다 크고 1 이하'); process.exit(1);
+  }
   if (!Number.isFinite(args.delay) || args.delay < 0) {
     console.error('--delay는 0 이상의 숫자여야 합니다.'); process.exit(1);
   }
@@ -138,6 +168,72 @@ async function signIn(supabaseUrl, anonKey, id, password) {
   return json.access_token;
 }
 
+// ── 임베딩 예산 ─────────────────────────────────────────────────
+// 호출 한 번이 임베딩할 문장들(함수의 검색 방식을 따라 센다). baseline 조건은 검색하지 않는다.
+//   consultant-rag : 질문 + 보상금 질문이면 COMPENSATION_QUERIES + 비용/과태료가 모호하면 과태료 검색 문장
+//   defense-rag    : 질문 (+ 관련성이 애매하면 모델이 고쳐 쓴 문장으로 한 번 더 — 문장을 미리 알 수 없어 rewrite로 셈)
+//   legal-rag      : 질문
+export function embeddingTexts(fn, question, cond, plain) {
+  if (!plain && cond && cond.useContext === false) return { texts: [], rewrites: 0 };
+  if (fn.startsWith('defense-rag')) return { texts: [question], rewrites: 1 };
+  if (fn.startsWith('consultant-rag')) {
+    const texts = [question];
+    if (asksAboutCompensation(question)) texts.push(...COMPENSATION_QUERIES);
+    if (isAmbiguousAmount(question)) texts.push(ambiguousFineQuery(question));
+    return { texts, rewrites: 0 };
+  }
+  return { texts: [question], rewrites: 0 };
+}
+
+// worst: 캐시가 없다고 볼 때 최대, cached: 캐시가 동작할 때 최대(같은 문장은 한 번, 이미 캐시에 있으면 0까지 줄어듦)
+export function estimateEmbeddings(fn, questions, conditions, plain) {
+  let worst = 0, rewrites = 0;
+  const unique = new Set();
+  for (const q of questions) {
+    for (const cond of conditions) {
+      const e = embeddingTexts(fn, q.question, cond, plain);
+      worst += e.texts.length + e.rewrites;
+      rewrites += e.rewrites;
+      for (const t of e.texts) unique.add(normalizeQueryText(t));
+    }
+  }
+  return { worst, cached: unique.size + rewrites };
+}
+
+// 그날(Gemini 한도 기준일 = 태평양 시간) 임베딩 사용량. Supabase CLI가 없거나 실패하면 null
+export function todayEmbeddingUsage() {
+  const sql = "select api_calls, cache_hits from embedding_usage_daily where quota_day = (now() at time zone 'America/Los_Angeles')::date";
+  const r = spawnSync('npx', ['supabase@latest', 'db', 'query', '--remote', '--read-only', '--output-format', 'json', sql],
+    { encoding: 'utf8', timeout: 60_000 });
+  if (r.status !== 0 || !r.stdout) return null;
+  try {
+    const json = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
+    const row = json.rows?.[0];
+    return { api: Number(row?.api_calls ?? 0), cached: Number(row?.cache_hits ?? 0) };
+  } catch {
+    return null;
+  }
+}
+
+async function confirmBudget(est, budget, used, args) {
+  console.log(`🧮 임베딩 예상: 최대 ${est.worst}건(캐시 없음), 캐시 적용 시 최대 ${est.cached}건 / 예산 ${budget}건(하루 한도 ${args.dailyLimit}건의 ${Math.round(args.budgetRatio * 100)}%)`);
+  if (used) console.log(`   오늘(태평양 시간 기준일) 사용: API ${used.api}건, 캐시 ${used.cached}건 — 한도까지 ${args.dailyLimit - used.api}건`);
+  else if (args.usageCheck) console.log('   오늘 사용량은 확인하지 못함(Supabase CLI 로그인·link 확인)');
+  const reasons = [];
+  if (est.worst > budget) reasons.push('캐시가 없다고 보면 이번 실행이 예산을 넘습니다');
+  if (used && used.api + est.worst > args.dailyLimit - budget) reasons.push(`오늘 사용량을 더하면 운영 사용자 몫(${budget}건)을 남기지 못합니다`);
+  if (reasons.length === 0 || args.budgetOk) return;
+  console.log(`⚠️  ${reasons.join(', ')}. 운영 사용자와 같은 하루 한도를 씁니다.`);
+  if (!process.stdin.isTTY) {
+    console.error('터미널이 아니라 물어볼 수 없어 멈춥니다. 질문·조건을 줄이거나, 그날 사용량을 확인한 뒤 --budget-ok로 다시 실행하세요.');
+    process.exit(2);
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const a = (await rl.question('계속할까요? (y/N) ')).trim().toLowerCase();
+  rl.close();
+  if (a !== 'y' && a !== 'yes') { console.log('멈춤'); process.exit(2); }
+}
+
 // ── 호출 ────────────────────────────────────────────────────────
 async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag', plain = false }, question, cond) {
   // token: 데모 계정 access_token (필수)
@@ -178,6 +274,9 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'cons
       generalRemoved: Number.isFinite(json.generalRemoved) ? json.generalRemoved : '',
       sources: Array.isArray(json.sources) ? json.sources.map(s => s?.source ?? '').filter(Boolean).join(' ; ') : '',
       tools: Array.isArray(json.toolsUsed) ? json.toolsUsed.join(' ; ') : '',
+      // 이 호출의 임베딩(API·캐시). 예전 함수처럼 embedUsage가 없으면 빈 칸
+      embedApi: Number.isFinite(json.embedUsage?.api) ? json.embedUsage.api : '',
+      embedCached: Number.isFinite(json.embedUsage?.cached) ? json.embedUsage.cached : '',
     };
   } catch (e) {
     return { latency: Date.now() - started, status: 'network_error', error: e.message };
@@ -230,10 +329,6 @@ async function main() {
     for (const q of extra) if (!ids.has(q.id)) questions.push(q);
   }
 
-  // consultant-rag는 로그인 사용자 JWT가 없으면 401 → 데모 계정으로 로그인
-  const token = await signIn(supabaseUrl, anonKey, evalId, evalPassword);
-  console.log('🔑 로그인 완료: 데모 계정의 농장 기록·체크리스트가 반영된 조건으로 평가합니다.');
-
   const conditions = args.conditions
     ? CONDITIONS.filter((c) => args.conditions.includes(`${c.condition}-${c.temperature}`))
     : CONDITIONS;
@@ -243,11 +338,24 @@ async function main() {
   }
   const total = questions.length * conditions.length;
   console.log(`▶ 질문 ${questions.length}개 × 조건 ${conditions.length}개 = ${total}회 호출`);
+  const budget = Math.floor(args.dailyLimit * args.budgetRatio);
+  const usedBefore = args.usageCheck ? todayEmbeddingUsage() : null;
+  await confirmBudget(estimateEmbeddings(args.fn, questions, conditions, args.plain), budget, usedBefore, args);
+  let embedApi = 0, embedCached = 0, unknownUsage = 0, stopped = false;
+
+  // consultant-rag는 로그인 사용자 JWT가 없으면 401 → 데모 계정으로 로그인
+  const token = await signIn(supabaseUrl, anonKey, evalId, evalPassword);
+  console.log('🔑 로그인 완료: 데모 계정의 농장 기록·체크리스트가 반영된 조건으로 평가합니다.');
 
   const rows = [];
   let n = 0;
-  for (const q of questions) {
+  outer: for (const q of questions) {
     for (const cond of conditions) {
+      if (embedApi > budget && !args.budgetOk) {
+        console.error(`\n⛔ 임베딩 API ${embedApi}건으로 예산 ${budget}건을 넘어 멈춥니다(캐시가 동작하지 않는지 확인). 지금까지 결과만 저장합니다.`);
+        stopped = true;
+        break outer;
+      }
       n++;
       const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn, plain: args.plain }, q.question, cond);
       rows.push({
@@ -271,8 +379,13 @@ async function main() {
         latency_ms: r.latency,
         status: r.status,
         error: r.error ?? '',
+        embed_api: r.embedApi ?? '',
+        embed_cached: r.embedCached ?? '',
       });
-      console.log(`  [${n}/${total}] ${q.id} ${cond.condition} t=${cond.temperature} → ${r.status} (${r.latency}ms${r.model ? `, ${r.provider ? r.provider + ':' : ''}${r.model}${r.modelFallback ? ' 대체' : ''}` : ''})`);
+      if (r.embedApi === '' || r.embedApi === undefined) unknownUsage++;
+      else { embedApi += r.embedApi; embedCached += r.embedCached || 0; }
+      const emb = r.embedApi === '' || r.embedApi === undefined ? '' : `, 임베딩 API ${r.embedApi}·캐시 ${r.embedCached}`;
+      console.log(`  [${n}/${total}] ${q.id} ${cond.condition} t=${cond.temperature} → ${r.status} (${r.latency}ms${r.model ? `, ${r.provider ? r.provider + ':' : ''}${r.model}${r.modelFallback ? ' 대체' : ''}` : ''}${emb})`);
       if (n < total && args.delay > 0) await sleep(args.delay);
     }
   }
@@ -298,11 +411,19 @@ async function main() {
   await writeCsv(keyFile, KEY_COLUMNS, keyRows);
 
   const failed = rows.filter(r => r.status !== 'ok').length;
-  console.log(`\n✅ 저장`);
+  console.log(`\n🧮 이번 실행 임베딩: API ${embedApi}건, 캐시 ${embedCached}건${unknownUsage ? ` (사용량을 알려 주지 않은 응답 ${unknownUsage}건)` : ''}`);
+  const usedAfter = args.usageCheck ? todayEmbeddingUsage() : null;
+  if (usedAfter) console.log(`   오늘 누적(운영 사용자 포함): API ${usedAfter.api}건, 캐시 ${usedAfter.cached}건 / 한도 ${args.dailyLimit}건${usedBefore ? ` (실행 중 늘어난 API ${usedAfter.api - usedBefore.api}건)` : ''}`);
+  console.log(`\n${stopped ? '⛔ 예산 초과로 멈춘 결과' : '✅'} 저장`);
   console.log(`   전체 결과 : ${outFile}  (채점 끝날 때까지 채점자에게 주지 말 것)`);
   console.log(`   블라인드  : ${blindFile}`);
   console.log(`   정답 키   : ${keyFile}  (채점 후 answer_id로 맞춰 보기)`);
   if (failed > 0) console.log(`⚠️  ok가 아닌 결과 ${failed}건이 있습니다. status·error 컬럼을 확인하세요.`);
 }
 
-main().catch(e => { console.error(e); process.exit(1); });
+// 다른 스크립트·테스트가 estimateEmbeddings만 가져다 쓸 수 있게, 직접 실행할 때만 main
+// (macOS 경로의 한글은 NFC·NFD가 섞일 수 있어 맞춰서 비교)
+const samePath = (a, b) => path.resolve(a).normalize('NFC') === path.resolve(b).normalize('NFC');
+if (process.argv[1] && samePath(process.argv[1], fileURLToPath(import.meta.url))) {
+  main().catch(e => { console.error(e); process.exit(1); });
+}
