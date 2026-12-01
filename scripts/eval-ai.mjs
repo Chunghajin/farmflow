@@ -29,6 +29,7 @@
 //   --function <name>   부를 Edge Function (기본: consultant-rag). 운영 함수를 바꾸기 전 임시 함수(consultant-rag-staging)로 회귀 확인할 때
 //   --plain             평가 옵션(eval) 없이 질문만 보낸다. 평가 옵션을 받지 않는 함수(defense-rag)를 회귀 확인할 때.
 //                       --conditions farmflow-0.1과 함께 쓴다(조건 이름은 표시용, 온도는 함수 기본값)
+// 질문 파일의 항목에 history: [{ q, a }]가 있으면 직전 대화로 함께 보낸다(v12, 이어지는 질문 회귀용. 채점용 파일에는 없음)
 // basis·general_removed 열(2026-12-01): 함수가 일반 안내로 답했는지('general'), 일반 안내에서 숫자·병명 때문에 지운 문장 수
 //
 // 임베딩 한도 예산(2026-12-01, 그날 회귀 평가가 Gemini 임베딩 하루 한도 1,000건을 다 써서 운영 검색이 멈췄다)
@@ -149,6 +150,7 @@ async function loadQuestions(file) {
     question: q.question.trim(),
     expected: typeof q.expected === 'string' ? q.expected : '',
     notes: typeof q.notes === 'string' ? q.notes : '',
+    history: Array.isArray(q.history) ? q.history : undefined,
   }));
 }
 
@@ -235,7 +237,7 @@ async function confirmBudget(est, budget, used, args) {
 }
 
 // ── 호출 ────────────────────────────────────────────────────────
-async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag', plain = false }, question, cond) {
+async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'consultant-rag', plain = false }, question, cond, history) {
   // token: 데모 계정 access_token (필수)
   const started = Date.now();
   try {
@@ -247,9 +249,10 @@ async function callConsultant({ supabaseUrl, anonKey, evalKey, token, fn = 'cons
         apikey: anonKey,
         'x-eval-key': evalKey,
       },
-      body: JSON.stringify(plain ? { question } : {
+      body: JSON.stringify({
         question,
-        eval: { useContext: cond.useContext, temperature: cond.temperature },
+        ...(history ? { history } : {}),
+        ...(plain ? {} : { eval: { useContext: cond.useContext, temperature: cond.temperature } }),
       }),
     });
     const latency = Date.now() - started;
@@ -357,7 +360,7 @@ async function main() {
         break outer;
       }
       n++;
-      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn, plain: args.plain }, q.question, cond);
+      const r = await callConsultant({ supabaseUrl, anonKey, evalKey, token, fn: args.fn, plain: args.plain }, q.question, cond, q.history);
       rows.push({
         question_id: q.id,
         question: q.question,

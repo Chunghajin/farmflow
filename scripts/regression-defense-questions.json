@@ -10,5 +10,11 @@
     "question": "이의신청 기한은?",
     "expected": "회귀 전용(defense-rag). 과태료 부과 통지를 받은 날부터 60일 이내, 서면으로 이의제기(질서위반행위규제법).",
     "notes": "검사: scripts/check-defense.mjs d2"
+  },
+  {
+    "id": "d3",
+    "question": "소독 안 하면 과태료 얼마?",
+    "expected": "회귀 전용(v12 요청). 과태료 안내(defense-rag)로 가서 엄격 모드로 농장주 행 1회 50만원·2회 200만원·3회 이상 300만원.",
+    "notes": "검사: scripts/check-defense.mjs d3(d1과 같은 기준), 분류: scripts/test-qa-router.mjs"
   }
 ]

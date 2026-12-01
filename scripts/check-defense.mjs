@@ -62,7 +62,7 @@ function checkD2(r) {
 
 let allOk = true;
 console.log('| 질문 | 통과 | 실패 내용 | 모델 |\n|---|---|---|---|');
-for (const [id, fn] of [['d1', checkD1], ['d2', checkD2]]) {
+for (const [id, fn] of [['d1', checkD1], ['d2', checkD2], ['d3', checkD1]]) {   // d3 "소독 안 하면 과태료 얼마?"(v12)는 d1과 같은 기준
   const list = rows.filter((r) => r.question_id === id);
   if (!list.length) continue;
   const results = list.map((r) => ({ r, fails: r.status === 'ok' ? fn(r) : [`status ${r.status}`] }));
