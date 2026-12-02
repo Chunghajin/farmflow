@@ -28,7 +28,7 @@ export default function EmergencyContactScreen() {
 
   const handleSave = async () => {
     if (!name.trim() || !phone.trim()) {
-      Alert.alert('입력 필요', '이름과 전화번호를 모두 입력해 주세요.');
+      Alert.alert('입력 필요', '이름과 전화번호를 모두 입력해 주세요');
       return;
     }
     await AsyncStorage.multiSet([[KEY_NAME, name.trim()], [KEY_PHONE, phone.trim()]]);
@@ -59,7 +59,7 @@ export default function EmergencyContactScreen() {
           <DemoAccountNotice />
           <View style={[styles.card, Shadow.sm]}>
             <Text style={styles.cardDesc}>
-              긴급 상황 시 연락할 수의사, 담당 공무원, 가족의 연락처를 저장해 두세요.
+              긴급 상황에 연락할 수의사·담당 공무원·가족의 연락처를 저장해 두세요
             </Text>
 
             <View style={styles.field}>

@@ -54,13 +54,13 @@ export default function RegisterCameraScreen() {
   const rtspPreview = buildRtspUrl(ip, port, path, rtspUser, rtspPw);
 
   const handleSave = async () => {
-    if (!name.trim()) { setError('카메라 이름을 입력해주세요.'); return; }
+    if (!name.trim()) { setError('카메라 이름을 입력해주세요'); return; }
 
     if (method === 'p2p') {
-      if (!manufacturer) { setError('제조사를 선택해주세요.'); return; }
-      if (!serial.trim()) { setError('시리얼 번호를 입력해주세요.'); return; }
+      if (!manufacturer) { setError('제조사를 선택해주세요'); return; }
+      if (!serial.trim()) { setError('시리얼 번호를 입력해주세요'); return; }
     } else {
-      if (!ip.trim()) { setError('IP 주소를 입력해주세요.'); return; }
+      if (!ip.trim()) { setError('IP 주소를 입력해주세요'); return; }
     }
 
     setError('');

@@ -71,7 +71,7 @@ export default function EducationScreen() {
       stampTxHash(record).catch(() => {});
       setSaved(true);
     } catch (e: any) {
-      setError(e?.message ?? '저장 중 오류가 발생했습니다.');
+      setError(e?.message ?? '저장 중 오류가 발생했습니다');
     } finally {
       setSaving(false);
     }

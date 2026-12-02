@@ -16,10 +16,10 @@ function toEmail(input: string): string {
   return input.includes('@') ? input.trim() : `${input.trim()}@${FAKE_DOMAIN}`;
 }
 function validateId(input: string): string | null {
-  if (!input.trim()) return '아이디를 입력해주세요.';
+  if (!input.trim()) return '아이디를 입력해주세요';
   if (!input.includes('@')) {
-    if (input.trim().length < 4) return '아이디는 4자 이상이어야 합니다.';
-    if (!/^[a-zA-Z0-9_]+$/.test(input.trim())) return '아이디는 영문, 숫자, _만 사용 가능합니다.';
+    if (input.trim().length < 4) return '아이디는 4자 이상이어야 합니다';
+    if (!/^[a-zA-Z0-9_]+$/.test(input.trim())) return '아이디는 영문·숫자·밑줄(_)만 사용 가능합니다';
   }
   return null;
 }
@@ -44,13 +44,13 @@ export default function LoginScreen() {
   const handleLogin = async () => {
     const idErr = validateId(id);
     if (idErr) { setError(idErr); return; }
-    if (!pw.trim()) { setError('비밀번호를 입력해주세요.'); return; }
+    if (!pw.trim()) { setError('비밀번호를 입력해주세요'); return; }
     setError('');
     setLoading(true);
     const errMsg = await login(toEmail(id), pw);
     setLoading(false);
     if (errMsg) {
-      setError('아이디 또는 비밀번호가 올바르지 않습니다.');
+      setError('아이디 또는 비밀번호가 올바르지 않습니다');
     } else if (saveId) {
       AsyncStorage.multiSet([['saved_email', id.trim()], ['save_id_checked', 'true']]);
     } else {
@@ -59,10 +59,10 @@ export default function LoginScreen() {
   };
 
   const handleSignup = async () => {
-    if (!name.trim()) { setError('이름을 입력해주세요.'); return; }
+    if (!name.trim()) { setError('이름을 입력해주세요'); return; }
     const idErr = validateId(id);
     if (idErr) { setError(idErr); return; }
-    if (pw.length < 6) { setError('비밀번호는 6자 이상이어야 합니다.'); return; }
+    if (pw.length < 6) { setError('비밀번호는 6자 이상이어야 합니다'); return; }
     setError('');
     setLoading(true);
     const { data, error: signupErr } = await supabase.auth.signUp({
@@ -89,7 +89,7 @@ export default function LoginScreen() {
           <View style={styles.doneBox}>
             <Text style={styles.doneTitle}>가입 완료!</Text>
             <Text style={styles.doneDesc}>
-              아이디와 비밀번호로 바로 로그인하세요.
+              아이디와 비밀번호로 바로 로그인하세요
             </Text>
             <TouchableOpacity style={styles.btn} onPress={() => { setMode('login'); setSignupDone(false); }} activeOpacity={0.85}>
               <Text style={styles.btnText}>로그인 하러 가기</Text>
@@ -198,7 +198,7 @@ export default function LoginScreen() {
               <Text style={styles.demoTitle}>평가용 데모 계정</Text>
               {hasDemoAccount() ? (
                 <>
-                  <Text style={styles.demoDesc}>샘플 축사와 최근 1주일 방역 기록이 들어 있는 계정입니다.</Text>
+                  <Text style={styles.demoDesc}>샘플 축사와 최근 1주일 방역 기록이 들어 있는 계정입니다</Text>
                   <View style={styles.demoRow}>
                     <Text style={styles.demoLabel}>아이디</Text>
                     <Text style={styles.demoValue} selectable>{DEMO_ACCOUNT.id}</Text>
@@ -216,7 +216,7 @@ export default function LoginScreen() {
                   </TouchableOpacity>
                 </>
               ) : (
-                <Text style={styles.demoDesc}>데모 계정을 준비 중입니다.</Text>
+                <Text style={styles.demoDesc}>데모 계정을 준비 중입니다</Text>
               )}
             </View>
           )}

@@ -266,8 +266,8 @@ export default function CompensationScreen() {
               {outbreak === 'outbreak'
                 ? `구제역·럼피스킨병·고병원성 조류인플루엔자·아프리카돼지열병·돼지열병·브루셀라병(소)·뉴캣슬병 감염가축이 발견된 농장은 가축평가액의 ${OUTBREAK_DEDUCT_PCT}%를 감액해요(별표 2 제2호나목). 구제역 농장에서 감염되지 않은 가축을 살처분했고, 검출된 항원이 백신접종 대상 항원이며 백신 항체양성률이 고시 기준 이상이면 그 가축은 감액하지 않을 수 있어요(나목 단서, 이 계산에는 넣지 않았어요).`
                 : outbreak === 'none'
-                  ? '감염가축이 발견되지 않은 농장은 발생 농가 감액(나목)이 없고, 아래 위반 행위 감액(바목~버목)도 적용되지 않아요(별표 2 제2호 단서).'
-                  : '고르지 않으면 발생 농가 감액(-20%)을 넣지 않고 아래에서 고른 행위만 계산해요.'}
+                  ? '감염가축이 발견되지 않은 농장은 발생 농가 감액(나목)이 없고, 아래 위반 행위 감액(바목~버목)도 적용되지 않아요(별표 2 제2호 단서)'
+                  : '고르지 않으면 발생 농가 감액(-20%)을 넣지 않고 아래에서 고른 행위만 계산해요'}
             </Text>
           </View>
 
@@ -315,7 +315,7 @@ export default function CompensationScreen() {
           />
         }
       >
-        <Text style={styles.sheetNote}>병성감정 결과 기준이에요.</Text>
+        <Text style={styles.sheetNote}>병성감정 결과 기준이에요</Text>
         {OUTBREAK_OPTIONS.map(o => (
           <RadioCard
             key={o.key}

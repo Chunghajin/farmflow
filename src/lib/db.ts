@@ -92,7 +92,7 @@ export async function createRecord(
     .select()
     .single();
   if (error) throw error;
-  if (!data) throw new Error('기록이 저장되지 않았습니다.');
+  if (!data) throw new Error('기록이 저장되지 않았습니다');
   return data;
 }
 
@@ -177,7 +177,7 @@ export function recordMeta(type: string) {
 export async function saveRecordFormData(id: string, formData: Partial<RecordFormData>): Promise<void> {
   const { data, error } = await supabase.from('records').update({ form_data: formData }).eq('id', id).select('id');
   if (error) throw error;
-  if (!data || data.length === 0) throw new Error('세부 정보가 저장되지 않았습니다(기록을 찾지 못했거나 권한이 없음).');
+  if (!data || data.length === 0) throw new Error('세부 정보가 저장되지 않았습니다(기록을 찾지 못했거나 권한이 없음)');
 }
 
 export async function hasCctvCameras(userId: string): Promise<boolean> {

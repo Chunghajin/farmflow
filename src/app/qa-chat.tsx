@@ -107,7 +107,7 @@ async function callRag(endpoint: string, body: Record<string, unknown>): Promise
         .filter((s: any) => s && typeof s.chunk === 'string' && s.chunk.trim())
         .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
     : [];
-  const answer = json.answer ?? '답변을 가져올 수 없습니다.';
+  const answer = json.answer ?? '답변을 가져올 수 없습니다';
   // 일반 안내·AI 일반 지식: 서버가 basis로 알려 준다(consultant·defense). 예전 함수 응답이면 답 첫 문장으로 일반 안내를 판단
   const basis = json.basis === 'knowledge' ? 'knowledge'
     : json.basis === 'general' || answer.startsWith(GENERAL_PREFIX) ? 'general' : undefined;
@@ -338,7 +338,7 @@ export default function QaChatScreen() {
               {/* 문서 제목 아래에 답과 겹치는 행을 한 줄씩, 같은 항목 머리말은 한 번만 (src/lib/source-lines.ts) */}
               {groupSources(item.sources, item.text, sourceLabel).map((g, gi) => (
                 <View key={gi} style={styles.sourceItem}>
-                  <Text style={styles.sourceName} numberOfLines={2}>{g.title}</Text>
+                  <Text style={styles.sourceName} numberOfLines={3}>{g.title}</Text>
                   {g.lines.map((l, li) => (
                     <View key={li}>
                       {l.heading && <Text style={styles.sourceHeading} numberOfLines={1}>{l.heading}</Text>}
@@ -377,7 +377,7 @@ export default function QaChatScreen() {
         <Ionicons name="alert-circle" size={18} color={Semantic.statusCaution} style={{ marginTop: 1 }} />
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={styles.disclaimerText}>
-            AI 답변은 참고용이며, 가축 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
+            AI 답변은 참고용이에요. 가축에 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
           </Text>
           <View style={styles.disclaimerPhones}>
             <Text style={styles.disclaimerLabel}>신고</Text>
@@ -466,7 +466,7 @@ export default function QaChatScreen() {
             style={styles.textInput}
             value={input}
             onChangeText={setInput}
-            placeholder="방역, 법령, 질병 — 뭐든 물어보세요"
+            placeholder="방역·법령·질병 무엇이든 물어보세요"
             placeholderTextColor={Semantic.fgPlaceholder}
             multiline
             maxLength={500}

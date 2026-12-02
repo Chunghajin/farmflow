@@ -118,7 +118,7 @@ export default function HealthCheckScreen() {
       stampTxHash(record).catch(() => {});
       setSaved(true);
     } catch (e: any) {
-      setError(e?.message ?? '저장 중 오류가 발생했습니다.');
+      setError(e?.message ?? '저장 중 오류가 발생했습니다');
     } finally {
       setSaving(false);
     }
@@ -194,7 +194,7 @@ export default function HealthCheckScreen() {
             {Number(deadCount) > 0 && (
               <View style={s.alertBanner}>
                 <Ionicons name="warning" size={16} color={Semantic.statusDanger} />
-                <Text style={s.alertBannerText}>폐사 개체 발생 시 즉시 방역관에게 신고해야 합니다.</Text>
+                <Text style={s.alertBannerText}>폐사 개체 발생 시 즉시 방역관에게 신고해야 합니다</Text>
               </View>
             )}
           </View>

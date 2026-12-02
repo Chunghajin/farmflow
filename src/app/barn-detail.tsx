@@ -97,7 +97,7 @@ export default function BarnDetailScreen() {
           <View style={{ width: 48 }} />
         </View>
         <View style={styles.center}>
-          <Text style={{ color: Semantic.fgSubtle }}>축사 정보를 불러올 수 없습니다.</Text>
+          <Text style={{ color: Semantic.fgSubtle }}>축사 정보를 불러올 수 없습니다</Text>
         </View>
       </SafeAreaView>
     );

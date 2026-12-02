@@ -49,12 +49,12 @@ export default function EditBarnScreen() {
 
   const handleSave = async () => {
     if (!name.trim()) {
-      setFormError('축사 이름을 입력해 주세요.');
+      setFormError('축사 이름을 입력해 주세요');
       return;
     }
     const count = parseInt(headCount, 10);
     if (!headCount.trim() || isNaN(count) || count < 1) {
-      setFormError('사육 마릿수를 1 이상 숫자로 입력해 주세요.');
+      setFormError('사육 마릿수를 1 이상 숫자로 입력해 주세요');
       return;
     }
 

@@ -294,8 +294,10 @@ export function UnderlineTabs<K extends string>({ items, value, onChange }: {
   onChange: (k: K) => void;
 }) {
   const s = useScaledStyles(ulStyles);
+  // 글자 "더 크게"에서는 360px 폭에 탭 세 개(이름 + 개수)가 들어가지 않아 간격·여백을 줄인다(2026-12-03 줄바꿈 점검)
+  const { scale } = useFontSize();
   return (
-    <View style={s.row} accessibilityRole="tablist">
+    <View style={[s.row, scale > 1.3 && { gap: Spacing.s3, paddingHorizontal: Spacing.s3 }]} accessibilityRole="tablist">
       {items.map(it => {
         const on = it.key === value;
         return (

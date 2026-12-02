@@ -104,7 +104,7 @@ function InfoRow({ label, value }: { label: string; value?: string | null }) {
   return (
     <View style={styles.fieldRow}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value || '—'}</Text>
+      <Text style={styles.infoValue}>{value || '없음'}</Text>
     </View>
   );
 }
@@ -321,8 +321,8 @@ export default function FormFillScreen() {
     setSaveMsg(null);
     try {
       await saveRecordFormData(record.id, form);
-      setSaveMsg({ ok: true, text: '양식 내용이 저장되었습니다.' });
-      Alert.alert('저장 완료', '양식 내용이 저장되었습니다.');
+      setSaveMsg({ ok: true, text: '양식 내용이 저장되었습니다' });
+      Alert.alert('저장 완료', '양식 내용이 저장되었습니다');
     } catch (e: any) {
       setSaveMsg({ ok: false, text: `저장하지 못했어요: ${e?.message ?? '알 수 없는 오류'}` });
       Alert.alert('저장 실패', e?.message ?? '알 수 없는 오류');
@@ -335,7 +335,7 @@ export default function FormFillScreen() {
     if (!record) return;
     const html = buildPdfHtml(record, form);
     if (Platform.OS === 'web') { setPdfHtml(html); return; }
-    Alert.alert('안내', '웹 브라우저에서 PDF 내보내기를 이용해 주세요.');
+    Alert.alert('안내', '웹 브라우저에서 PDF 내보내기를 이용해 주세요');
   };
 
   if (loading) {
@@ -351,7 +351,7 @@ export default function FormFillScreen() {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
         <Header title="법정 양식 작성" onBack={() => router.back()} />
-        <View style={styles.center}><Text style={styles.notFound}>기록을 찾을 수 없습니다.</Text></View>
+        <View style={styles.center}><Text style={styles.notFound}>기록을 찾을 수 없습니다</Text></View>
       </SafeAreaView>
     );
   }

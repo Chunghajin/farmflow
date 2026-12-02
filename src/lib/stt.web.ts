@@ -3,7 +3,7 @@ export async function startRecording(): Promise<void> {
 }
 
 export async function stopAndTranscribe(): Promise<string> {
-  throw new Error('음성 입력은 모바일 앱에서만 사용할 수 있습니다.');
+  throw new Error('음성 입력은 모바일 앱에서만 사용할 수 있습니다');
 }
 
 export function isRecording(): boolean {

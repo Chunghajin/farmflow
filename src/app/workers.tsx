@@ -139,7 +139,7 @@ export default function WorkersScreen() {
       stampTxHash(record).catch(() => {});
       setSaved(true);
     } catch (e: any) {
-      setError(e?.message ?? '저장 중 오류가 발생했습니다.');
+      setError(e?.message ?? '저장 중 오류가 발생했습니다');
     } finally {
       setSaving(false);
     }
@@ -208,7 +208,7 @@ export default function WorkersScreen() {
               <Ionicons name="information-circle" size={22} color={Semantic.colorGov} />
               <View style={{ flex: 1 }}>
                 <Text style={s.infoTitle}>외국인 근로자 없음으로 등록됨</Text>
-                <Text style={s.infoSub}>외국인 근로자가 채용되면 위에서 '있음'으로 변경해 주세요.</Text>
+                <Text style={s.infoSub}>외국인 근로자가 채용되면 위에서 '있음'으로 변경해 주세요</Text>
               </View>
             </View>
           )}
@@ -295,7 +295,7 @@ export default function WorkersScreen() {
           {hasWorkers === null && (
             <View style={[s.infoCard, Shadow.sm]}>
               <Ionicons name="help-circle" size={22} color={Semantic.fgMuted} />
-              <Text style={s.infoSub}>외국인 근로자 여부를 선택해 주세요.</Text>
+              <Text style={s.infoSub}>외국인 근로자 여부를 선택해 주세요</Text>
             </View>
           )}
         </ScrollView>

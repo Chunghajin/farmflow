@@ -15,7 +15,7 @@ export async function startRecording(): Promise<void> {
   }
 
   const { granted } = await Audio.requestPermissionsAsync();
-  if (!granted) throw new Error('마이크 권한이 필요합니다.');
+  if (!granted) throw new Error('마이크 권한이 필요합니다');
 
   await Audio.setAudioModeAsync({
     allowsRecordingIOS: true,
@@ -29,7 +29,7 @@ export async function startRecording(): Promise<void> {
 }
 
 export async function stopAndTranscribe(): Promise<string> {
-  if (!_recording) throw new Error('녹음 중이 아닙니다.');
+  if (!_recording) throw new Error('녹음 중이 아닙니다');
 
   await _recording.stopAndUnloadAsync();
   await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
@@ -37,7 +37,7 @@ export async function stopAndTranscribe(): Promise<string> {
   const uri = _recording.getURI();
   _recording = null;
 
-  if (!uri) throw new Error('녹음 파일을 찾을 수 없습니다.');
+  if (!uri) throw new Error('녹음 파일을 찾을 수 없습니다');
 
   // EncodingType.Base64 대신 문자열 직접 사용 (버전 호환)
   const base64 = await FileSystem.readAsStringAsync(uri, {

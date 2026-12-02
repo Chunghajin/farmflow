@@ -142,7 +142,7 @@ function buildMonthlyHtml(year: number, month: number, monthItems: DbRecord[]): 
   return `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>방역 기록 - ${monthLabel}</title>
+<title>${monthLabel} 방역 기록</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Apple SD Gothic Neo', '맑은 고딕', sans-serif; padding: 0; color: #1a1a1a; font-size: 13px; word-break: keep-all; }
@@ -481,7 +481,7 @@ export default function RecordsScreen() {
   const FILTERS: { key: Filter; label: string; count: number }[] = [
     { key: 'all',     label: '전체',     count: allItems.length },
     { key: 'pending', label: '미확인',   count: pendingCount    },
-    { key: 'done',    label: '확인 완료', count: doneCount       },
+    { key: 'done',    label: '확인됨',   count: doneCount       },
   ];
 
   return (
@@ -529,9 +529,9 @@ export default function RecordsScreen() {
               <Ionicons name="videocam-outline" size={64} color={Semantic.fgPlaceholder} />
               <Text style={styles.emptyTitle}>기록이 없습니다</Text>
               <Text style={styles.emptySub}>
-                {filter === 'pending' ? '미확인 기록이 없습니다.' :
-                 filter === 'done'    ? '확인 완료된 기록이 없습니다.' :
-                 'CCTV 또는 직접 촬영 후 기록이 이곳에 쌓입니다.'}
+                {filter === 'pending' ? '미확인 기록이 없습니다' :
+                 filter === 'done'    ? '확인된 기록이 없습니다' :
+                 'CCTV 또는 직접 촬영 후 기록이 이곳에 쌓입니다'}
               </Text>
             </View>
           ) : (

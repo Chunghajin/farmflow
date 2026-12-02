@@ -60,13 +60,13 @@ export default function FarmSetupScreen() {
 
   const handleDone = async () => {
     if (selectedTypes.length === 0) {
-      Alert.alert('축종 선택 필요', '키우시는 가축을 하나 이상 선택해 주세요.');
+      Alert.alert('축종 선택 필요', '키우시는 가축을 하나 이상 선택해 주세요');
       return;
     }
 
     const count = parseInt(livestockCount, 10);
     if (!livestockCount.trim() || isNaN(count) || count < 1) {
-      Alert.alert('사육두수 입력 필요', '현재 사육 중인 마릿수를 입력해 주세요.');
+      Alert.alert('사육두수 입력 필요', '현재 사육 중인 마릿수를 입력해 주세요');
       return;
     }
 
@@ -80,7 +80,7 @@ export default function FarmSetupScreen() {
 
     if (error) {
       setSaving(false);
-      Alert.alert('저장 실패', '잠시 후 다시 시도해 주세요.');
+      Alert.alert('저장 실패', '잠시 후 다시 시도해 주세요');
       return;
     }
 

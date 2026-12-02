@@ -129,7 +129,7 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
 
   return `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>방역기록 확인서 — ${shortId}</title>
+<title>방역기록 확인서 ${shortId}</title>
 <style>${css}</style></head>
 <body>
 <div class="print-bar no-print">
@@ -308,7 +308,7 @@ export default function AuthenticityReportScreen() {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
         <Header onBack={goBack} />
-        <View style={styles.center}><Text style={styles.empty}>기록을 찾을 수 없습니다.</Text></View>
+        <View style={styles.center}><Text style={styles.empty}>기록을 찾을 수 없습니다</Text></View>
       </SafeAreaView>
     );
   }
@@ -332,7 +332,7 @@ export default function AuthenticityReportScreen() {
               : '확인 코드를 확인하고 있어요'}
             titleColor={hashMatch === false ? Semantic.statusDanger : undefined}
             sub={hasHash
-              ? '공무원에게 보여 주거나 인쇄할 수 있는 문서를 열 수 있어요.'
+              ? '공무원에게 보여 주거나 인쇄할 수 있는 문서를 열 수 있어요'
               : '최근 기록은 저장할 때 확인 코드가 자동으로 만들어져요. 이전 기록은 아래 버튼을 눌러 주세요.'}
           />
           <Stepper steps={['기록 저장', '확인 코드', '확인서']} current={hasHash ? 2 : 1} />
