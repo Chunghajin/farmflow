@@ -338,7 +338,7 @@ export default function QaChatScreen() {
               {/* 문서 제목 아래에 답과 겹치는 행을 한 줄씩, 같은 항목 머리말은 한 번만 (src/lib/source-lines.ts) */}
               {groupSources(item.sources, item.text, sourceLabel).map((g, gi) => (
                 <View key={gi} style={styles.sourceItem}>
-                  <Text style={styles.sourceName} numberOfLines={2}>{g.title}</Text>
+                  <Text style={styles.sourceName} numberOfLines={3}>{g.title}</Text>
                   {g.lines.map((l, li) => (
                     <View key={li}>
                       {l.heading && <Text style={styles.sourceHeading} numberOfLines={1}>{l.heading}</Text>}

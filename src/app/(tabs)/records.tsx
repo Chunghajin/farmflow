@@ -481,7 +481,7 @@ export default function RecordsScreen() {
   const FILTERS: { key: Filter; label: string; count: number }[] = [
     { key: 'all',     label: '전체',     count: allItems.length },
     { key: 'pending', label: '미확인',   count: pendingCount    },
-    { key: 'done',    label: '확인 완료', count: doneCount       },
+    { key: 'done',    label: '확인됨',   count: doneCount       },
   ];
 
   return (
