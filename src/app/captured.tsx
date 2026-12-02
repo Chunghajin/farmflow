@@ -191,7 +191,7 @@ export default function CapturedScreen() {
       clearCaptureUri();
       setSaved(true);
     } catch (e: any) {
-      setError(e?.message ?? '저장 중 오류가 발생했습니다.');
+      setError(e?.message ?? '저장 중 오류가 발생했습니다');
       setSaving(false);
     }
   };
@@ -206,7 +206,7 @@ export default function CapturedScreen() {
             <Ionicons name="checkmark" size={80} color={Semantic.colorGov} />
           </View>
           <Text style={styles.successTitle}>기록 완료!</Text>
-          <Text style={styles.successSub}>방역 기록이 저장되었습니다.</Text>
+          <Text style={styles.successSub}>방역 기록이 저장되었습니다</Text>
           <View style={styles.hashBadge}>
             <Ionicons name="shield-checkmark" size={18} color={Semantic.colorGov} />
             <Text style={styles.hashBadgeText}>기록 확인 코드 저장됨</Text>
@@ -421,7 +421,7 @@ export default function CapturedScreen() {
               <View style={styles.certWarning}>
                 <Ionicons name="warning" size={15} color={Semantic.statusDanger} />
                 <Text style={styles.certWarningText}>
-                  소독필증 미확인 입장은 과태료 부과 및 살처분 보상금 감액 위험이 있습니다.
+                  소독필증 미확인 입장은 과태료 부과 및 살처분 보상금 감액 위험이 있습니다
                 </Text>
               </View>
             )}

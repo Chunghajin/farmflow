@@ -58,7 +58,7 @@ export default function RecordDetailScreen() {
     if (!record) return;
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('권한 필요', '사진 라이브러리 접근 권한이 필요합니다.');
+      Alert.alert('권한 필요', '사진 라이브러리 접근 권한이 필요합니다');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -112,7 +112,7 @@ export default function RecordDetailScreen() {
         <ScreenHeader onBack={goBack} />
         <View style={styles.center}>
           <Ionicons name="alert-circle-outline" size={48} color={Semantic.fgPlaceholder} />
-          <Text style={styles.notFound}>기록을 찾을 수 없습니다.</Text>
+          <Text style={styles.notFound}>기록을 찾을 수 없습니다</Text>
         </View>
       </SafeAreaView>
     );
@@ -141,7 +141,7 @@ export default function RecordDetailScreen() {
           <StatusHead
             title={hasCode ? '기록 확인 코드가 저장됐어요' : '기록이 저장됐어요'}
             sub={hasCode
-              ? '확인서를 열어 공무원에게 보여 주거나 PDF로 출력할 수 있어요.'
+              ? '확인서를 열어 공무원에게 보여 주거나 PDF로 출력할 수 있어요'
               : '아직 기록 확인 코드가 없어요. 확인서 화면에서 "확인 코드 만들기"를 누르면 만들어져요.'}
           />
           <Stepper steps={['기록 저장', '확인 코드', '확인서']} current={stepNow} />
@@ -225,7 +225,7 @@ export default function RecordDetailScreen() {
             />
           </View>
           {hasCode && (
-            <Text style={styles.hashNote}>확인 코드는 기록 ID·저장 시각·사진 주소로 계산한 값이에요.</Text>
+            <Text style={styles.hashNote}>확인 코드는 기록 ID·저장 시각·사진 주소로 계산한 값이에요</Text>
           )}
         </View>
       </ScrollView>

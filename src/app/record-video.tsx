@@ -150,7 +150,7 @@ export default function RecordVideoScreen() {
           <View style={[styles.noVideoCard, Shadow.sm]}>
             <Ionicons name="information-circle-outline" size={22} color={Semantic.fgSubtle} />
             <Text style={styles.noVideoText}>
-              CCTV가 연결되면 이 기록에 영상이 자동으로 첨부됩니다.
+              CCTV가 연결되면 이 기록에 영상이 자동으로 첨부됩니다
             </Text>
           </View>
         )}
@@ -158,7 +158,7 @@ export default function RecordVideoScreen() {
         {/* 피드백 */}
         <View style={[styles.feedbackCard, Shadow.sm]}>
           <Text style={styles.feedbackTitle}>분류가 맞나요?</Text>
-          <Text style={styles.feedbackSub}>알려주시면 더 정확히 기록해 드려요.</Text>
+          <Text style={styles.feedbackSub}>알려주시면 더 정확히 기록해 드려요</Text>
           <View style={styles.feedbackRow}>
             <TouchableOpacity
               style={[styles.feedbackBtn, feedback === 'yes' && styles.feedbackYesActive]}

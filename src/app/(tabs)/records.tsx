@@ -529,9 +529,9 @@ export default function RecordsScreen() {
               <Ionicons name="videocam-outline" size={64} color={Semantic.fgPlaceholder} />
               <Text style={styles.emptyTitle}>기록이 없습니다</Text>
               <Text style={styles.emptySub}>
-                {filter === 'pending' ? '미확인 기록이 없습니다.' :
-                 filter === 'done'    ? '확인 완료된 기록이 없습니다.' :
-                 'CCTV 또는 직접 촬영 후 기록이 이곳에 쌓입니다.'}
+                {filter === 'pending' ? '미확인 기록이 없습니다' :
+                 filter === 'done'    ? '확인된 기록이 없습니다' :
+                 'CCTV 또는 직접 촬영 후 기록이 이곳에 쌓입니다'}
               </Text>
             </View>
           ) : (

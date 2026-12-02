@@ -100,7 +100,7 @@ async function runDailyCheck(
       id: `engine-vehicle-${today}`,
       level: 1, type: 'nudge', isRead: false,
       title: '🚛 오늘 차량 출입 기록 없음',
-      body: '사료차·분뇨차 등 출입 차량 기록을 남겨 주세요.',
+      body: '사료차·분뇨차 등 출입 차량 기록을 남겨 주세요',
       route: '/(tabs)/records',
       createdAt: new Date().toISOString(),
     });

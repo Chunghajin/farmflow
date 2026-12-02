@@ -446,7 +446,7 @@ export default function ChecklistScreen() {
               <Text style={s.vehicleNoneSub}>
                 {vehicleNone
                   ? '차량 항목이 체크리스트에서 제외됩니다. 자정에 자동 초기화됩니다.'
-                  : '차량이 없었다면 아래 버튼을 눌러 항목을 제외하세요.'}
+                  : '차량이 없었다면 아래 버튼을 눌러 항목을 제외하세요'}
               </Text>
             </View>
             <TouchableOpacity

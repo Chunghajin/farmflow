@@ -28,7 +28,7 @@ export default function EmergencyContactScreen() {
 
   const handleSave = async () => {
     if (!name.trim() || !phone.trim()) {
-      Alert.alert('입력 필요', '이름과 전화번호를 모두 입력해 주세요.');
+      Alert.alert('입력 필요', '이름과 전화번호를 모두 입력해 주세요');
       return;
     }
     await AsyncStorage.multiSet([[KEY_NAME, name.trim()], [KEY_PHONE, phone.trim()]]);

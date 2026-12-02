@@ -107,7 +107,7 @@ async function callRag(endpoint: string, body: Record<string, unknown>): Promise
         .filter((s: any) => s && typeof s.chunk === 'string' && s.chunk.trim())
         .map((s: any) => ({ source: String(s.source ?? ''), chunk: s.chunk }))
     : [];
-  const answer = json.answer ?? '답변을 가져올 수 없습니다.';
+  const answer = json.answer ?? '답변을 가져올 수 없습니다';
   // 일반 안내·AI 일반 지식: 서버가 basis로 알려 준다(consultant·defense). 예전 함수 응답이면 답 첫 문장으로 일반 안내를 판단
   const basis = json.basis === 'knowledge' ? 'knowledge'
     : json.basis === 'general' || answer.startsWith(GENERAL_PREFIX) ? 'general' : undefined;

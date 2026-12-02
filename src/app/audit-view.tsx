@@ -238,7 +238,7 @@ export default function AuditViewScreen() {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
         <Header title="감사 모드" onBack={() => router.back()} />
-        <View style={styles.center}><Text style={styles.empty}>축사 정보를 찾을 수 없습니다.</Text></View>
+        <View style={styles.center}><Text style={styles.empty}>축사 정보를 찾을 수 없습니다</Text></View>
       </SafeAreaView>
     );
   }
