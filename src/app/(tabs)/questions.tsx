@@ -40,7 +40,7 @@ export default function QuestionsScreen() {
             style={styles.textInput}
             value={input}
             onChangeText={setInput}
-            placeholder="방역, 법령, 질병 — 뭐든 물어보세요"
+            placeholder="방역·법령·질병 무엇이든 물어보세요"
             placeholderTextColor={Semantic.fgPlaceholder}
             multiline
             maxLength={500}

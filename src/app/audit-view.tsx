@@ -59,10 +59,10 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
   const metaRows = `
     <tr>
       <td class="lbl">농장명</td><td>${barn.name}</td>
-      <td class="lbl">농장 코드</td><td>${barn.farm_code ?? '-'}</td>
+      <td class="lbl">농장 코드</td><td>${barn.farm_code ?? '없음'}</td>
     </tr>
     <tr>
-      <td class="lbl">주소</td><td colspan="3">${barn.address ?? '-'}</td>
+      <td class="lbl">주소</td><td colspan="3">${barn.address ?? '없음'}</td>
     </tr>
     <tr>
       <td class="lbl">축종</td><td>${barn.kind}</td>
@@ -84,7 +84,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
           <td>${fd(d?.chemical ?? (r.type === '차량' ? d?.vehicleChemical : null))}</td>
           <td>${fd(d?.area)}</td>
           <td>${fd(d?.performer)}</td>
-          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '-'}</td>
+          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '없음'}</td>
         </tr>`;
       }).join('');
 
@@ -101,7 +101,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
           <td>${fd(d?.barnHeadCount)}</td>
           <td>${fd(d?.injectionMethod)}</td>
           <td>${fd(d?.performer)}</td>
-          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '-'}</td>
+          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '없음'}</td>
         </tr>`;
       }).join('');
 
@@ -116,7 +116,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
           <td>${fd(d?.inspectionResult)}</td>
           <td>${fd(d?.defects)}</td>
           <td>${fd(d?.performer)}</td>
-          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '-'}</td>
+          <td>${r.tx_hash ? `<span class="hash-chip">✓ 있음</span>` : '없음'}</td>
         </tr>`;
       }).join('');
 
@@ -124,11 +124,11 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
 
   return `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>방역 기록 감사 보기 — ${barn.name}</title>
+<title>${barn.name} 방역 기록 감사 보기</title>
 <style>${css}</style></head><body>
 <div class="print-bar">
   <button class="print-btn" onclick="window.print()">📄 인쇄 / PDF 저장</button>
-  <span>${barn.name} 방역 기록 — 감사용 법정 양식 보기</span>
+  <span>${barn.name} 방역 기록(감사용 법정 양식)</span>
 </div>
 <div class="page">
 
@@ -138,7 +138,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
   <table class="meta">${metaRows}</table>
 
   <!-- 별지 제6호: 소독실시 및 출입 기록부 -->
-  <div class="section-title">별지 제6호 서식 — 소독실시 및 출입 기록부</div>
+  <div class="section-title">소독실시 및 출입 기록부 (별지 제6호 서식)</div>
   <div class="rec-table-wrap"><table class="rec-table">
     <thead>
       <tr>
@@ -151,7 +151,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
   </table></div>
 
   <!-- 별지 제4호: 주사(예방접종) 증명서 -->
-  <div class="section-title">별지 제4호 서식 — 주사(예방접종) 증명서</div>
+  <div class="section-title">주사(예방접종) 증명서 (별지 제4호 서식)</div>
   <div class="rec-table-wrap"><table class="rec-table">
     <thead>
       <tr>
@@ -163,7 +163,7 @@ body { background:#f4f4f4; font-size:11px; color:#111; word-break:keep-all; }
   </table></div>
 
   <!-- 별지 제7호: 사육관리사항 -->
-  <div class="section-title">별지 제7호 서식 — 사육관리사항</div>
+  <div class="section-title">사육관리사항 (별지 제7호 서식)</div>
   <div class="rec-table-wrap"><table class="rec-table">
     <thead>
       <tr>

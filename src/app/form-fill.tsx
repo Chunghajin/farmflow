@@ -104,7 +104,7 @@ function InfoRow({ label, value }: { label: string; value?: string | null }) {
   return (
     <View style={styles.fieldRow}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value || '—'}</Text>
+      <Text style={styles.infoValue}>{value || '없음'}</Text>
     </View>
   );
 }

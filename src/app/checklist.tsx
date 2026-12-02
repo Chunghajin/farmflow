@@ -397,7 +397,7 @@ export default function ChecklistScreen() {
                       {done && !auto && results[task.id] && (
                         <View style={[s.resultBadge, results[task.id] === 'abnormal' && s.resultBadgeBad]}>
                           <Text style={[s.resultBadgeText, results[task.id] === 'abnormal' && s.resultBadgeTextBad]}>
-                            {results[task.id] === 'normal' ? '정상' : '이상 — 설치 업체나 관리자에게 점검을 요청하세요'}
+                            {results[task.id] === 'normal' ? '정상' : '이상 있음, 설치 업체나 관리자에게 점검을 요청하세요'}
                           </Text>
                         </View>
                       )}

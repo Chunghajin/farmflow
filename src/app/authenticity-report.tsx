@@ -129,7 +129,7 @@ body { font-family:'Apple SD Gothic Neo','맑은 고딕',sans-serif; font-size:1
 
   return `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>방역기록 확인서 — ${shortId}</title>
+<title>방역기록 확인서 ${shortId}</title>
 <style>${css}</style></head>
 <body>
 <div class="print-bar no-print">
