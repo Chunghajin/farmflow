@@ -377,7 +377,7 @@ export default function QaChatScreen() {
         <Ionicons name="alert-circle" size={18} color={Semantic.statusCaution} style={{ marginTop: 1 }} />
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={styles.disclaimerText}>
-            AI 답변은 참고용이며, 가축 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
+            AI 답변은 참고용이에요. 가축에 이상 증상이 있으면 즉시 가축방역기관에 신고하고 수의사와 상담하세요.
           </Text>
           <View style={styles.disclaimerPhones}>
             <Text style={styles.disclaimerLabel}>신고</Text>

@@ -59,7 +59,7 @@ export default function EmergencyContactScreen() {
           <DemoAccountNotice />
           <View style={[styles.card, Shadow.sm]}>
             <Text style={styles.cardDesc}>
-              긴급 상황 시 연락할 수의사, 담당 공무원, 가족의 연락처를 저장해 두세요.
+              긴급 상황에 연락할 수의사·담당 공무원·가족의 연락처를 저장해 두세요
             </Text>
 
             <View style={styles.field}>

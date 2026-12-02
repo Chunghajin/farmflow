@@ -100,7 +100,7 @@ export const GUIDED_SITUATIONS: GuidedSituation[] = [
         id: 'ppe_worn',
         label: '방역복 착용',
         checklistItemId: 'd3',
-        instruction: '방역복, 마스크, 장갑을 착용한 전신 모습을 촬영하세요',
+        instruction: '방역복·마스크·장갑을 착용한 전신 모습을 촬영하세요',
         overlay: 'ppe_silhouette',
         aiPrompt: `이 사진에서 흰색 방역복 또는 위생 작업복을 착용한 사람이 보이나요?
 마스크 또는 장갑을 착용했다면 더 확실합니다.

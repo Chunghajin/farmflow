@@ -19,7 +19,7 @@ function validateId(input: string): string | null {
   if (!input.trim()) return '아이디를 입력해주세요.';
   if (!input.includes('@')) {
     if (input.trim().length < 4) return '아이디는 4자 이상이어야 합니다.';
-    if (!/^[a-zA-Z0-9_]+$/.test(input.trim())) return '아이디는 영문, 숫자, _만 사용 가능합니다.';
+    if (!/^[a-zA-Z0-9_]+$/.test(input.trim())) return '아이디는 영문·숫자·밑줄(_)만 사용 가능합니다';
   }
   return null;
 }
