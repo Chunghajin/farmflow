@@ -34,7 +34,8 @@ export interface RealtimeNotice {
   level: 'danger' | 'warning' | 'info';
 }
 
-const HIGH_RISK = ['고병원성', '아프리카돼지열병', '구제역'];
+// 럼피스킨병은 제1종 가축전염병이고 2026년 가을부터 발생이 크게 늘어 위험도 높음으로 둔다(2026-12-06)
+const HIGH_RISK = ['고병원성', '아프리카돼지열병', '구제역', '럼피스킨'];
 const MED_RISK  = ['저병원성', '뉴캣슬병', '결핵병', '브루셀라'];
 
 function diseaseLevel(name: string): 'danger' | 'warning' | 'info' {
@@ -66,7 +67,8 @@ async function getDiseaseAlerts(): Promise<RealtimeNotice[]> {
     const total: number = j1.Grid_20151204000000000316_1?.totalCnt ?? 0;
     if (!total) return [];
 
-    const start = Math.max(1, total - 99); // 최신 100건 조회
+    // 최신 300건 조회(2026-12-06: 럼피스킨이 한 주에 100건 넘게 나와 100건으로는 7일치가 잘렸다)
+    const start = Math.max(1, total - 299);
     const r2 = await fetch(`${BASE}/${start}/${total}`, { signal: AbortSignal.timeout(5000) });
     if (!r2.ok) return [];
     const j2 = await r2.json();
