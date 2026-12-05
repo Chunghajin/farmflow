@@ -84,6 +84,7 @@ export const CHECK_TASKS: CheckTaskDef[] = [
   { id: 'f3', freq: 'weekly', category: 'facility', title: '오폐수 처리시설 점검',           desc: '누수, 악취, 처리 용량 이상 여부 확인',   mandatory: false,                 link: '/camera' },
   { id: 'f4', freq: 'weekly', category: 'facility', title: '신발소독조·대인소독시설 점검',   desc: '소독액 교체 및 시설 정상 작동 여부',     mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
   { id: 'f7', freq: 'weekly', category: 'facility', title: '차량소독시설 상태 점검',         desc: '소독 분무 노즐·압력·소독액 교체 확인',   mandatory: true,                  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera' },
+  { id: 'v4', freq: 'weekly', category: 'vehicle',  title: '출입 인력·차량 사전등록 확인',   desc: '대형 산란계 농장은 상하차반·백신접종반을 방문 7일 전에 미리 등록해요(26/27 겨울철 특별방역대책). 등록을 마쳤으면 정상', mandatory: false, penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', species: ['닭'] },
   { id: 'p1', freq: 'weekly', category: 'pest',     title: '모기·파리 방충망 점검',          desc: '축사 창문·통기구 방충망 파손 여부 확인', mandatory: true,  penaltyNote: '보상금 감액 기준에 직접 해당하는 항목 아님', link: '/camera', species: ['소'] },
   { id: 'p2', freq: 'weekly', category: 'pest',     title: '살충제 살포 (금요일 권장)',        desc: '축사 내·외부 흡혈 곤충 구제약 분무',     mandatory: false, penalty: '-5%', penaltyBasis: '제2호파목 곤충 미제거', link: '/camera', species: ['소'] },
   // p3: 모든 축종 공통이라 'LSD 방제'(소 전용) 대신 시설 점검
@@ -184,7 +185,8 @@ export function computeAutoCheckedIds(
 // 예전에는 이 값을 다시 읽지 않아 새로고침하면 직접 체크한 항목이 풀렸다(QA, 2026-11-30).
 // 항목 주기 안에서 가장 최근에 저장한 체크리스트(같은 주기)의 completedIds에 있으면 완료로 본다.
 // 저장 기록이 같은 주기에 여럿이면 최신 것만 본다(체크를 풀고 다시 저장하면 풀린다).
-export const MANUAL_CHECK_IDS: readonly string[] = ['f1'];
+// v4(2026-12-06): 산란계 출입 인력·차량 사전등록 확인도 직접 체크(기록 유형으로 자동 체크할 수 없음)
+export const MANUAL_CHECK_IDS: readonly string[] = ['f1', 'v4'];
 
 export function savedManualCheckedIds(
   records: ChecklistRecord[],
@@ -221,7 +223,7 @@ export function savedManualCheckedIds(
 // 화면은 이 결과로 체크를 되살리고, 결과가 없는 예전 저장은 미완료로 본다. 앱은 결과를 고른 항목만 completedIds에 넣으므로
 // savedManualCheckedIds(consultant-rag가 쓰는 판정)와 어긋나지 않는다
 export type ManualResult = 'normal' | 'abnormal';
-export const RESULT_REQUIRED_IDS: readonly string[] = ['f1'];
+export const RESULT_REQUIRED_IDS: readonly string[] = ['f1', 'v4'];
 
 export function savedManualResults(
   records: ChecklistRecord[],
