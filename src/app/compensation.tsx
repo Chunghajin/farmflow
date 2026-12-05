@@ -14,6 +14,7 @@ import {
   MIN_COMPENSATION_PCT,
   OUTBREAK_DEDUCT_PCT,
   PENALTY_ACTS,
+  UPCOMING_CHANGES,
   type CompensationData,
   type OutbreakStatus,
   type PenaltyAct,
@@ -34,7 +35,7 @@ function RateGauge({ rate }: { rate: number }) {
       <View style={gauge.labels}>
         <Text style={[gauge.pct, { color }]}>{rate}%</Text>
         {rate < 100 && (
-          <Text style={gauge.lost}>(-{100 - rate}% 감액)</Text>
+          <Text style={gauge.lost}>(-{100 - rate}% 감액될 수 있음)</Text>
         )}
       </View>
     </View>
@@ -90,7 +91,7 @@ function ActRow({ act, on, hint, onToggle, isLast, excluded }: {
 
 // 발생 여부 선택지. 'unknown'(고르지 않음)은 예전처럼 나목 없이 고른 행위만 계산한다
 const OUTBREAK_OPTIONS: { key: OutbreakStatus; label: string; sub: string; emoji: string }[] = [
-  { key: 'outbreak', label: '발생했어요',        sub: `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}%`, emoji: '🦠' },
+  { key: 'outbreak', label: '발생했어요',        sub: `감염가축 발견 · -${OUTBREAK_DEDUCT_PCT}% 감액될 수 있음`, emoji: '🦠' },
   { key: 'none',     label: '발생하지 않았어요', sub: '예방적 살처분 등',                         emoji: '🛡️' },
   { key: 'unknown',  label: '아직 모르겠어요',   sub: '고르지 않음 · 발생 농가 감액 없이 계산',   emoji: '🤔' },
 ];
@@ -187,7 +188,7 @@ export default function CompensationScreen() {
             <RateGauge rate={rate} />
             {calc.outbreakDeduct > 0 && (
               <Text style={styles.amountBasis}>
-                발생 농가 -{calc.outbreakDeduct}% (별표 2 제2호나목) 포함
+                발생 농가 -{calc.outbreakDeduct}% (별표 2 제2호나목, 담당 기관 판단) 포함
               </Text>
             )}
             {calc.minApplied && (
@@ -208,16 +209,24 @@ export default function CompensationScreen() {
                   </Text>
                 </View>
                 {calc.maxAmount != null && rate < 100 && (
-                  <View style={styles.amountRow}>
-                    <Text style={styles.amountLabel}>감액이 없을 때</Text>
-                    <Text style={styles.amountMax}>{formatKRW(calc.maxAmount)}</Text>
-                  </View>
+                  <>
+                    <View style={styles.amountRow}>
+                      <Text style={styles.amountLabel}>감액될 수 있는 금액</Text>
+                      <Text style={[styles.amountMax, { color: Semantic.statusDanger }]}>
+                        {formatKRW(calc.maxAmount - calc.estimatedAmount)}
+                      </Text>
+                    </View>
+                    <View style={styles.amountRow}>
+                      <Text style={styles.amountLabel}>감액이 없을 때</Text>
+                      <Text style={styles.amountMax}>{formatKRW(calc.maxAmount)}</Text>
+                    </View>
+                  </>
                 )}
                 <Text style={styles.amountBasis}>
                   {basisText} 기준({est?.source === 'barns' ? '축사별 두수' : '농장 정보'}, 축종별 표준 시장가로 따로 계산해 합침) · 평가액 전액에서 감액(최저 {MIN_COMPENSATION_PCT}% 보장)
                 </Text>
                 <Text style={styles.amountBasis}>
-                  참고용 추정이며 실제 금액은 평가 결과에 따라 다릅니다. 경감(제3호)은 넣지 않았습니다.
+                  참고용 추정이에요. 감액할지와 얼마나 할지는 담당 기관이 농가 사정을 보고 판단해요. 경감(제3호)은 넣지 않았어요.
                 </Text>
               </View>
             ) : (
@@ -264,7 +273,7 @@ export default function CompensationScreen() {
             </TouchableOpacity>
             <Text style={styles.choiceNote}>
               {outbreak === 'outbreak'
-                ? `구제역·럼피스킨병·고병원성 조류인플루엔자·아프리카돼지열병·돼지열병·브루셀라병(소)·뉴캣슬병 감염가축이 발견된 농장은 가축평가액의 ${OUTBREAK_DEDUCT_PCT}%를 감액해요(별표 2 제2호나목). 구제역 농장에서 감염되지 않은 가축을 살처분했고, 검출된 항원이 백신접종 대상 항원이며 백신 항체양성률이 고시 기준 이상이면 그 가축은 감액하지 않을 수 있어요(나목 단서, 이 계산에는 넣지 않았어요).`
+                ? `구제역·럼피스킨병·고병원성 조류인플루엔자·아프리카돼지열병·돼지열병·브루셀라병(소)·뉴캣슬병 감염가축이 발견된 농장은 가축평가액의 ${OUTBREAK_DEDUCT_PCT}%가 감액될 수 있어요(별표 2 제2호나목). 법제처 해석(2026.6)에 따르면 이 감액은 반드시 하는 것이 아니라 담당 기관이 농가 사정을 보고 판단해요. 구제역 농장에서 감염되지 않은 가축을 살처분했고, 검출된 항원이 백신접종 대상 항원이며 백신 항체양성률이 고시 기준 이상이면 그 가축은 감액하지 않을 수 있어요(나목 단서, 이 계산에는 넣지 않았어요).`
                 : outbreak === 'none'
                   ? '감염가축이 발견되지 않은 농장은 발생 농가 감액(나목)이 없고, 아래 위반 행위 감액(바목~버목)도 적용되지 않아요(별표 2 제2호 단서)'
                   : '고르지 않으면 발생 농가 감액(-20%)을 넣지 않고 아래에서 고른 행위만 계산해요'}
@@ -295,12 +304,73 @@ export default function CompensationScreen() {
             </Text>
           )}
 
+          {/* ── 내 방역 기록 현황(참고용, 계산에는 쓰지 않음) ── */}
+          {data && data.recordStatus.length > 0 && (
+            <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>내 방역 기록 현황</Text>
+                <Text style={styles.sectionSub}>참고용</Text>
+              </View>
+              <View style={[styles.tipCard, Shadow.sm]}>
+                {data.recordStatus.map((r, i) => {
+                  const has = r.count > 0;
+                  return (
+                    <TouchableOpacity
+                      key={r.type}
+                      style={[styles.tipRow, i < data.recordStatus.length - 1 && styles.tipBorder]}
+                      onPress={() => router.push(r.route as any)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${r.label} ${r.periodLabel} ${has ? `기록 ${r.count}건` : '기록 없음'}. 눌러서 기록하기`}
+                    >
+                      <View style={[styles.tipIcon, !has && { backgroundColor: Semantic.statusCautionBg }]}>
+                        <Ionicons name={has ? 'checkmark' : 'alert'} size={18} color={has ? Semantic.colorBrandStrong : Semantic.statusCaution} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.tipTitle}>{r.label}</Text>
+                        <Text style={styles.tipDetail}>{r.periodLabel} · {has ? `기록 ${r.count}건` : '기록 없음'}</Text>
+                      </View>
+                      <Text style={[styles.recordState, has ? styles.recordStateOk : styles.recordStateNo]}>
+                        {has ? '있음' : '기록하기'}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={18} color={Semantic.fgPlaceholder} />
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <Text style={styles.amountBasis}>
+                기록이 없으면 점검 때 방역을 했다고 보여주기 어려워요. 이 현황은 위 계산에 넣지 않았어요.
+              </Text>
+            </>
+          )}
+
           {/* ── 법령 근거 ── */}
           <View style={styles.lawBanner}>
             <Ionicons name="information-circle" size={20} color={Semantic.colorGov} />
             <Text style={styles.lawText}>
-              가축전염병 예방법 시행령 [별표 2] 보상금의 지급 및 감액 기준(2026.4.21 개정)에서 앱으로 고를 수 있는 일부 항목만 계산합니다(발생 농가 감액 제2호나목, 위반 행위 파목·카목, 최저 보장 제4호). 실제 감액은 가축방역기관의 평가로 정해집니다.
+              가축전염병 예방법 시행령 [별표 2] 보상금의 지급 및 감액 기준(2026.4.21 개정)에서 앱으로 고를 수 있는 일부 항목만 계산해요(발생 농가 감액 제2호나목, 위반 행위 파목·카목, 최저 보장 제4호). 감액은 법에서 "할 수 있다"로 정한 재량이라 실제 감액 여부와 비율은 담당 기관이 판단해요.
             </Text>
+          </View>
+
+          {/* ── 앞으로 바뀌는 기준(참고용, 계산에는 넣지 않음) ── */}
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>앞으로 바뀌는 기준</Text>
+            <Text style={styles.sectionSub}>참고용</Text>
+          </View>
+          <View style={[styles.ruleCard, { padding: Spacing.s4, gap: Spacing.s4 }]}>
+            {UPCOMING_CHANGES.map(c => (
+              <View key={c.source} style={{ gap: Spacing.s2 }}>
+                <View style={styles.upcomingHead}>
+                  <Text style={styles.upcomingBadge}>{c.status}</Text>
+                  <Text style={styles.upcomingWhen}>{c.when}</Text>
+                </View>
+                {c.lines.map(l => (
+                  <Text key={l} style={styles.upcomingLine}>· {l}</Text>
+                ))}
+                <Text style={styles.upcomingSource}>{c.source}</Text>
+              </View>
+            ))}
+            <Text style={styles.choiceNote}>위 계산은 지금 기준이에요. 바뀌는 기준은 아직 계산에 넣지 않았어요.</Text>
           </View>
         </ScrollView>
       )}
@@ -468,6 +538,21 @@ const styles = StyleSheet.create({
   },
   tipTitle: { fontSize: Typography.bodySize - 1, fontWeight: '700', color: Semantic.fgDefault },
   tipDetail: { fontSize: Typography.captionSize, color: Semantic.fgSubtle, marginTop: 2 },
+  recordState: {
+    fontSize: Typography.captionSize, fontWeight: '700',
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: Radius.pill, overflow: 'hidden',
+  },
+  recordStateOk: { color: Semantic.colorBrandStrong, backgroundColor: Semantic.colorBrandSoft },
+  recordStateNo: { color: Semantic.statusCaution, backgroundColor: Semantic.statusCautionBg },
+  upcomingHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s2, flexWrap: 'wrap' },
+  upcomingBadge: {
+    fontSize: Typography.captionSize, fontWeight: '800', color: Semantic.statusInfo,
+    backgroundColor: Semantic.statusInfoBg, paddingHorizontal: 10, paddingVertical: 3,
+    borderRadius: Radius.pill, overflow: 'hidden',
+  },
+  upcomingWhen: { fontSize: Typography.bodySize, fontWeight: '700', color: Semantic.fgDefault },
+  upcomingLine: { fontSize: Typography.bodySize, lineHeight: Typography.bodyLine, color: Semantic.fgDefault },
+  upcomingSource: { fontSize: Typography.captionSize, color: Semantic.fgSubtle },
   tipBtn: {
     paddingHorizontal: 14, paddingVertical: 7,
     borderRadius: Radius.pill,

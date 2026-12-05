@@ -8,6 +8,7 @@ export {
   PENALTY_ACTS, MIN_COMPENSATION_PCT, OUTBREAK_DEDUCT_PCT, computeCompensation, estimateAppraisal,
   type PenaltyAct, type CompensationCalc, type OutbreakStatus, type AppraisalEstimate,
 } from './compensation-calc';
+export { UPCOMING_CHANGES, type UpcomingChange } from './compensation-calc';
 
 // 가축별 표준 시장가와 축종별 평가액 계산은 compensation-calc.ts(ANIMAL_UNIT_PRICE, estimateAppraisal)
 
@@ -22,10 +23,29 @@ export interface RecordHint {
   recordCount: number;
 }
 
+// 내 방역 기록 현황(2026-12-06): 프로토타입의 '방역 이행 현황'을 참고용으로 되살림.
+// 감액 계산에는 쓰지 않는다(기록이 없다고 감액을 매기지 않음). 기록 여부와 기록하러 가는 길만 보여 준다
+export interface RecordStatus {
+  type: string;         // records.type
+  label: string;        // 화면 이름
+  periodLabel: string;  // 예: '최근 7일'
+  count: number;
+  route: string;        // 누르면 이동할 기록 화면
+}
+
+export const RECORD_STATUS_ITEMS: { type: string; label: string; days: number; periodLabel: string; route: string }[] = [
+  { type: '소독',   label: '소독',     days: 7,   periodLabel: '최근 7일', route: '/camera?type=소독' },
+  { type: '차량',   label: '출입 차량', days: 7,   periodLabel: '최근 7일', route: '/camera?type=차량' },
+  { type: '방문자', label: '방문자',   days: 7,   periodLabel: '최근 7일', route: '/camera?type=방문자' },
+  { type: '교육',   label: '방역 교육', days: 365, periodLabel: '최근 1년', route: '/education' },
+  { type: '접종',   label: '예방 접종', days: 365, periodLabel: '최근 1년', route: '/camera?type=접종' },
+];
+
 export interface CompensationData {
   appraisal: number | null;        // 추정 가축평가액(원), 축종별 두수를 모르면 null
   estimate: AppraisalEstimate;     // 축종별 내역과 계산 근거(축사/프로필)
   hints: RecordHint[];
+  recordStatus: RecordStatus[];
   livestockCount: number;
   farmTypes: string[];
 }
@@ -65,9 +85,16 @@ export async function fetchCompensationData(userId: string): Promise<Compensatio
     return { actId: a.id, label: a.hint!.label, hasRecord: matching.length > 0, recordCount: matching.length };
   });
 
+  const recordStatus: RecordStatus[] = RECORD_STATUS_ITEMS.map(it => {
+    const cutoff = new Date(now);
+    cutoff.setDate(cutoff.getDate() - it.days);
+    const count = records.filter(r => r.type === it.type && new Date(r.created_at) >= cutoff).length;
+    return { type: it.type, label: it.label, periodLabel: it.periodLabel, count, route: it.route };
+  });
+
   // 축종별로 따로 계산해 합친다(축사 두수 우선). 축사 조회가 실패하면 프로필로
   const estimate = estimateAppraisal(barnsRes.error ? [] : (barnsRes.data ?? []), { farmTypes: farm_types, livestockCount: livestock_count });
-  return { appraisal: estimate.total, estimate, hints, livestockCount: livestock_count, farmTypes: farm_types };
+  return { appraisal: estimate.total, estimate, hints, recordStatus, livestockCount: livestock_count, farmTypes: farm_types };
 }
 
 // ─── 금액 포맷 헬퍼 ──────────────────────────────────────────
