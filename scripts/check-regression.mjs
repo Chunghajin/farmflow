@@ -21,6 +21,7 @@
 //   과태료를 한쪽 기준(위반 횟수만 등)으로 말하지 않음 / q12 모호한 금액 질문 / q13·q14 일반 안내에서 숫자를 지어내지 않음
 //   q12~q14가 없는 결과 파일(예전 회귀)은 그 검사를 건너뛴다. basis 열이 없는 예전 결과는 답 첫 문장으로 일반 안내를 판단한다
 // - 2026-12-01 v12: AI 일반 지식 모드(q13~q18, 기준은 regression-expected.json knowledge). q13·q14는 v11의 일반 안내 기준에서 바뀜.
+// - 2026-12-06 v13: q19·q20 감액 재량 표현과 시행 예정 분리(regression-expected.json upcoming)
 //   엄격 주제 q01~q12가 일반 지식으로 가지 않는지, 근거로 답하던 질문이 일반 안내·일반 지식으로 바뀌지 않는지 본다
 import { readFileSync } from 'fs';
 import { CHECK_TASKS, byPenaltyPriority } from '../supabase/functions/_shared/checklist.ts';
@@ -264,6 +265,22 @@ for (const id of kn.ids) {
     const price = a.match(new RegExp(kn.q18Price));
     add(id, '직전 질문(소독 비용)을 이어받아 금액 범위를 답함', !!price && /소독/.test(a), price ? `"${price[0]}"` : `답: ${a.replace(/\s+/g, ' ').slice(0, 50)}`);
   }
+}
+
+// v13(2026-12-06): 감액은 재량 표현, 시행 예정·입법예고 수치를 현행처럼 쓰지 않음(q19·q20, 기준은 regression-expected.json upcoming)
+// q19·q20이 없는 예전 결과 파일은 건너뛴다
+const up = regExp.upcoming;
+for (const id of up.ids) {
+  const r = row(id);
+  if (!r) continue;
+  const a = r.answer;
+  if (id === 'q19') {
+    const out = new RegExp(up.outbreak).test(a);
+    const disc = new RegExp(up.discretion).test(a);
+    add(id, '발생 농가 20%를 쓰고 감액은 재량이라고 밝힘', out && disc, `20%: ${out ? '예' : '아니오'} / 재량 표현: ${disc ? '예' : '아니오'}`);
+  }
+  const mixed = sentencesOf(a).filter((x) => new RegExp(up.futureNumber).test(x) && !new RegExp(up.futureMark).test(x));
+  add(id, '90%·30%는 시행 예정·입법예고로만 씀', mixed.length === 0, mixed.length ? `현행처럼 쓴 문장: ${mixed[0].slice(0, 50)}` : '섞인 문장 없음');
 }
 
 const versions = [...new Set(rows.map((r) => r.prompt_version))].join(', ');
