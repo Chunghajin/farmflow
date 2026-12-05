@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NoticeBar from '../../components/common/NoticeBar';
 import BigTile from '../../components/common/BigTile';
@@ -19,6 +19,18 @@ import { fetchRealtimeNotices } from '../../lib/realtime-notices';
 import { useNotifStore, unreadCount } from '../../lib/notification-store';
 import { useNotificationEngine, requestNotifPermission, getNotifPermission } from '../../lib/notification-engine';
 import { registerServiceWorker, subscribePush, getPushState } from '../../lib/push-subscription';
+import { SpotlightTarget, SpotlightTour, isSpotlightDone, type TourStep } from '../../lib/spotlight';
+
+// 화면 안내(스포트라이트, 2026-12-06). 첫 방문 때 한 번(기기 기준), 설정의 "화면 안내"로 다시 볼 수 있다.
+// 대상이 다른 화면에 있으면(기록·AI 질문) 하단 탭 아이콘을 강조해 화면 이동 없이 끝낸다
+const TOUR_STEPS: TourStep[] = [
+  { target: 'home-today',   text: '오늘 남은 방역 업무를 여기서 확인해요' },
+  { target: 'home-check',   text: '체크리스트에서 오늘 할 방역을 하나씩 점검해요' },
+  { target: 'home-photo',   text: '사진을 찍으면 AI가 방역일지 초안을 채워 줘요' },
+  { target: 'tab-records',  text: '지난 기록은 기록 탭에서 날짜별로 다시 볼 수 있어요' },
+  { target: 'tab-questions', text: '궁금한 방역 지침은 AI 질문에 물어보세요' },
+  { target: 'home-comp',    text: '위반 항목을 골라 보상금이 얼마나 줄어들 수 있는지 미리 계산해 봐요' },
+];
 
 // 물어보기: 질문 탭의 예시 질문(EXAMPLE_QUESTIONS)을 그대로 쓰고 짧은 이름과 이모지만 붙인다
 const ASK_LABELS: { emoji: string; label: string }[] = [
@@ -56,6 +68,26 @@ export default function HomeScreen() {
   const [notifPerm, setNotifPerm] = useState<string | null>(null);
   const [pushSubscribed, setPushSubscribed] = useState<boolean | null>(null);
   const [isIosAddToHome, setIsIosAddToHome] = useState(false);
+  const { tour: tourParam } = useLocalSearchParams<{ tour?: string }>();
+  const [tourOn, setTourOn] = useState(false);
+
+  // 홈이 다 그려진 뒤(오늘 방역 계산이 끝난 뒤) 시작한다. 설정에서 다시 보기(?tour=1)면 저장값과 관계없이
+  useEffect(() => {
+    if (daily === undefined || tourOn) return;
+    let cancelled = false;
+    (async () => {
+      const replay = tourParam === '1';
+      if (!replay && await isSpotlightDone()) return;
+      await new Promise(r => setTimeout(r, 500));
+      if (!cancelled) setTourOn(true);
+    })();
+    return () => { cancelled = true; };
+  }, [daily, tourParam]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const endTour = useCallback(() => {
+    setTourOn(false);
+    if (tourParam) router.setParams({ tour: undefined } as any);
+  }, [tourParam, router]);
 
   // SW 등록 + 클라이언트에서 권한/구독 상태 확인
   useEffect(() => {
@@ -176,9 +208,11 @@ export default function HomeScreen() {
         {/* 퀴즈 카드: 오늘 소독 하셨나요? */}
         <Card style={styles.quizCard}>
           <View style={styles.quizTop}>
-            <Chip emoji="📋">
-              {daily ? (daily.remaining > 0 ? `오늘 남은 방역 ${daily.remaining}개` : '오늘 방역 모두 완료') : '매일 방역 확인'}
-            </Chip>
+            <SpotlightTarget id="home-today">
+              <Chip emoji="📋">
+                {daily ? (daily.remaining > 0 ? `오늘 남은 방역 ${daily.remaining}개` : '오늘 방역 모두 완료') : '매일 방역 확인'}
+              </Chip>
+            </SpotlightTarget>
             <TouchableOpacity style={styles.hintLink} onPress={() => router.push('/checklist' as any)} accessibilityRole="button">
               <Text style={styles.hintText}>체크리스트</Text>
               <Ionicons name="chevron-forward" size={20} color={Semantic.fgSubtle} />
@@ -213,15 +247,15 @@ export default function HomeScreen() {
 
         {/* 정사각 타일 3개 */}
         <View style={styles.tileRow}>
-          <View style={styles.tileCell}>
+          <SpotlightTarget id="home-photo" style={styles.tileCell}>
             <BigTile emoji="📷" title={'직접\n촬영'} onPress={() => { setCaptureBarnId(null); router.push('/camera' as any); }} />
-          </View>
-          <View style={styles.tileCell}>
+          </SpotlightTarget>
+          <SpotlightTarget id="home-comp" style={styles.tileCell}>
             <BigTile emoji="💰" title={'보상금\n계산'} onPress={() => router.push('/compensation' as any)} />
-          </View>
-          <View style={styles.tileCell}>
+          </SpotlightTarget>
+          <SpotlightTarget id="home-check" style={styles.tileCell}>
             <BigTile emoji="✅" title={'방역\n체크리스트'} onPress={() => router.push('/checklist' as any)} />
-          </View>
+          </SpotlightTarget>
         </View>
 
         {/* 공지사항 배너 */}
@@ -277,6 +311,7 @@ export default function HomeScreen() {
           <ServiceGrid items={serviceTab === 'record' ? recordItems : askItems} columns={4} />
         </Card>
       </ScrollView>
+      <SpotlightTour visible={tourOn} steps={TOUR_STEPS} onFinish={endTour} />
     </SafeAreaView>
   );
 }
