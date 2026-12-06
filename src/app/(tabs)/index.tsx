@@ -14,7 +14,6 @@ import { useAuth } from '../../lib/auth';
 import { useScaledStyles } from '../../lib/font-size';
 import { fetchRecords, fetchNotices } from '../../lib/db';
 import { setCaptureBarnId } from '../../lib/capture-store';
-import { NOTICES as NOTICE_DATA } from '../../lib/mock-data';
 import { fetchRealtimeNotices } from '../../lib/realtime-notices';
 import { useNotifStore, unreadCount } from '../../lib/notification-store';
 import { useNotificationEngine, requestNotifPermission, getNotifPermission } from '../../lib/notification-engine';
@@ -41,7 +40,6 @@ const ASK_LABELS: { emoji: string; label: string }[] = [
   { emoji: '📋', label: '방역일지\n항목' },
 ];
 
-const STATIC_NOTICES = NOTICE_DATA.map((n: { title: string }) => ({ title: n.title }));
 const DAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 function getTodayLabel() {
@@ -63,6 +61,7 @@ export default function HomeScreen() {
   const [daily, setDaily] = useState<DailyStatus | null | undefined>(undefined);
   const [serviceTab, setServiceTab] = useState<'record' | 'ask'>('record');
   const [noticeItems, setNoticeItems] = useState<{ title: string }[]>([]);
+  const [noticeLoaded, setNoticeLoaded] = useState(false);   // 공지를 다 불러왔는데 비었으면 "새 방역 공지가 없어요"
   const [nearNotice, setNearNotice] = useState<string | null>(null);
   // null = 아직 클라이언트 체크 전 (SSR/prerender에서 window 없으므로 반드시 useEffect로 읽어야 함)
   const [notifPerm, setNotifPerm] = useState<string | null>(null);
@@ -120,23 +119,25 @@ export default function HomeScreen() {
     }
   }, [notifPerm, userId]);
 
+  // 공지 배너(2026-12-06): 실시간 공지 → 비었거나 실패(401 포함)면 DB notices(GitHub Actions 수집) 최신 5건
+  // → 그것도 없으면 "새 방역 공지가 없어요". 예시(mock) 공지는 실제 공지처럼 보이므로 쓰지 않는다
   useEffect(() => {
+    let alive = true;
+    const showDbNotices = () => fetchNotices()
+      .then(db => { if (alive) setNoticeItems(db.slice(0, 5).map(n => ({ title: n.title }))); })
+      .catch(() => {})
+      .finally(() => { if (alive) setNoticeLoaded(true); });
     fetchRealtimeNotices().then(rt => {
-      // 세션 만료 등으로 실시간 공지를 못 받으면(401) 요약 없이 DB 공지 제목만 보여 준다
-      if (rt.unauthorized) {
-        fetchNotices()
-          .then(db => setNoticeItems(db.length > 0 ? db.slice(0, 5).map(n => ({ title: n.title })) : STATIC_NOTICES))
-          .catch(() => setNoticeItems(STATIC_NOTICES));
-        return;
-      }
+      if (!alive) return;
       const alerts = rt.disease.map((d: { title: string }) => ({ title: `⚠️ ${d.title}` }));
       const lawItems = rt.law.map((l: { title: string }) => ({ title: l.title }));
       const combined = [...alerts, ...lawItems];
-      setNoticeItems(combined.length > 0 ? combined : STATIC_NOTICES);
       if (rt.disease.length > 0) setNearNotice(rt.disease[0].title);
-    }).catch(() => {
-      setNoticeItems(STATIC_NOTICES);
-    });
+      if (combined.length === 0) return showDbNotices();
+      setNoticeItems(combined);
+      setNoticeLoaded(true);
+    }).catch(showDbNotices);
+    return () => { alive = false; };
   }, []);
 
   useFocusEffect(
@@ -259,7 +260,7 @@ export default function HomeScreen() {
         </View>
 
         {/* 공지사항 배너 */}
-        <NoticeBar items={noticeItems} onMore={() => router.push('/notices' as any)} />
+        <NoticeBar items={noticeItems} emptyText={noticeLoaded ? '새 방역 공지가 없어요' : undefined} onMore={() => router.push('/notices' as any)} />
 
         {/* 근처 방역 소식 */}
         {nearNotice && (
