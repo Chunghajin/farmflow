@@ -3000,3 +3000,4 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
   - 홈: "오늘 남은 방역 9개". 체크리스트 일간 5/14, 필수 5/10 완료로 필수 미완료 5개는 demo.sql의 q01 정답과 같다(나머지 4개는 선택 항목).
   - 계산기 '내 방역 기록 현황': 소독 6건·출입 차량 6건·방문자 1건(최근 7일), 방역 교육 1건(최근 1년) 있음, 예방 접종은 demo.sql에 기록이 없어 "기록하기".
 - 키체인 `farmflow-service-key`·`farmflow-gemini-key`·`farmflow-eval-key` 삭제.
+- 지워진 데모 기록 4건의 사진 3장(`quarantine-images/<데모 UUID>/1795842855568.jpg`·`1795971443724.jpg`·`1796094293182.jpg`)을 Storage에서 영구 삭제(`storage rm --remote`, 파일은 열지 않음). 데모 폴더 객체 0개 확인. 로컬 백업 JSON도 삭제해 그 4건은 되살릴 수 없다.
