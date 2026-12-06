@@ -3,13 +3,16 @@ import { View, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Semantic, Size, Radius } from '../../lib/theme';
 import { useFontSize } from '../../lib/font-size';
+import { SpotlightTarget } from '../../lib/spotlight';
 
 type IoniconsName = keyof typeof Ionicons.glyphMap;
 
-function tabIcon(active: IoniconsName, inactive: IoniconsName) {
-  return ({ color, focused }: { color: string; focused: boolean }) => (
-    <Ionicons name={focused ? active : inactive} size={30} color={focused ? color : Semantic.fgTabIdle} />
-  );
+// spotlightId: 홈 화면 안내(스포트라이트)가 이 탭 아이콘을 강조할 때 쓰는 이름
+function tabIcon(active: IoniconsName, inactive: IoniconsName, spotlightId?: string) {
+  return ({ color, focused }: { color: string; focused: boolean }) => {
+    const icon = <Ionicons name={focused ? active : inactive} size={30} color={focused ? color : Semantic.fgTabIdle} />;
+    return spotlightId ? <SpotlightTarget id={spotlightId}>{icon}</SpotlightTarget> : icon;
+  };
 }
 
 // 하단 탭바(2026-11-30 개편 2차, 01_home과 같게): 흰색, 위 모서리 둥글게, 회색 선 아이콘, 선택된 탭만 검정으로 채운 아이콘.
@@ -69,11 +72,11 @@ export default function TabLayout() {
       />
       <Tabs.Screen
         name="records"
-        options={{ title: '기록', tabBarIcon: tabIcon('document-text', 'document-text-outline') }}
+        options={{ title: '기록', tabBarIcon: tabIcon('document-text', 'document-text-outline', 'tab-records') }}
       />
       <Tabs.Screen
         name="questions"
-        options={{ title: 'AI 질문', tabBarIcon: tabIcon('chatbubble-ellipses', 'chatbubble-ellipses-outline') }}
+        options={{ title: 'AI 질문', tabBarIcon: tabIcon('chatbubble-ellipses', 'chatbubble-ellipses-outline', 'tab-questions') }}
       />
       <Tabs.Screen
         name="cctv"

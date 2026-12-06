@@ -1,7 +1,7 @@
 import { requireUser, adminClient } from '../_shared/auth.ts';
 import { isRateLimitError, rateLimitResponse } from '../_shared/gemini.ts';
 import { embedQuery, newEmbedStats, type EmbedStats } from '../_shared/embed.ts';
-import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildKnowledgePrompt, buildTopicPrompt, clampHistory, parseTopicVerdict, knowledgeRule, strictReason, topicText, type HistoryTurn, type PromptOptions, type TopicVerdict, mentionsSymptom, stripOtherIncompleteForGaps, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, type RecordTypeInfo } from './prompt.ts';
+import { ambiguousFineQuery, asksAboutCompensation, asksAboutFarm, buildConsultantPrompt, buildKnowledgePrompt, buildTopicPrompt, clampHistory, parseTopicVerdict, knowledgeRule, strictReason, topicText, type HistoryTurn, type PromptOptions, type TopicVerdict, mentionsSymptom, stripOtherIncompleteForGaps, buildRelevancePrompt, farmOnlyGeneral, generalContext, isAmbiguousAmount, isForcedGeneral, needsRelevanceCheck, parseRelevance, COMPENSATION_KEYWORDS, COMPENSATION_QUERIES, COMPENSATION_SOURCE_LIKE, buildRecordGaps, clampQuestion, estimateTokens, formatDayItems, limitOtherIncomplete, CONSULTANT_PROMPT_VERSION, UPCOMING_COMPENSATION_SOURCE, UPCOMING_COMPENSATION_TEXT, type RecordTypeInfo } from './prompt.ts';
 import { llmGenerate, llmGenerateDetailed, type LlmResult } from '../_shared/llm.ts';
 import { dropDiseaseSentences, finalizeAnswerBasis, finalizeKnowledgeAnswer, normalizeLawText, normalizePercentWords, type AnswerBasis } from '../_shared/grounding.ts';
 import { mergeDocRows, pickDocRows, type DocRow } from '../_shared/doc-merge.ts';
@@ -489,7 +489,8 @@ Deno.serve(async (req) => {
       const extraQueries = [...(comp ? COMPENSATION_QUERIES : []), ...(isAmbiguousAmount(topic) ? [ambiguousFineQuery(topic)] : [])];
       promises.push(toolVectorSearch(topic, extraQueries, comp ? COMPENSATION_KEYWORDS : [], COMPENSATION_SOURCE_LIKE, embedStats).then(r => {
         if (r.text) toolResults.vector = r.text;
-        sources = r.sources;
+        // v13: 보상금 질문이면 프롬프트에 시행 예정 섹션이 들어가므로 화면의 참고 자료에도 함께 보여 준다
+        sources = comp && r.text ? [...r.sources, { source: UPCOMING_COMPENSATION_SOURCE, chunk: UPCOMING_COMPENSATION_TEXT }] : r.sources;
       }).catch(e => { console.error(`[consultant-rag] 지침 검색 실패, 지침 없이 답함: ${e?.message ?? e}`); }));
     }
     if (planResult.useKahis) {

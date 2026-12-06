@@ -8,7 +8,7 @@ const ok = (c: boolean, msg: string) => { if (!c) throw new Error(msg); };
 const questions = JSON.parse(await Deno.readTextFile(new URL('../../../scripts/eval-questions.json', import.meta.url)));
 const list: { id: string; question: string }[] = Array.isArray(questions) ? questions : questions.questions;
 
-Deno.test('v12 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v12-2026-12-01', CONSULTANT_PROMPT_VERSION));
+Deno.test('v13 버전 문자열', () => ok(CONSULTANT_PROMPT_VERSION === 'v13-2026-12-06', CONSULTANT_PROMPT_VERSION));
 
 Deno.test('asksAboutFarm: 평가 질문 q01~q10', () => {
   // 우리 농장 상태·기록·할 일: q01(오늘 못 한), q02(우리 농장 추가 조치), q03(이번 주 빠진 날), q08(우리 농장 사료비),
@@ -242,4 +242,19 @@ Deno.test('세 갈래 판정과 일반 지식 프롬프트', () => {
   const kp = buildKnowledgePrompt('겨울에 축사 보온은 어떻게 해?', '축종: 한우 60두', [], '12월 1일');
   ok(kp.includes('친근한') && kp.includes('대략적인 범위') && kp.includes('경고나 면책 문장은 쓰지 말 것') && kp.includes('가축 병명은 쓰지 말 것'), '규칙');
   ok(!/\d+\s*(원|%|만원)/.test(kp), '일반 지식 프롬프트에 금액·비율 숫자 없음');
+});
+
+// v13: 감액은 재량 표현, 시행 예정 섹션은 보상금 질문 + 근거 자료가 있을 때만
+Deno.test('v13 보상금 질문: 감액 재량 규칙과 시행 예정 섹션', () => {
+  const comp = buildConsultantPrompt('발생하면 보상금 20% 깎이는 거 맞아?', { vector: '[1] 자료' }, '12월 6일');
+  ok(comp.includes('감액될 수 있다') && comp.includes('담당 기관'), '감액 재량 규칙 없음');
+  ok(comp.includes('=== 시행 예정 제도 (현행 기준 아님'), '시행 예정 섹션 없음');
+  ok(comp.includes('시행 예정:'), '시행 예정 분리 규칙 없음');
+  ok(comp.includes('입법예고 단계'), '입법예고 단계 표시 없음');
+});
+Deno.test('v13 시행 예정 섹션: 보상금이 아니거나 근거 자료가 없으면 넣지 않음', () => {
+  const other = buildConsultantPrompt('출입기록부에 뭘 적어야 해?', { vector: '[1] 자료' }, '12월 6일');
+  ok(!other.includes('시행 예정 제도'), '보상금이 아닌 질문에 시행 예정 섹션');
+  const noVec = buildConsultantPrompt('보상금 얼마 받아?', {}, '12월 6일');
+  ok(!noVec.includes('시행 예정 제도'), '근거 자료가 없는데 시행 예정 섹션');
 });

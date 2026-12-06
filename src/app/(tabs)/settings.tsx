@@ -77,6 +77,7 @@ export default function SettingsScreen() {
               { key: 'barns',   emoji: '🏠', label: '축사 관리',  onPress: () => router.push('/(tabs)/barns' as any) },
               { key: 'notice',  emoji: '📢', label: '공지사항',   onPress: () => router.push('/notices' as any) },
               { key: 'intro',   emoji: '📖', label: '앱 소개',    onPress: handleReplayOnboarding },
+              { key: 'tour',    emoji: '🔦', label: '화면 안내',  onPress: () => router.push('/(tabs)?tour=1' as any) },
               { key: 'help',    emoji: '❓', label: '도움말',     onPress: () => router.push('/help' as any) },
             ]}
           />
