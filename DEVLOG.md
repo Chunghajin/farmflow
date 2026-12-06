@@ -2979,3 +2979,15 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
 - tsc, test:calc 19/19, test:router 55/55, deno prompt_test 28/28·grounding·checklist·doc-merge
 - 로그인 없이 화면만 띄운 시험 빌드에서 380px·1280px 스포트라이트 6단계, 새로고침 뒤 안 나옴, 다시 보기, Esc, 계산기 새 구역 확인
 - 남은 일: consultant-rag·realtime-notices 배포, 회귀 1회(q19·q20 포함)
+
+### 머지 후: 배포·적재·회귀 (Claude Code, 맥)
+- PR #15 머지(11354ea, 충돌 없음·Vercel 체크 통과), Vercel 운영 배포 완료. `consultant-rag`·`realtime-notices` 운영 배포.
+- 적재: `farmflow/sop-docs/2026-27_겨울철특별방역대책_산란계_출입사전등록.txt`(553자) → source "'26/'27 겨울철 특별방역대책 요약(농식품부 보도자료, 산란계 출입 사전등록)", 청크 2개(임베딩 2건). 키는 키체인(`farmflow-service-key`·`farmflow-gemini-key`)에서 환경변수로만 넘김.
+- 회귀(운영 `consultant-rag`, `v13-2026-12-06`, farmflow-0.1, 20문항 1회): q01~q10과 q11~q20을 나눠 돌리고 CSV를 합쳐 `check-regression` (`scripts/eval-results/v13-prod/eval-20261206-v13-all.csv`, gitignore). 20문항 모두 status ok, 모두 교내 LLM `solar-open2`(대체 모델 없음). 임베딩 API 2건·캐시 23건(오늘 누적 API 3건).
+- q03 기대값: 데모 차량 기록이 11-28에서 끝나 최근 7일(11-30~12-06)이 모두 빠진 날. 답도 7일 모두 맞음. 데모 seed를 다시 넣지 않아 이번 q03은 변별력이 낮다.
+- 실패 3건
+  - q07 교체 주기(2~3일)를 답하지 못함: v10부터 이어진 실패(일반 안내, 지어낸 숫자 0은 통과)
+  - q19 "발생 농가 20%" 못 찾음: 오탐. 답은 "발생 농가에서 구제역, …, 뉴캣슬병이 발견되면 가축평가액의 20%가 감액될 수 있습니다"인데 병명 목록 때문에 `upcoming.outbreak` 정규식의 60자 범위를 넘음
+  - q19 "30%를 현행처럼 씀": 오탐. 현행 별표 2 신고 지연 "3일째 30%"를 입법예고안의 최저 30%로 잡음(`futureNumber`가 문맥을 안 봄)
+  - 나중에 고칠 것: `outbreak` 범위를 넓히거나 병명 목록을 건너뛰고, `futureNumber`에서 "3일째·신고 지연" 문맥의 30%는 빼기
+- 내용 확인: q19는 감액을 "될 수 있다"와 "담당 기관이 판단"으로 쓰고, 2027년 4월 상한 90%·최초 신고 100%는 "시행 예정:"으로 따로 씀. q20도 같은 형식이고 입법예고(최저 30%)는 쓰지 않음. 다만 q20은 현행 상한(80%)을 첫 문장에 바로 말하지 않고 시행 예정 문장에서만 드러난다.
