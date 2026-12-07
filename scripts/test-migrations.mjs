@@ -1,4 +1,4 @@
-// migration 000~016과 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
+// migration 000~017과 seed를 PGlite(WASM Postgres + pgvector)에 임시로 적용해 보는 테스트
 //
 //   node scripts/test-migrations.mjs
 //
@@ -493,6 +493,116 @@ await expectOk('demo.sql: 오늘(KST) 소독 기록 없음, 3일 전 차량 기�
 await expectOk('demo.sql: 모든 기록에 tx_hash가 채워짐',
   () => db.query(`SELECT count(*)::int AS n FROM records WHERE user_id = $1 AND (tx_hash IS NULL OR length(tx_hash) <> 64)`, [DEMO]),
   (r) => (r.rows[0].n === 0 ? null : `빈 해시 ${r.rows[0].n}건`));
+
+// ── 11. 017 reset_demo_data(): 운영 데모 UUID만 초기화 ───────────
+// 위 demo.sql 사용자(DEMO)와 아래 OTHER 사용자의 행은 그대로여야 한다.
+const PROD_DEMO = '1f0a97d0-3a7d-4b93-a851-53e853d7dba3';
+const OTHER = '44444444-eeee-4eee-8eee-000000000004';
+const othersSnapshot = () => db.query(`
+  SELECT
+    (SELECT count(*)::int FROM records  WHERE user_id <> $1) AS records,
+    (SELECT count(*)::int FROM barns    WHERE user_id <> $1) AS barns,
+    (SELECT coalesce(string_agg(id::text || ':' || coalesce(tx_hash, '') || ':' || created_at::text, ',' ORDER BY id), '')
+       FROM records WHERE user_id <> $1) AS records_sig,
+    (SELECT coalesce(string_agg(p::text, ',' ORDER BY id), '') FROM profiles p WHERE id <> $1) AS profiles_sig`, [PROD_DEMO])
+  .then((r) => r.rows[0]);
+
+await expectError('reset_demo_data: 데모 계정(UUID·이메일)이 없으면 중단',
+  () => db.query(`SELECT public.reset_demo_data()`), /데모 계정이 없어 중단/);
+// UUID는 맞지만 이메일이 다르면 중단
+await db.query(`INSERT INTO auth.users (id, email) VALUES ($1, 'someone@farmflow.local')`, [PROD_DEMO]);
+await expectError('reset_demo_data: UUID가 같아도 이메일이 demo가 아니면 중단',
+  () => db.query(`SELECT public.reset_demo_data()`), /데모 계정이 없어 중단/);
+await db.query(`UPDATE auth.users SET email = 'demo@farmflow.local' WHERE id = $1`, [PROD_DEMO]);
+
+// 다른 사용자: 축사 1개·기록 2건
+await db.query(`INSERT INTO auth.users (id, email) VALUES ($1, 'other@farmflow.local')`, [OTHER]);
+await db.query(`
+  WITH b AS (INSERT INTO barns (user_id, name, kind, head_count) VALUES ($1, '남의 축사', '소', 10) RETURNING id)
+  INSERT INTO records (user_id, barn_id, type, title) SELECT $1, b.id, t, '남의 기록' FROM b, (VALUES ('소독'), ('차량')) v(t)`, [OTHER]);
+// 데모 계정에 평가자가 남긴 기록처럼 하나 넣어 둔다(초기화 때 지워져야 함)
+await db.query(`INSERT INTO records (user_id, type, title) VALUES ($1, '소독', '평가자가 넣은 기록')`, [PROD_DEMO]);
+
+const before = await othersSnapshot();
+for (const round of [1, 2]) {
+  await expectOk(`reset_demo_data ${round}회차 실행`,
+    () => db.query(`SELECT public.reset_demo_data() AS r`),
+    (r) => {
+      const x = r.rows[0].r;
+      if (round === 2) console.log(`    결과: ${JSON.stringify(x)}`);
+      return x.records === 23 && x.deleted_barns === (round === 1 ? 0 : 2) ? null : JSON.stringify(x);
+    });
+}
+await expectOk('reset_demo_data: 다른 사용자(demo.sql 계정·OTHER 포함)의 기록·축사·프로필은 그대로',
+  othersSnapshot,
+  (after) => (JSON.stringify(after) === JSON.stringify(before) && after.records >= 2 && after.barns >= 3
+    ? null : `전 ${JSON.stringify(before)} / 후 ${JSON.stringify(after)}`));
+await expectOk('reset_demo_data: 평가자 기록은 지워지고 오늘 소독 0건·3일 전 차량 0건·축사 2개',
+  () => db.query(`
+    WITH t AS (SELECT (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul')) AT TIME ZONE 'Asia/Seoul' AS d)
+    SELECT
+      (SELECT count(*)::int FROM records WHERE user_id = $1 AND title = '평가자가 넣은 기록') AS leftover,
+      (SELECT count(*)::int FROM records, t WHERE user_id = $1 AND type = '소독' AND created_at >= t.d) AS disinfect_today,
+      (SELECT count(*)::int FROM records, t WHERE user_id = $1 AND type = '차량'
+         AND created_at >= t.d - interval '3 days' AND created_at < t.d - interval '2 days') AS vehicle_3d,
+      (SELECT count(*)::int FROM barns WHERE user_id = $1) AS barns,
+      (SELECT count(*)::int FROM records WHERE user_id = $1 AND (tx_hash IS NULL OR length(tx_hash) <> 64)) AS no_hash`, [PROD_DEMO]),
+  (r) => {
+    const x = r.rows[0];
+    return x.leftover === 0 && x.disinfect_today === 0 && x.vehicle_3d === 0 && x.barns === 2 && x.no_hash === 0
+      ? null : JSON.stringify(x);
+  });
+for (const role of ['anon', 'authenticated', 'service_role']) {
+  await expectError(`reset_demo_data: ${role}는 실행 불가`,
+    () => as(role, role === 'authenticated' ? PROD_DEMO : null, (tx) => tx.query(`SELECT public.reset_demo_data()`)),
+    /permission denied/);
+}
+
+// ── 12. 017 reset_graph_demo(): metadata.seed = 'graph-demo' 행만 ──
+// 001의 예전 시드(seed 표시 없음)가 비교 대상. 그 노드·엣지는 그대로여야 한다.
+const graphOthers = () => db.query(`
+  SELECT
+    (SELECT coalesce(string_agg(n::text, ',' ORDER BY id), '') FROM graph_nodes n
+       WHERE metadata ->> 'seed' IS DISTINCT FROM 'graph-demo') AS nodes_sig,
+    (SELECT coalesce(string_agg(e::text, ',' ORDER BY e.id), '') FROM graph_edges e
+       JOIN graph_nodes a ON a.id = e.from_node_id
+       WHERE a.metadata ->> 'seed' IS DISTINCT FROM 'graph-demo') AS edges_sig,
+    (SELECT count(*)::int FROM graph_nodes WHERE metadata ->> 'seed' IS DISTINCT FROM 'graph-demo') AS n`)
+  .then((r) => r.rows[0]);
+const gBefore = await graphOthers();
+for (const round of [1, 2]) {
+  await expectOk(`reset_graph_demo ${round}회차 실행`,
+    () => db.query(`SELECT public.reset_graph_demo() AS r`),
+    (r) => {
+      const x = r.rows[0].r;
+      if (round === 2) console.log(`    결과: ${JSON.stringify(x)}`);
+      return x.nodes === 8 && x.edges === 8 && x.deleted_nodes === 8 ? null : JSON.stringify(x);
+    });
+}
+await expectOk('reset_graph_demo: seed가 아닌 노드·엣지는 그대로',
+  graphOthers,
+  (after) => (JSON.stringify(after) === JSON.stringify(gBefore) && after.n > 0
+    ? null : `전 ${gBefore.n}개 / 후 ${after.n}개, 서명 같음=${JSON.stringify(after) === JSON.stringify(gBefore)}`));
+await expectOk('reset_graph_demo: get_subgraph 결과 5개 연결',
+  () => db.query(`SELECT DISTINCT from_name, relation_type, to_name FROM get_subgraph(3)`),
+  (r) => (r.rows.length === 5 ? null : `${r.rows.length}개`));
+// seed가 아닌 노드에서 seed 노드로 가는 엣지가 생기면 아무것도 지우지 않고 중단
+await db.query(`
+  INSERT INTO graph_edges (from_node_id, to_node_id, relation_type, event_time)
+  SELECT (SELECT id FROM graph_nodes WHERE metadata ->> 'seed' IS DISTINCT FROM 'graph-demo' LIMIT 1),
+         'a5f00000-0000-4000-8000-000000000011', 'VISITED', now()`);
+const gCross = await graphOthers();
+await expectError('reset_graph_demo: seed·다른 노드를 잇는 엣지가 있으면 중단',
+  () => db.query(`SELECT public.reset_graph_demo()`), /잇는 엣지 1개/);
+await expectOk('reset_graph_demo: 중단됐을 때 그 엣지·다른 행 그대로',
+  graphOthers, (after) => (JSON.stringify(after) === JSON.stringify(gCross) ? null : '바뀜'));
+await db.query(`DELETE FROM graph_edges WHERE to_node_id = 'a5f00000-0000-4000-8000-000000000011'
+  AND from_node_id IN (SELECT id FROM graph_nodes WHERE metadata ->> 'seed' IS DISTINCT FROM 'graph-demo')`);
+for (const role of ['anon', 'authenticated', 'service_role']) {
+  await expectError(`reset_graph_demo: ${role}는 실행 불가`,
+    () => as(role, null, (tx) => tx.query(`SELECT public.reset_graph_demo()`)),
+    /permission denied/);
+}
 
 summary();
 await db.close();
