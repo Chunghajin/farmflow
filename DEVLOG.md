@@ -3062,3 +3062,18 @@ npx supabase@latest storage ls --experimental --remote ss:///quarantine-images/1
 npx supabase@latest storage rm --experimental --remote -r ss:///quarantine-images/1f0a97d0-3a7d-4b93-a851-53e853d7dba3/
 ```
 - 함수 `reset_demo_data()`·`reset_graph_demo()`는 남겨 둬도 된다(실행 권한은 postgres만). 평가 후 데모를 다시 채울 때 `SELECT public.reset_demo_data(), public.reset_graph_demo();`로 쓸 수 있다.
+
+## 2026-12-07 제출 후 버그 수정 (`hajin/spotlight-focus`)
+
+### 스포트라이트가 숨은 홈에서 떠 엉뚱한 곳에 구멍
+- 증상(팀원 폰): 홈이 그려진 직후 AI 질문 탭으로 넘어가면 AI 질문 화면에 안내(6/6)가 뜨고 구멍이 엉뚱한 위치에 남.
+- 원인
+  - 홈은 `daily` 계산이 끝나고 0.5초 뒤 안내를 켜는데 포커스를 보지 않았다. 탭 화면은 다른 탭으로 가도 마운트된 채 남는다.
+  - 웹에서 비활성 탭은 `display:none`이 아니라 `zIndex:-1`로 뒤에 깔릴 뿐이라 `measureInWindow`가 화면 안의 정상 좌표를 돌려준다(`checkVisibility()`도 true). 그래서 크기·화면 밖 검사로는 못 거르고, 홈의 포커스 확인이 실제 수정이다.
+- 변경
+  - `src/app/(tabs)/index.tsx`: `useIsFocused`(`@react-navigation/native`, expo-router가 이미 쓰는 7.2.4를 package.json에 직접 선언)로 홈이 보일 때만 시작. 0.5초 대기 중에 떠나면 취소. 안내 중에 포커스를 잃으면 닫기만 하고 '봤음'은 저장 안 함 → 홈에 돌아오면 1/6부터 다시.
+  - `src/lib/spotlight.tsx`: 크기 0은 이미 건너뛰고 있었음(재확인). 스크롤한 뒤에도 화면 밖(가로 포함)이면 받아들이던 것을 건너뛰게 고침. 웹에서 숨은 요소(`checkVisibility` false)도 건너뜀. 안내가 닫히면 진행 중이던 위치 찾기 결과를 버림(닫힌 뒤 대상을 못 찾아 `finish()`가 '봤음'을 저장하던 경로 차단), 다시 열 때 예전 구멍이 잠깐 보이지 않게 위치·단계 초기화.
+- 확인(`expo start --web`, puppeteer 380×800, 데모 계정 로그인, DB·Storage·함수로 가는 GET 이외 요청은 모두 막음 → DB 쓰기 0건, 막힌 것은 공지 읽기 `realtime-notices` POST 1건)
+  - 시나리오: A 홈 표시 후 0.5초 안(43~69ms)에 AI 질문 탭 → 3초 동안 안내 없음·'봤음' 미저장 → 홈으로 돌아오면 1/6. B 안내 2/6에서 탭 이동 → 닫힘·미저장 → 돌아오면 1/6. C 건너뛰기 → 저장, 다시 와도 안 뜸.
+  - 수정 전 코드: 8/11(AI 질문 탭에 1/6과 엉뚱한 구멍, 안내 중 떠나도 안 닫힘). 수정 후: 데스크톱(마우스)·모바일(터치, isMobile) 모두 11/11. `tsc` 에러 0.
+  - 주의: 소스만 되돌리고 같은 개발 서버로 돌리면 브라우저가 받는 번들(쿼리가 붙은 URL)이 갱신되지 않아 수정 전 비교가 거짓 통과했다. 서버를 `-c`로 다시 띄우고 브라우저가 받은 번들 내용을 확인한 뒤에 비교했다.
