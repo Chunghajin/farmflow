@@ -3,6 +3,8 @@
 // - 대상 요소는 <SpotlightTarget id="…">로 감싸 등록한다(모듈 안의 표에 View를 보관).
 // - 첫 방문 때 한 번만(기기 기준 AsyncStorage 'spotlight_tour_done'). 공개 데모 계정을 여러 사람이 쓰므로 계정 기준이 아니다.
 // - 대상을 못 찾으면 그 단계는 건너뛴다. 화면 밖이면 스크롤해서 보이게 한 뒤 강조한다(웹 scrollIntoView).
+//   크기가 0이거나, 숨은 화면 안이거나(웹), 스크롤한 뒤에도 화면 밖이면 그 단계도 건너뛴다.
+// - 띄우는 쪽(홈)은 화면이 보이고 있을 때만 visible을 켠다. 닫히면 진행 중이던 위치 찾기는 버린다('봤음' 저장 안 함).
 // - 창 크기가 바뀌면 위치를 다시 잰다. 어두운 영역을 눌러도 뒤쪽 버튼은 눌리지 않는다(전체를 덮는 Modal).
 // - 키보드: Enter 다음, Esc 건너뛰기(웹). 새 라이브러리 없이 RN 기본 컴포넌트만 쓴다.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -27,9 +29,22 @@ export function SpotlightTarget({ id, children, style }: { id: string; children:
 
 type Rect = { x: number; y: number; w: number; h: number };
 
+// 웹: 숨은 화면(display:none·visibility:hidden 조상) 안의 요소는 대상이 아니다
+function hiddenOnWeb(node: View): boolean {
+  if (Platform.OS !== 'web') return false;
+  const el = node as unknown as { checkVisibility?: (o: object) => boolean; isConnected?: boolean };
+  if (el.isConnected === false) return true;
+  try { return el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false; } catch { return false; }
+}
+
+// 대상이 창 안에 다 들어와 있는지(1px 오차 허용). 크기 0은 measure에서 이미 null
+function onScreen(r: Rect, W: number, H: number): boolean {
+  return r.x >= -1 && r.y >= -1 && r.x + r.w <= W + 1 && r.y + r.h <= H + 1;
+}
+
 function measure(id: string): Promise<Rect | null> {
   const node = registry.get(id);
-  if (!node) return Promise.resolve(null);
+  if (!node || hiddenOnWeb(node)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), 600);
     try {
@@ -70,7 +85,9 @@ export function SpotlightTour({ visible, steps, onFinish }: { visible: boolean; 
   const { scale } = useFontSize();
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
-  const busy = useRef(false);
+  // 안내를 열 때마다 1씩 올린다. 닫힌 뒤(visible=false)에 끝난 locate는 결과를 버린다
+  const session = useRef(0);
+  const busy = useRef(0);   // 위치를 찾는 중인 session 번호(0 = 없음). "다음" 연타 막기
   const primaryRef = useRef<View>(null);
 
   const finish = useCallback(() => {
@@ -80,27 +97,40 @@ export function SpotlightTour({ visible, steps, onFinish }: { visible: boolean; 
     onFinish();
   }, [onFinish]);
 
-  // index부터 찾을 수 있는 대상이 나올 때까지 찾는다. 없으면 끝낸다
+  // index부터 찾을 수 있는 대상이 나올 때까지 찾는다. 크기 0·숨은 화면·스크롤해도 화면 밖이면 그 단계는 건너뛴다.
+  // 하나도 없으면 끝낸다
   const locate = useCallback(async (from: number) => {
-    if (busy.current) return;
-    busy.current = true;
+    const s = session.current;
+    if (busy.current === s) return;
+    busy.current = s;
     try {
       for (let i = from; i < steps.length; i++) {
         let r = await measure(steps[i].target);
-        if (r && (r.y < 0 || r.y + r.h > H)) {
+        if (session.current !== s) return;
+        if (r && !onScreen(r, W, H)) {
           scrollIntoView(steps[i].target);
           await wait(350);
+          if (session.current !== s) return;
           r = await measure(steps[i].target);
+          if (session.current !== s) return;
+          if (r && !onScreen(r, W, H)) r = null;
         }
         if (r) { setIndex(i); setRect(r); return; }
       }
       finish();
     } finally {
-      busy.current = false;
+      if (busy.current === s) busy.current = 0;
     }
-  }, [steps, H, finish]);
+  }, [steps, W, H, finish]);
 
-  useEffect(() => { if (visible) locate(0); }, [visible]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // 열 때마다 1단계부터. 닫히면(완료가 아니라 화면을 떠나 닫힌 경우 포함) 지난 위치를 지워
+  // 다시 열 때 예전 구멍이 잠깐 보이지 않게 한다
+  useEffect(() => {
+    session.current += 1;
+    setRect(null);
+    setIndex(0);
+    if (visible) locate(0);
+  }, [visible]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // 창 크기·회전이 바뀌면 지금 단계 위치를 다시 잰다
   useEffect(() => {
