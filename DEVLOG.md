@@ -3022,3 +3022,43 @@ legacy JWT 키(anon·service_role)는 지원 종료 예정이다. 문서 기준 
   - "오늘 못 한 방역 중에 뭐부터 해야 해?": 필수 미완료 5개는 모두 맞게 들어갔지만, 유일하게 감액 위험(5%)이 있는 '축사 내부 분무 소독'을 "그 밖에"로 미루고 감액과 무관한 필수 3개를 ①②③에 둠. 프롬프트 규칙(감액 % 큰 항목부터)과 다름 → 쓰지 않음.
   - "근처에서 아프리카돼지열병이 발생했대. 우리 농장은 뭘 더 해야 해?": 병명 진단·지어낸 수치·관계없는 질병 없음, 참고한 지침(ASF 긴급행동지침 SOP 2024.12.16) 표시 → 08로 씀. 단, 여기서도 감액 표시 없는 필수 3개를 ①, 5% 항목을 ②에 둬 같은 정렬 패턴이 보였다.
   - 향후 과제: consultant-rag 보상금 답의 감액 범위 묶기, 우선순위를 감액 % 순으로(답의 ①②③을 코드에서 다시 정렬하는 방안 포함).
+
+## 2026-12-07 (`hajin/demo-daily-reset`)
+
+### 동료평가 기간 데모 자동 초기화 (pg_cron)
+- 목적: 평가 기간(12-07~12-18) 동안 데모 계정 기록이 매일 오늘 기준 최근 7일로 다시 채워지게. 날짜가 지나면 q01(오늘 미완료)·q03(차량 빠진 날) 기준이 흐려지고, 평가자가 넣은 기록이 다음 평가자에게 보이는 것을 막는다.
+- migration `017_reset_demo_data.sql`(운영 적용)
+  - `reset_demo_data()`: demo.sql과 같은 내용. 대상 UUID는 함수 안에 고정(`1f0a97d0-3a7d-4b93-a851-53e853d7dba3`, 인자 없음). auth.users에 그 UUID가 있고 이메일이 `demo@farmflow.local`일 때만 실행, 아니면 아무것도 지우지 않고 중단. DELETE·UPDATE는 모두 데모 UUID 조건. 결과를 jsonb로 돌려줌(지운 건수, 새 기록 수, q03 날짜, q01 미완료 목록).
+  - `reset_graph_demo()`: graph-demo.sql과 같은 내용. 지우는 범위는 `DELETE FROM graph_nodes WHERE metadata ->> 'seed' = 'graph-demo'`(엣지는 그 노드끼리 CASCADE). seed 노드와 다른 노드를 잇는 엣지가 있거나 고정 id를 다른 노드가 쓰면 중단(CASCADE로 남의 엣지가 지워지는 것 방지).
+  - 두 함수 모두 anon·authenticated·service_role EXECUTE 회수(운영에서 `has_function_privilege` 6개 모두 false 확인). REST `/rpc`로 부를 수 없고 postgres(pg_cron)만 실행.
+- 예약: `supabase/seed/demo-reset-cron.sql`(migration 아님, 기간 한정 운영 작업). pg_cron 1.6.4 설치, 작업 `reset-demo-data`(jobid 1, `0 19 * * *` = 매일 04:00 KST, `cron.timezone` GMT 확인, 실행 역할 postgres). 명령은 `SELECT public.reset_demo_data(), public.reset_graph_demo() WHERE now() < timestamptz '2026-12-19 00:00:00+09'`라 끄는 걸 잊어도 12-19 0시(KST) 이후에는 아무것도 안 한다. 한 트랜잭션이라 둘 중 하나가 중단되면 그날은 둘 다 그대로.
+- 테스트: `npm run test:db` 91/91(새 항목: 데모 계정 없음·이메일 다름이면 중단, 2회 실행, 다른 사용자 2명의 기록·축사·프로필 그대로, 평가자 기록 삭제, 그래프 seed 외 노드·엣지 그대로, 경계 엣지 있으면 중단하고 아무것도 안 바뀜, 세 역할 실행 불가).
+- 운영 적용·확인
+  - 적용 전 상태: 데모 기록 11-30~12-06 23건, 다른 사용자 records·barns 0건·profiles 5개, 그래프 seed 노드 8·엣지 8(확진일 11-22라 이미 14일 범위 밖), 그 밖의 노드 10·엣지 10, seed와 다른 노드를 잇는 엣지 0.
+  - `db push --remote`(017만) → cron SQL → 같은 명령 수동 1회: 데모 기록 23건 지우고 23건 넣음(12-01~12-07), 12-04 차량 없음(q03), 오늘 소독 없음(q01: 소독조 농도·전실 소독 20%, 출입구 소독시설, CCTV, 소독 일지). 그래프 8노드·8엣지, 확진일 12-01.
+  - 데모가 아닌 profiles·records·barns와 seed가 아닌 graph_nodes·graph_edges의 md5 지문이 적용 전후 같음.
+  - graph-rag(데모 계정 로그인, 운영)
+    - "우리 농장으로 감염이 전파될 수 있는 경로가 있어?": HTTP 200이지만 그래프를 안 쓴 일반론. 질문의 "전파·경로" 때문에 graph-rag 안의 `isDiseaseKnowledgeQ`가 질병 지식 모드로 보냄.
+    - "확진 농장에 다녀온 차량이 우리 농장에도 왔어?": HTTP 200, solar-open2, `subgraph` 5개 연결(분뇨수거차·20일 전 기록 제외 = 기대값). 답이 사료차 경기81바1234·여주 A 확진 농장을 언급 → 그래프가 비지 않음 확인.
+- 향후 과제(이번에 안 고침)
+  - 라우터(`qa-router.ts` GRAPH 첫 규칙: "우리 농장 … 전파 경로")가 graph-rag로 보낸 질문을 graph-rag의 `isDiseaseKnowledgeQ`(전파|경로로|감염 경로 …)가 다시 질병 지식 모드로 돌려 그래프를 버린다. 두 규칙을 맞춰야 함.
+  - graph-rag 답이 "데모 농장"이 사용자 농장인 줄 몰라 "귀하의 농장과 직접 연결되지 않습니다"라고 씀. 사용자 농장 노드를 프롬프트에 알려 줘야 함.
+  - `fetchSubgraph`의 `toLocaleString('ko-KR')`가 Deno에서 UTC로 찍혀 시각이 9시간 이르다(11:30 KST 방문이 "오전 2:30"). `timeZone: 'Asia/Seoul'` 필요.
+
+### 12-19에 할 일 (끄기·정리)
+```bash
+# 1) 예약 끄기
+npx supabase@latest db query --remote --yes "SELECT cron.unschedule('reset-demo-data');"
+npx supabase@latest db query --remote --read-only "SELECT jobid, jobname, active FROM cron.job;"   # 빈 목록이면 끝
+# (선택) 다른 예약 작업이 없으면 확장도 끄기
+npx supabase@latest db query --remote --yes "DROP EXTENSION pg_cron;"
+
+# 2) 평가 기간 실행 기록 보기(끄기 전에)
+npx supabase@latest db query --remote --read-only "SELECT start_time, status, return_message FROM cron.job_run_details ORDER BY start_time DESC LIMIT 15;"
+
+# 3) 평가자가 올린 사진 정리: 기록 행은 매일 지워지지만 Storage 파일은 남는다(SQL로 Storage를 지울 수 없음)
+#    먼저 목록을 보고, 지울 파일이 맞는지 확인한 뒤 지운다(영구 삭제, 되돌릴 수 없음)
+npx supabase@latest storage ls --experimental --remote ss:///quarantine-images/1f0a97d0-3a7d-4b93-a851-53e853d7dba3/
+npx supabase@latest storage rm --experimental --remote -r ss:///quarantine-images/1f0a97d0-3a7d-4b93-a851-53e853d7dba3/
+```
+- 함수 `reset_demo_data()`·`reset_graph_demo()`는 남겨 둬도 된다(실행 권한은 postgres만). 평가 후 데모를 다시 채울 때 `SELECT public.reset_demo_data(), public.reset_graph_demo();`로 쓸 수 있다.
