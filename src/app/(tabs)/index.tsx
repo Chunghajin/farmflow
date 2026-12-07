@@ -3,6 +3,7 @@ import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Image } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NoticeBar from '../../components/common/NoticeBar';
 import BigTile from '../../components/common/BigTile';
@@ -69,10 +70,14 @@ export default function HomeScreen() {
   const [isIosAddToHome, setIsIosAddToHome] = useState(false);
   const { tour: tourParam } = useLocalSearchParams<{ tour?: string }>();
   const [tourOn, setTourOn] = useState(false);
+  // 탭 화면은 다른 탭으로 가도 마운트된 채 숨겨진다. 숨은 홈이 안내를 띄우면 엉뚱한 곳에 구멍이 나므로
+  // 홈이 보이고 있을 때만 시작한다(2026-12-07, AI 질문 탭에 6/6이 뜬 버그)
+  const isFocused = useIsFocused();
 
-  // 홈이 다 그려진 뒤(오늘 방역 계산이 끝난 뒤) 시작한다. 설정에서 다시 보기(?tour=1)면 저장값과 관계없이
+  // 홈이 다 그려진 뒤(오늘 방역 계산이 끝난 뒤) 시작한다. 설정에서 다시 보기(?tour=1)면 저장값과 관계없이.
+  // 기다리는 0.5초 사이에 다른 탭으로 가면 isFocused가 바뀌어 취소된다
   useEffect(() => {
-    if (daily === undefined || tourOn) return;
+    if (daily === undefined || tourOn || !isFocused) return;
     let cancelled = false;
     (async () => {
       const replay = tourParam === '1';
@@ -81,7 +86,12 @@ export default function HomeScreen() {
       if (!cancelled) setTourOn(true);
     })();
     return () => { cancelled = true; };
-  }, [daily, tourParam]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [daily, tourParam, isFocused]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 안내 중에 홈을 떠나면 닫기만 한다('봤음'은 저장하지 않음). 홈에 돌아오면 위 effect가 1단계부터 다시 띄운다
+  useEffect(() => {
+    if (!isFocused && tourOn) setTourOn(false);
+  }, [isFocused, tourOn]);
 
   const endTour = useCallback(() => {
     setTourOn(false);
