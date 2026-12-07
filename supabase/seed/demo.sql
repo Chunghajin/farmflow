@@ -7,6 +7,9 @@
 --   3. 대시보드 SQL Editor(또는 psql)에서 이 파일 전체를 실행한다.
 --   4. src/lib/demo-account.ts에 아이디·비밀번호를 채운다.
 --
+-- 운영 데모 계정은 migration 017의 public.reset_demo_data()가 같은 내용을 넣는다(pg_cron 매일 04:00 KST,
+-- supabase/seed/demo-reset-cron.sql). 이 파일을 고치면 그 함수도 같이 고칠 것.
+--
 -- 여러 번 실행해도 된다. 실행할 때마다 demo_user 한 명의 barns·records(첨부 포함)를 지우고 새로 넣는다.
 -- 다른 사용자의 데이터는 건드리지 않는다. 기록 날짜는 실행 시점 기준 최근 7일(한국 날짜)로 만들어진다.
 --

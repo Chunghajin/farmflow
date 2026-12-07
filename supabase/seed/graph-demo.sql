@@ -4,6 +4,9 @@
 --         여러 번 실행해도 된다. metadata.seed = 'graph-demo'인 노드만 지우고 다시 넣는다
 --         (엣지는 ON DELETE CASCADE로 함께 지워진다). 001의 예전 시드는 건드리지 않는다.
 --
+-- migration 017의 public.reset_graph_demo()가 같은 내용을 넣는다(pg_cron 매일 04:00 KST,
+-- supabase/seed/demo-reset-cron.sql). 이 파일을 고치면 그 함수도 같이 고칠 것.
+--
 -- 왜 따로 만드나
 --   get_subgraph(002)는 최근 14일 안의 이벤트만 본다. 001의 시드는 2025-05 날짜로 고정돼 있어서
 --   새 프로젝트에서는 graph-rag가 늘 "관련 이동 기록이 없습니다"로 답한다.
